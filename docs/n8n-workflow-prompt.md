@@ -265,6 +265,11 @@ feeding the chosen claim texts into `resource: "verification"`,
 `operation: "select"` with the same `taskId`. Only add this branch if the input
 is genuinely freeform — for a single known claim it is noise.
 
+`select` and `verifyBatch` return one `status: "queued"` item per task they
+start. When they start none, they return a single
+`{ batch_id, status: "empty", partial }` item with no `task_id`, so put an IF
+on `status` before any node that reads `{{ $json.task_id }}`.
+
 **Capacity refusals.** Lenz can refuse a submit with HTTP 503 when it is at
 capacity, stating a wait of roughly 90–120 seconds. Do not solve this with
 **Retry On Fail** — its tries are spaced seconds apart, so they all land inside

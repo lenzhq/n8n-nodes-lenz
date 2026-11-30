@@ -47,8 +47,8 @@ Operations are grouped under a **Resource** picker. (Nodes added before v0.1.10 
 | Operation | What it does |
 |---|---|
 | **Get Status** | Polls a submitted verification by `task_id`. Pairs with Verify's **Wait for Completion** toggle and with webhook delivery. |
-| **Select Claims** | Resolves a paused verification (see [Multi-claim input](#multi-claim-input)). |
-| **Submit Batch** | Submits up to 20 claims at once without waiting. Returns one item per spawned task. Each claim can override the batch **Depth**, so one batch can mix 5- and 10-credit checks. |
+| **Select Claims** | Resolves a paused verification (see [Multi-claim input](#multi-claim-input)). Returns one `status: "queued"` item per spawned task. If no tasks were spawned, a node on version 1.4 returns a single `{ batch_id, status: "empty", partial }` receipt (check `status` before reading `task_id`); older versions return no items. |
+| **Submit Batch** | Submits up to 20 claims at once without waiting. Returns one `status: "queued"` item per spawned task. If no tasks were spawned, a node on version 1.4 returns a single `{ batch_id, status: "empty", partial }` receipt (check `status` before reading `task_id`); older versions return no items. Each claim can override the batch **Depth**, so one batch can mix 5- and 10-credit checks. |
 | **Get** | Retrieves a stored verification report by `verification_id`. |
 | **Get Many** | Lists the verifications stored in your Lenz account, with **Return All** / **Limit**. |
 | **List Related** | Public verifications semantically related to a given one — useful for "see also" surfaces. |
@@ -166,7 +166,7 @@ Verify pauses rather than guessing when the text contains several distinct claim
 |---|---|---|
 | `multi_claim` | `claims` — the distinct claims found in your text | Feed the ones you want into **Select Claims** with the same `task_id` |
 
-**Select Claims** spawns one independent verification per selected claim and returns one item each, so you can poll them with **Get Status** or collect them via webhook:
+**Select Claims** spawns one independent verification per selected claim and returns one item each, so you can poll them with **Get Status** or collect them via webhook. On node version 1.4, a selection that spawns no tasks returns one `{ batch_id, status: "empty", partial }` item instead, so check `status` before reading `task_id`:
 
 ```
 [Lenz node]  ──▶  [IF node]  ──▶  [Lenz node]  ──▶  [Lenz node]

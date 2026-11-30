@@ -1214,6 +1214,25 @@ describe('Lenz node - Submit Verify Batch', () => {
 		expect((output[0].json as IDataObject).partial).toBe(true);
 	});
 
+	it('emits an empty receipt at node version 1.4 instead of dropping the item when no tasks are spawned', async () => {
+		const { output } = await runNode(
+			{ operation: 'verifyBatch', batchClaims: { claim: [{ text: 'Claim one' }] } },
+			() => ({ batch_id: 'batch_empty', items: [], partial: true }),
+			false,
+			1,
+			{ typeVersion: 1.4 },
+		);
+		expect(output).toHaveLength(1);
+		expect(output[0]).toEqual({
+			json: {
+				batch_id: 'batch_empty',
+				status: 'empty',
+				partial: true,
+			},
+			pairedItem: { item: 0 },
+		});
+	});
+
 	it('rejects a batch larger than the API maximum before making a request', async () => {
 		const entries = Array.from({ length: 21 }, (_, i) => ({ text: `Claim ${i}` }));
 		const { ctx, httpMock } = createContext(
@@ -1279,6 +1298,25 @@ describe('Lenz node - Select Claims', () => {
 		);
 		expect(output).toHaveLength(2);
 		expect((output[0].json as IDataObject).batch_id).toBe('batch_3');
+	});
+
+	it('emits an empty receipt at node version 1.4 instead of dropping the item when no tasks are spawned', async () => {
+		const { output } = await runNode(
+			{ operation: 'select', taskId: 'task_1', selectedClaims: ['Claim one'] },
+			() => ({ batch_id: 'batch_select_empty', items: [] }),
+			false,
+			1,
+			{ typeVersion: 1.4 },
+		);
+		expect(output).toHaveLength(1);
+		expect(output[0]).toEqual({
+			json: {
+				batch_id: 'batch_select_empty',
+				status: 'empty',
+				partial: false,
+			},
+			pairedItem: { item: 0 },
+		});
 	});
 
 	it('skips when no claim was selected', async () => {
@@ -5260,5 +5298,68 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 				),
 			).rejects.toThrow('Start Page (PDF) must be less than or equal to End Page (PDF)');
 		});
+	});
+});
+
+// Submit Batch and Select Claims share how spawned tasks become items.
+describe('Lenz node - spawned task items by node version', () => {
+	const ops: Array<[string, Record<string, unknown>]> = [
+		['verifyBatch', { operation: 'verifyBatch', batchClaims: { claim: [{ text: 'Claim one' }] } }],
+		['select', { operation: 'select', taskId: 'task_1', selectedClaims: ['Claim one'] }],
+	];
+
+	// A saved workflow may rely on an empty batch stopping the branch.
+	it.each(ops.flatMap(([op, params]) => [1, 1.1, 1.2, 1.3].map((v) => [op, v, params] as const)))(
+		'%s at node version %s still returns no items for an empty or missing list',
+		async (_op, typeVersion, params) => {
+			for (const response of [{ batch_id: 'b1', items: [] }, { batch_id: 'b1' }]) {
+				const { output } = await runNode(params, () => response, false, 1, { typeVersion });
+				expect(output).toEqual([]);
+			}
+		},
+	);
+
+	it.each(ops)('%s at node version 1.4 refuses a response whose items is not a list', async (_op, params) => {
+		for (const response of [{ batch_id: 'b1' }, { batch_id: 'b1', items: null }, { batch_id: 'b1', items: { task_id: 't1' } }]) {
+			const ctx = createContext(params, () => response, false, 1, { typeVersion: 1.4 });
+			await expect(new Lenz().execute.call(ctx.ctx)).rejects.toThrow(/did not return the list of spawned tasks/);
+		}
+	});
+
+	it.each(ops)('%s at node version 1.4 puts the batch_id on the error output with Continue On Fail', async (_op, params) => {
+		const { output } = await runNode(params, () => ({ batch_id: 'b9', partial: false }), true, 1, { typeVersion: 1.4 });
+		expect(output).toHaveLength(1);
+		expect(output[0].json.batch_id).toBe('b9');
+		expect(output[0].json.error).toMatch(/did not return the list of spawned tasks/);
+	});
+
+	it.each(ops)('%s at node version 1.4 returns one queued item per spawned task', async (_op, params) => {
+		const { output } = await runNode(
+			params,
+			() => ({ batch_id: 'b1', items: [{ task_id: 't1', claim: 'Claim one' }] }),
+			false,
+			1,
+			{ typeVersion: 1.4 },
+		);
+		expect(output.map((o) => o.json)).toEqual([
+			{ batch_id: 'b1', task_id: 't1', claim_text: 'Claim one', status: 'queued', partial: false },
+		]);
+	});
+});
+
+// The codex tells n8n which node version it describes. Nothing else ties the
+// two together, so a new node version without a codex update fails here.
+describe('Lenz node - codex file', () => {
+	// eslint-disable-next-line @typescript-eslint/no-require-imports
+	const codex = require('../Lenz.node.json') as { node: string; nodeVersion: string; categories: string[] };
+
+	it('names the highest node version and the package node type', () => {
+		const versions = new Lenz().description.version as number[];
+		expect(codex.nodeVersion).toBe(String(Math.max(...versions)));
+		expect(codex.node).toBe(`${packageJson.name}.${new Lenz().description.name}`);
+	});
+
+	it('uses only the Development category', () => {
+		expect(codex.categories).toEqual(['Development']);
 	});
 });

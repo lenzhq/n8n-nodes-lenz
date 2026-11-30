@@ -2992,6 +2992,50 @@ export class Lenz implements INodeType {
 			return text;
 		};
 
+		// One item per task spawned by Submit Batch or Select Claims.
+		//
+		// From node version 1.4, a request that spawned no tasks returns one
+		// `{ batch_id, status: 'empty', partial }` receipt, so the branch still
+		// runs and `partial` is not lost, and an `items` that is not a list is
+		// an error rather than an empty batch: credits may have been spent on
+		// tasks the workflow would otherwise never hear of. Versions 1 to 1.3
+		// keep what they always did, zero items for an empty or missing list,
+		// so a saved workflow that relied on the branch stopping is unchanged.
+		const spawnedTaskItems = (accepted: IDataObject, itemIndex: number): INodeExecutionData[] => {
+			const batchId = (accepted.batch_id as string) ?? '';
+			const partial = accepted.partial === true;
+			let spawned: IDataObject[];
+			if ((this.getNode().typeVersion ?? 0) >= 1.4) {
+				if (!Array.isArray(accepted.items)) {
+					throw new NodeOperationError(
+						this.getNode(),
+						'Lenz accepted the request but did not return the list of spawned tasks',
+						{
+							itemIndex,
+							description: `Batch ${batchId || '(no batch ID)'} was accepted and its tasks may already be running and charged. Find them in the Lenz dashboard. Running this item again sends the same request and gets the same answer.`,
+						},
+					);
+				}
+				spawned = accepted.items as IDataObject[];
+				if (!spawned.length) {
+					return [{ json: { batch_id: batchId, status: 'empty', partial }, pairedItem: { item: itemIndex } }];
+				}
+			} else {
+				spawned = (accepted.items ?? []) as IDataObject[];
+			}
+			return spawned.map((task) => ({
+				json: {
+					batch_id: batchId,
+					task_id: task.task_id ?? '',
+					// The API names it `claim`; the output key stays.
+					claim_text: task.claim ?? '',
+					status: 'queued',
+					partial,
+				},
+				pairedItem: { item: itemIndex },
+			}));
+		};
+
 		// Reads and validates an input file from the item's binary properties.
 		// Refuses 0 bytes and files exceeding MAX_UPLOAD_BYTES (10 MiB) before
 		// any network request is attempted.
@@ -3377,6 +3421,9 @@ export class Lenz implements INodeType {
 			// The same, for a review or a citation check: its id and the sentence
 			// that tells the caller how to fetch it.
 			let pendingJob: { key: 'review_id' | 'citecheck_id'; id: string; receipt: string } | undefined;
+			// The same, for a batch Lenz accepted (Submit Batch, Select Claims):
+			// its tasks may already be running and charged.
+			let pendingBatchId = '';
 			try {
 				const operation = this.getNodeParameter('operation', itemIndex) as string;
 				const language = (this.getNodeParameter('language', itemIndex, '') as string) || undefined;
@@ -3651,21 +3698,8 @@ export class Lenz implements INodeType {
 					const accepted = await lenzRequest('POST', '/verify/batch', body, {
 						idempotent: { operation, itemIndex },
 					});
-					const batchId = (accepted.batch_id as string) ?? '';
-					const partial = accepted.partial === true;
-					for (const spawned of (accepted.items ?? []) as IDataObject[]) {
-						returnData.push({
-							json: {
-								batch_id: batchId,
-								task_id: spawned.task_id ?? '',
-								// The API names it `claim`; the output key stays.
-								claim_text: spawned.claim ?? '',
-								status: 'queued',
-								partial,
-							},
-							pairedItem: { item: itemIndex },
-						});
-					}
+					pendingBatchId = typeof accepted.batch_id === 'string' ? accepted.batch_id : '';
+					returnData.push(...spawnedTaskItems(accepted, itemIndex));
 					continue;
 				} else if (operation === 'select') {
 					const taskId = readText('taskId', itemIndex);
@@ -3693,21 +3727,8 @@ export class Lenz implements INodeType {
 						{ texts: selected },
 						{ idempotent: { operation, itemIndex } },
 					);
-					const batchId = (accepted.batch_id as string) ?? '';
-					const partial = accepted.partial === true;
-					for (const spawned of (accepted.items ?? []) as IDataObject[]) {
-						returnData.push({
-							json: {
-								batch_id: batchId,
-								task_id: spawned.task_id ?? '',
-								// The API names it `claim`; the output key stays.
-								claim_text: spawned.claim ?? '',
-								status: 'queued',
-								partial,
-							},
-							pairedItem: { item: itemIndex },
-						});
-					}
+					pendingBatchId = typeof accepted.batch_id === 'string' ? accepted.batch_id : '';
+					returnData.push(...spawnedTaskItems(accepted, itemIndex));
 					continue;
 				} else if (operation === 'assess') {
 					const text = readText('text', itemIndex);
@@ -4394,6 +4415,9 @@ export class Lenz implements INodeType {
 					}
 					if (pendingJob) {
 						json[pendingJob.key] = pendingJob.id;
+					}
+					if (pendingBatchId) {
+						json.batch_id = pendingBatchId;
 					}
 					const status = statusCodeOf(error);
 					if (status !== undefined) {
