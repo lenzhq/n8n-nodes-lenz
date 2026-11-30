@@ -26,7 +26,7 @@ your assumptions in one line underneath.
 | Field | Value |
 |---|---|
 | Node type | `n8n-nodes-lenz.lenz` |
-| `typeVersion` | `1.3` |
+| `typeVersion` | `1.4` |
 | Credential type | `lenzOAuth2Api` — **omit the `credentials` block entirely** (see rules) |
 | `authentication` | Omit it: the node defaults to `oAuth2` (`lenzOAuth2Api`). Set `"apiKey"` only if asked to use `lenzApi` |
 | Inputs / outputs | 1 main in, 1 main out |
@@ -73,6 +73,8 @@ Generated from `n8n-nodes-lenz`. Do not hand-edit.
 
 `*` = required. Parameters not listed for an operation are not shown by the node and
 must not appear in the workflow JSON for it.
+
+`language` codes (lowercase, exactly as listed): `ar`, `be`, `bg`, `ca`, `cs`, `cy`, `da`, `de`, `el`, `en`, `es`, `et`, `eu`, `fi`, `fr`, `ga`, `hi`, `hr`, `hu`, `is`, `it`, `ko`, `lt`, `lv`, `mk`, `mt`, `nl`, `no`, `pl`, `pt`, `ro`, `ru`, `sk`, `sl`, `sq`, `sr`, `sv`, `tr`, `uk`.
 
 <!-- END GENERATED -->
 
@@ -363,13 +365,14 @@ it later. Add an error branch for it only if the user asked for one.
      `passed` reports every one of those as "the claim is false" — a provider
      outage becomes a debunking. Gate on `status` first, route the non-verdict
      statuses somewhere of their own, and only then branch on `passed`.
-7. **`language` is an ISO 639-1 code, or `auto` on four operations.** Leave it
-   out for English. `auto` answers in the language of the submitted text, and is
+7. **`language` is one of the codes listed under the operation tables, or `auto` on
+   four operations.** Any other value, `ES` or `es-ES` included, is an invalid
+   option on the node. Leave it out for English. `auto` answers in the language of the submitted text, and is
    accepted by `assess`, `verify`, `extract` and `reviewDraft` only; on `extract` it means
    the language of the text (of the page when the input is a URL), English for a text too short to tell;
    on `reviewDraft` the language of the draft (one language for the whole review), and on `assess` with several claims one
    language is chosen for the whole request, so name a code for a list in mixed
-   languages. Select, Verify Batch and Check Citations need a code, not `auto`.
+   languages. Verify Batch and Check Citations need a code, not `auto`.
 
 ## Before you answer
 

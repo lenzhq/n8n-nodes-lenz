@@ -5,6 +5,7 @@ import type {
 	IHttpRequestOptions,
 	INode,
 	INodeExecutionData,
+	INodePropertyOptions,
 	INodeType,
 	INodeTypeDescription,
 	JsonObject,
@@ -592,6 +593,67 @@ function describeApiError(
 }
 
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MiB
+
+// The 39 ISO 639-1 response languages accepted by the Lenz API
+// (lenz/languages.py SUPPORTED_LANGUAGES), alphabetised by display name for
+// n8n's options lists.
+const SUPPORTED_LANGUAGE_OPTIONS: INodePropertyOptions[] = [
+	{ name: 'Albanian', value: 'sq' },
+	{ name: 'Arabic', value: 'ar' },
+	{ name: 'Basque', value: 'eu' },
+	{ name: 'Belarusian', value: 'be' },
+	{ name: 'Bulgarian', value: 'bg' },
+	{ name: 'Catalan', value: 'ca' },
+	{ name: 'Croatian', value: 'hr' },
+	{ name: 'Czech', value: 'cs' },
+	{ name: 'Danish', value: 'da' },
+	{ name: 'Dutch', value: 'nl' },
+	{ name: 'English', value: 'en' },
+	{ name: 'Estonian', value: 'et' },
+	{ name: 'Finnish', value: 'fi' },
+	{ name: 'French', value: 'fr' },
+	{ name: 'German', value: 'de' },
+	{ name: 'Greek', value: 'el' },
+	{ name: 'Hindi', value: 'hi' },
+	{ name: 'Hungarian', value: 'hu' },
+	{ name: 'Icelandic', value: 'is' },
+	{ name: 'Irish', value: 'ga' },
+	{ name: 'Italian', value: 'it' },
+	{ name: 'Korean', value: 'ko' },
+	{ name: 'Latvian', value: 'lv' },
+	{ name: 'Lithuanian', value: 'lt' },
+	{ name: 'Macedonian', value: 'mk' },
+	{ name: 'Maltese', value: 'mt' },
+	{ name: 'Norwegian', value: 'no' },
+	{ name: 'Polish', value: 'pl' },
+	{ name: 'Portuguese', value: 'pt' },
+	{ name: 'Romanian', value: 'ro' },
+	{ name: 'Russian', value: 'ru' },
+	{ name: 'Serbian', value: 'sr' },
+	{ name: 'Slovak', value: 'sk' },
+	{ name: 'Slovenian', value: 'sl' },
+	{ name: 'Spanish', value: 'es' },
+	{ name: 'Swedish', value: 'sv' },
+	{ name: 'Turkish', value: 'tr' },
+	{ name: 'Ukrainian', value: 'uk' },
+	{ name: 'Welsh', value: 'cy' },
+];
+
+const LANGUAGE_OPTIONS_WITH_AUTO: INodePropertyOptions[] = [
+	{ name: 'Default (English)', value: '' },
+	{ name: 'Auto (Detect From Input)', value: 'auto' },
+	...SUPPORTED_LANGUAGE_OPTIONS,
+];
+
+const LANGUAGE_OPTIONS_NO_AUTO: INodePropertyOptions[] = [
+	{ name: 'Default (English)', value: '' },
+	...SUPPORTED_LANGUAGE_OPTIONS,
+];
+
+const BATCH_ITEM_LANGUAGE_OPTIONS: INodePropertyOptions[] = [
+	{ name: 'Batch Default', value: '' },
+	...SUPPORTED_LANGUAGE_OPTIONS,
+];
 
 function fnv1aBytes(buf: Buffer): string {
 	let hash = 0x811c9dc5;
@@ -1683,7 +1745,7 @@ export class Lenz implements INodeType {
 		name: 'lenz',
 		icon: { light: 'file:lenz.svg', dark: 'file:lenz.dark.svg' },
 		group: ['transform'],
-		version: [1, 1.1, 1.2, 1.3],
+		version: [1, 1.1, 1.2, 1.3, 1.4],
 		subtitle: '={{$parameter["operation"]}}',
 		description: 'Check facts, figures, and citations in your workflows with sourced verdicts',
 		defaults: {
@@ -1734,7 +1796,7 @@ export class Lenz implements INodeType {
 				noDataExpression: true,
 				options: AUTHENTICATION_OPTIONS,
 				default: 'oAuth2',
-				displayOptions: { show: { '@version': [1.2, 1.3] } },
+				displayOptions: { show: { '@version': [1.2, 1.3, 1.4] } },
 			},
 			// Resource + Operation (node version 1.1 and later). Version 1 keeps the
 			// flat operation list it shipped with, so nodes already saved in a
@@ -2137,6 +2199,16 @@ export class Lenz implements INodeType {
 								default: '',
 								placeholder: 'Es',
 								description: 'Optional ISO 639-1 response language code for this claim. Falls back to the batch language.',
+								displayOptions: { show: { '@version': [{ _cnd: { lt: 1.4 } }] } },
+							},
+							{
+								displayName: 'Language',
+								name: 'language',
+								type: 'options',
+								options: BATCH_ITEM_LANGUAGE_OPTIONS,
+								default: '',
+								description: 'Optional response language for this claim. Batch Default uses the batch language.',
+								displayOptions: { show: { '@version': [{ _cnd: { gte: 1.4 } }] } },
 							},
 							{
 								displayName: 'Source URL',
@@ -2700,16 +2772,50 @@ export class Lenz implements INodeType {
 				description:
 					'Whether to return only the claims traced back to the text, with where each is made in Locations: up to 10 positions per claim, each with Start and End (in Unicode code points of the Text field, so in a Code node use Array.from(text).slice(start, end), not text.slice) and the passage. A claim found nowhere in the text, or with a different figure, is left out; Locations is an empty list when no claim is left, and null on a Focus no_match. Adds a few seconds, at most 20. If Lenz cannot locate the claims, Locations is null and the list is returned unfiltered. For a URL or a file, Start and End are null and the passage is given. No extra credits.',
 			},
+			// Language. Versions 1 to 1.3 keep the free-text field they shipped
+			// with: a saved value such as `Es`, `es-ES` or a code outside the list
+			// would read as an invalid option in a dropdown, and n8n blocks a manual
+			// run of a node with parameter issues. From 1.4 on it is a dropdown.
+			// All copies share the key `language`, so execute() reads one value.
 			{
 				displayName: 'Language',
 				name: 'language',
 				type: 'string',
 				default: '',
 				placeholder: 'Es',
-				description: 'Optional ISO 639-1 response language code. Defaults to English. Assess, Verify, Extract and Review Draft also accept `auto`, which answers in the language of the submitted text (for Extract, the language of the text, or of the page when the input is a URL, with English for a text too short to tell; for Review Draft, the language of the draft, one language for the whole review). With several claims in one Assess request, Auto picks one language for the whole request, the one most items agree on and otherwise English; enter a language code to avoid that for a list in mixed languages. Select, Verify Batch and Check Citations need a language code, not `auto`.',
+				description: 'Optional ISO 639-1 response language code. Defaults to English. Assess, Verify, Extract and Review Draft also accept `auto`, which answers in the language of the submitted text (for Extract, the language of the text, or of the page when the input is a URL, with English for a text too short to tell; for Review Draft, the language of the draft, one language for the whole review). With several claims in one Assess request, Auto picks one language for the whole request, the one most items agree on and otherwise English; enter a language code to avoid that for a list in mixed languages. Verify Batch and Check Citations need a language code, not `auto`.',
 				displayOptions: {
 					show: {
 						operation: ['assess', 'extract', 'verify', 'verifyBatch', 'reviewDraft', 'checkCitations'],
+						'@version': [{ _cnd: { lt: 1.4 } }],
+					},
+				},
+			},
+			{
+				displayName: 'Language',
+				name: 'language',
+				type: 'options',
+				options: LANGUAGE_OPTIONS_WITH_AUTO,
+				default: '',
+				description: 'Optional response language. Defaults to English. Auto answers in the language of the submitted text (for Extract, the language of the text, or of the page when the input is a URL, with English for a text too short to tell; for Review Draft, the language of the draft, one language for the whole review). With several claims in one Assess request, Auto picks one language for the whole request, the one most items agree on and otherwise English; pick a language to avoid that for a list in mixed languages.',
+				displayOptions: {
+					show: {
+						operation: ['assess', 'extract', 'verify', 'reviewDraft'],
+						'@version': [{ _cnd: { gte: 1.4 } }],
+					},
+				},
+			},
+			{
+				displayName: 'Language',
+				name: 'language',
+				type: 'options',
+				options: LANGUAGE_OPTIONS_NO_AUTO,
+				default: '',
+				description: 'Optional response language. Defaults to English. Verify Batch and Check Citations do not take Auto.',
+				displayOptions: {
+					show: {
+						operation: ['verifyBatch', 'checkCitations'],
+						'@version': [{ _cnd: { gte: 1.4 } }],
 					},
 				},
 			},
@@ -3274,6 +3380,24 @@ export class Lenz implements INodeType {
 			try {
 				const operation = this.getNodeParameter('operation', itemIndex) as string;
 				const language = (this.getNodeParameter('language', itemIndex, '') as string) || undefined;
+				// From version 1.4, Language is a dropdown shared by every operation.
+				// Auto picked on Assess stays saved when the operation is switched to
+				// Verify Batch or Check Citations, whose list has no Auto, and the API
+				// would refuse it. Say so before anything is sent or charged.
+				if (
+					language?.trim().toLowerCase() === 'auto' &&
+					(operation === 'verifyBatch' || operation === 'checkCitations') &&
+					(this.getNode().typeVersion ?? 0) >= 1.4
+				) {
+					throw new NodeOperationError(
+						this.getNode(),
+						'Language is set to Auto, which Verify Batch and Check Citations do not support',
+						{
+							itemIndex,
+							description: 'Open the Language field and pick a language, or Default (English).',
+						},
+					);
+				}
 
 				// List-shaped operations push their own items and `continue`, so this
 				// stays undefined for them.

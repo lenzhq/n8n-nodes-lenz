@@ -44,7 +44,7 @@ const properties = description.properties;
 
 // The node ships two layouts: a flat operation list on node version 1, and the
 // Resource + Operation layout from 1.1 on. New workflows always get the highest
-// version, so the prompt only ever describes 1.1.
+// version, so the prompt only ever describes the highest one.
 const versions = Array.isArray(description.version) ? description.version : [description.version];
 const typeVersion = Math.max(...versions);
 const nodeType = `${pkg.name}.${description.name}`;
@@ -68,11 +68,33 @@ const isResourceScoped = (p) => Array.isArray(show(p).resource);
 const resourceProp = properties.find((p) => p.name === 'resource');
 const operationProps = properties.filter((p) => p.name === 'operation' && isResourceScoped(p));
 
+// Whether a parameter copy is shown on a node at `typeVersion`. Some keys have
+// one copy per version range (Language is free text before 1.4 and a dropdown
+// from 1.4), and the prompt describes only what a new node shows.
+const CND = {
+	eq: (v, t) => v === t,
+	lt: (v, t) => v < t,
+	lte: (v, t) => v <= t,
+	gt: (v, t) => v > t,
+	gte: (v, t) => v >= t,
+};
+const shownAtTypeVersion = (p) => {
+	const conditions = show(p)['@version'];
+	if (conditions === undefined) return true;
+	return conditions.some((c) => {
+		if (typeof c === 'number') return c === typeVersion;
+		const [op, target] = Object.entries(c._cnd)[0];
+		if (!CND[op]) throw new Error(`Unhandled @version condition on ${p.name}: ${JSON.stringify(c)}`);
+		return CND[op](typeVersion, target);
+	});
+};
+
 /** Parameters a given operation actually shows, in the order the node lists them. */
 function parametersFor(operationValue) {
 	return properties
 		.filter((p) => p.name !== 'resource' && p.name !== 'operation')
 		.filter((p) => (show(p).operation ?? []).includes(operationValue))
+		.filter(shownAtTypeVersion)
 		.map((p) => ({
 			name: p.name,
 			type: p.type,
@@ -141,6 +163,23 @@ for (const opProp of operationProps) {
 
 lines.push('`*` = required. Parameters not listed for an operation are not shown by the node and');
 lines.push('must not appear in the workflow JSON for it.');
+
+// The `language` values a new node accepts, read from the dropdown shown at
+// `typeVersion`, so the prompt cannot name a code the node would flag.
+const languageCodes = [
+	...new Set(
+		properties
+			.filter((p) => p.name === 'language' && p.type === 'options' && shownAtTypeVersion(p))
+			.flatMap((p) => p.options.map((o) => o.value))
+			.filter((v) => v !== '' && v !== 'auto'),
+	),
+].sort();
+if (languageCodes.length > 0) {
+	lines.push('');
+	lines.push(
+		`\`language\` codes (lowercase, exactly as listed): ${languageCodes.map((c) => `\`${c}\``).join(', ')}.`,
+	);
+}
 
 const generated = lines.join('\n');
 const template = readFileSync(TEMPLATE, 'utf8');
