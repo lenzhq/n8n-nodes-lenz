@@ -5333,17 +5333,29 @@ describe('Cancel operations', () => {
 		expect(output[0].json).toMatchObject({ status: 'cancelled', passed: null });
 	});
 
-	it('Verify stops waiting on a task cancelled elsewhere, and Get Status reports it as cancelled', async () => {
+	it('Verify at node version 1.4 stops waiting on a task cancelled elsewhere, and Get Status reports it as cancelled', async () => {
 		let polls = 0;
-		const { output } = await runNode({ operation: 'verify', claim: 'Some claim' }, (options) => {
-			if (options.url === '/verify') return { task_id: 'task_9', status: 'queued' };
-			polls += 1;
-			return { status: 'cancelled' };
-		});
+		const { output } = await runNode(
+			{ operation: 'verify', claim: 'Some claim' },
+			(options) => {
+				if (options.url === '/verify') return { task_id: 'task_9', status: 'queued' };
+				polls += 1;
+				return { status: 'cancelled' };
+			},
+			false,
+			1,
+			{ typeVersion: 1.4 },
+		);
 		expect(polls).toBe(1);
 		expect(output[0].json).toMatchObject({ status: 'cancelled', passed: null, task_id: 'task_9' });
 
-		const status = await runNode({ operation: 'verifyStatus', taskId: 'task_9' }, () => ({ status: 'cancelled' }));
+		const status = await runNode(
+			{ operation: 'verifyStatus', taskId: 'task_9' },
+			() => ({ status: 'cancelled' }),
+			false,
+			1,
+			{ typeVersion: 1.4 },
+		);
 		expect(status.output[0].json).toMatchObject({
 			status: 'cancelled',
 			passed: null,
@@ -5352,6 +5364,48 @@ describe('Cancel operations', () => {
 			retryable: false,
 		});
 		expect(String((status.output[0].json as IDataObject).message)).toMatch(/not charged/);
+	});
+
+	// A saved workflow routes on `status == 'failed'` and failure_class to
+	// catch a cancel; versions 1 to 1.3 keep the 0.9.1 shape for it.
+	it.each([1, 1.1, 1.2, 1.3])(
+		'Verify and Get Status at node version %s report a cancelled task as failed with class cancelled',
+		async (typeVersion) => {
+			const expected = {
+				status: 'failed',
+				passed: null,
+				task_id: 'task_9',
+				failure_reason: 'cancelled',
+				failure_class: 'cancelled',
+				retryable: false,
+				message: 'Verification failed: The check was cancelled.',
+				not_a_claim: false,
+			};
+			const verify = await runNode(
+				{ operation: 'verify', claim: 'Some claim' },
+				(options) => (options.url === '/verify' ? { task_id: 'task_9', status: 'queued' } : { status: 'cancelled' }),
+				false,
+				1,
+				{ typeVersion },
+			);
+			expect(verify.output[0].json).toEqual(expected);
+			const status = await runNode({ operation: 'verifyStatus', taskId: 'task_9' }, () => ({ status: 'cancelled' }), false, 1, {
+				typeVersion,
+			});
+			expect(status.output[0].json).toEqual(expected);
+		},
+	);
+
+	it('a cancelled task keeps the failure details the API sends', async () => {
+		const failure = { code: 'cancelled', failure_class: 'cancelled', retryable: false, detail: 'Cancelled with its review.' };
+		const v14 = await runNode({ operation: 'verifyStatus', taskId: 't' }, () => ({ status: 'cancelled', failure }), false, 1, {
+			typeVersion: 1.4,
+		});
+		expect(v14.output[0].json).toMatchObject({ status: 'cancelled', message: 'Cancelled with its review.' });
+		const v13 = await runNode({ operation: 'verifyStatus', taskId: 't' }, () => ({ status: 'cancelled', failure }), false, 1, {
+			typeVersion: 1.3,
+		});
+		expect(v13.output[0].json).toMatchObject({ status: 'failed', message: 'Verification failed: Cancelled with its review.' });
 	});
 
 	it('puts the use_review_cancel guidance on the continueOnFail error item', async () => {
@@ -5366,6 +5420,19 @@ describe('Cancel operations', () => {
 		expect(json.status_code).toBe(409);
 		expect(json.code).toBe('use_review_cancel');
 		expect(String(json.error_description)).toMatch(/Use Cancel Review/);
+	});
+
+	it('names the review to cancel when the use_review_cancel 409 carries its ID', async () => {
+		const { output } = await runNode(
+			{ operation: 'cancelVerification', taskId: 'task_3' },
+			() => {
+				throw apiError(409, { code: 'use_review_cancel', detail: 'part of a review', review_id: 'rev_7' });
+			},
+			true,
+		);
+		const json = output[0].json as IDataObject;
+		expect(json.review_id).toBe('rev_7');
+		expect(String(json.error_description)).toMatch(/review_id rev_7/);
 	});
 
 	it.each([

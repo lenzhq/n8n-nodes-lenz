@@ -541,11 +541,13 @@ function conflictMessageFor(error: unknown): { message: string; description: str
 	// Cancel Verification on a task that is one of a review's deep checks: the
 	// API cancels reviews as a whole, so name the operation that can.
 	if (body.code === 'use_review_cancel') {
+		const reviewId = typeof body.review_id === 'string' && body.review_id ? body.review_id : undefined;
 		return {
 			message: 'Lenz: this verification belongs to a review, so it can only be stopped with the review.',
 			description:
-				'HTTP 409 (use_review_cancel). Nothing was cancelled. Use Cancel Review (Review resource) with the ' +
-				"review's ID instead: it stops the review's quick checks, deep checks and citation checks, and you pay " +
+				'HTTP 409 (use_review_cancel). Nothing was cancelled. Use Cancel Review (Review resource) with ' +
+				(reviewId ? `review_id ${reviewId}` : "the review's ID") +
+				" instead: it stops the review's quick checks, deep checks and citation checks, and you pay " +
 				'only for what it delivered.',
 		};
 	}
@@ -1090,7 +1092,12 @@ function nothingCheckable(result: IDataObject, rows: IDataObject[]): boolean {
 
 // Shared by the inline Verify (Deep) poll loop and the standalone Get Verify
 // Status operation, so both surface an identical shape.
-function mapVerifyStatus(status: IDataObject, taskId: string, includeAudit: boolean): IDataObject {
+function mapVerifyStatus(
+	status: IDataObject,
+	taskId: string,
+	includeAudit: boolean,
+	nodeVersion: number,
+): IDataObject {
 	const state = status.status as string;
 
 	if (state === 'completed') {
@@ -1125,20 +1132,38 @@ function mapVerifyStatus(status: IDataObject, taskId: string, includeAudit: bool
 		return { status: 'failed', passed: null, task_id: taskId, ...failureFields(status) };
 	}
 
-	// Stopped with Cancel: final, uncharged and with no verification saved.
-	// Reporting it as `processing` would keep a polling loop going forever.
+	// Stopped with Cancel: final, and reporting it as `processing` would keep a
+	// polling loop going forever. Any `failure` block the API sends wins over
+	// the stand-in values below.
 	if (state === 'cancelled') {
+		const failure = asObject(status.failure);
+		const fields = failureFields({
+			failure: {
+				code: 'cancelled',
+				failure_class: 'cancelled',
+				retryable: false,
+				detail: 'The check was cancelled.',
+				...failure,
+			},
+		});
+		// Versions 1 to 1.3 return a cancel the way they always have: as
+		// `failed` with failure_reason and failure_class `cancelled` (the 0.9.1
+		// output recorded in verify__status_cancelled_durable), so a saved
+		// workflow routing on `status == 'failed'` still catches it.
+		if (nodeVersion < 1.4) {
+			return { status: 'failed', passed: null, task_id: taskId, ...fields };
+		}
+		// From 1.4 it has its own status. The same failure keys travel with it,
+		// so a branch on failure_class catches both.
 		return {
 			status: 'cancelled',
 			passed: null,
 			task_id: taskId,
-			// The keys a cancel has always come with (as `failed` with class
-			// `cancelled`), so a branch on them catches both shapes.
-			failure_reason: 'cancelled',
-			failure_class: 'cancelled',
-			retryable: false,
-			not_a_claim: false,
-			message: 'This verification was cancelled before it finished. It was not charged and nothing was saved.',
+			...fields,
+			message:
+				failure.detail !== undefined
+					? String(failure.detail)
+					: 'This verification was cancelled before it finished. It was not charged and nothing was saved.',
 		};
 	}
 
@@ -2368,7 +2393,7 @@ export class Lenz implements INodeType {
 					show: { operation: ['verify'], waitForCompletion: [true] },
 				},
 				description:
-					'The longest to keep polling before giving up and returning Status "timeout" with the task ID. It is a ceiling, not a delay: a verification that finishes sooner returns as soon as it does. A standard-depth run is about 90s but can run past two minutes, which is why this defaults to 300. Giving up never cancels anything: the task keeps running server-side and stays fetchable with Get Verify Status, so the credits are not lost. Lower it only if the workflow cannot afford to block this long.',
+					'The longest to keep polling before giving up and returning Status "timeout" with the task ID. It is a ceiling, not a delay: a verification that finishes sooner returns as soon as it does. A standard-depth run is about 90s but can run past two minutes, which is why this defaults to 300. Giving up never cancels anything: the task keeps running server-side and stays fetchable with Get Verify Status, so the credits are not lost; to stop it instead, use Cancel Verification. Lower it only if the workflow cannot afford to block this long.',
 			},
 			// ── Review / Check Citations ─────────────────────────────────────
 			{
@@ -3626,10 +3651,10 @@ export class Lenz implements INodeType {
 											lastPollError.message +
 											'. The task itself may be unaffected — '
 										: 'It may still be running server-side — ') +
-									'the credits were spent at submit either way, so fetch the result later with Get Verify Status rather than resubmitting.',
+									'the credits were spent at submit either way, so fetch the result later with Get Verify Status rather than resubmitting, or stop it with Cancel Verification.',
 							};
 						} else {
-							responseData = mapVerifyStatus(terminal, taskId, includeAudit);
+							responseData = mapVerifyStatus(terminal, taskId, includeAudit, this.getNode().typeVersion ?? 1);
 						}
 					}
 				} else if (operation === 'verifyStatus') {
@@ -3643,7 +3668,7 @@ export class Lenz implements INodeType {
 					}
 					const includeAudit = this.getNodeParameter('includeAudit', itemIndex, false) as boolean;
 					const status = await lenzRequest('GET', `/verify/status/${encodeURIComponent(taskId)}`);
-					responseData = mapVerifyStatus(status, taskId, includeAudit);
+					responseData = mapVerifyStatus(status, taskId, includeAudit, this.getNode().typeVersion ?? 1);
 				} else if (operation === 'cancelVerification') {
 					const taskId = readText('taskId', itemIndex);
 					if (!taskId) {
@@ -4494,6 +4519,10 @@ export class Lenz implements INodeType {
 					const body = responseBodyOf(error);
 					if (typeof body.code === 'string' && body.code) {
 						json.code = body.code;
+					}
+					// The review to cancel instead, when Lenz names it.
+					if (body.code === 'use_review_cancel' && typeof body.review_id === 'string' && body.review_id) {
+						json.review_id = body.review_id;
 					}
 					// Both spellings, via the shared parser. This used to read
 					// `body.retry_after` alone — a key a 429 does not carry, so

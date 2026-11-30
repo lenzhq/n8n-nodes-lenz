@@ -53,7 +53,7 @@ Operations are grouped under a **Resource** picker. (Nodes added before v0.1.10 
 | **Get Many** | Lists the verifications stored in your Lenz account, with **Return All** / **Limit**. |
 | **List Related** | Public verifications semantically related to a given one — useful for "see also" surfaces. |
 | **Delete** | Permanently deletes one of your stored verifications. |
-| **Cancel** | Stops a submitted verification by `task_id` before it finishes; a cancelled run is not charged. Returns `task_id`, `cancelled` and `status`: `cancelled: true` with `status: "cancelled"` once stopped, or `cancelled: false` with how it ended if it got there first (`completed`: saved and charged as usual; `failed`: it had already failed). Safe to repeat. **Get Status** then answers `status: "cancelled"`. A deep check started by a review can only be stopped with **Cancel Review**. |
+| **Cancel** | Stops a submitted verification by `task_id` before it finishes; a cancelled run is not charged. Returns `task_id`, `cancelled` and `status`: `cancelled: true` with `status: "cancelled"` once stopped, or `cancelled: false` with how it ended if it got there first (`completed`: saved and charged as usual; `failed`: it had already failed). Safe to repeat. **Get Status** then answers `status: "cancelled"` on node version 1.4; a node on version 1 to 1.3 reports it as `status: "failed"` with `failure_class: "cancelled"`, as it always has. A deep check started by a review can only be stopped with **Cancel Review**. |
 
 ### Review — check a whole draft, or its citations
 
@@ -184,7 +184,7 @@ A paused task stays open for **24 hours from submission** (not 10 minutes, as ea
 
 ### When a verification fails
 
-A verification that stops before reaching a verdict comes back with `status: "failed"` (or `status: "cancelled"` when it was stopped with **Cancel**, carrying `failure_reason` and `failure_class` `cancelled` and `retryable: false`) and three fields a downstream **IF** node can branch on:
+A verification that stops before reaching a verdict comes back with `status: "failed"` (or, on node version 1.4, `status: "cancelled"` when it was stopped with **Cancel**, carrying `failure_reason` and `failure_class` `cancelled` and `retryable: false`) and three fields a downstream **IF** node can branch on:
 
 | Field | What it says |
 |---|---|
