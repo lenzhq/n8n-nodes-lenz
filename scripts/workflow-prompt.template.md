@@ -311,7 +311,8 @@ it later. Add an error branch for it only if the user asked for one.
    - **Check `status` BEFORE `passed`, never instead of it.** `passed` is only
      meaningful once you know a verdict exists. `assess` returns `no_claim`
      with no `claims` array at all, and `verify` returns
-     `needs_input`, `failed`, `cancelled`, `timeout` or `queued` whose `passed` is `null`
+     `needs_input`, `failed`, `cancelled` (at `typeVersion` 1.4; older nodes say `failed`
+     with `failure_class: "cancelled"`), `timeout` or `queued` whose `passed` is `null`
      (`queued` omits it entirely); the `verifyStatus` poll answers
      `processing` with `passed: null` while the task runs; a review or citation check that is
      `cancelled`, `failed` or still running has `passed: null` too. Null is falsy, so branching straight on

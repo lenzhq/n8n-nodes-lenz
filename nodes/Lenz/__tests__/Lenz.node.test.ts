@@ -5396,6 +5396,19 @@ describe('Cancel operations', () => {
 		},
 	);
 
+	it.each([
+		[1.4, { status: 'cancelled', failure_class: 'cancelled', retryable: false }],
+		[1.3, { status: 'failed', failure_class: 'cancelled', retryable: false }],
+	])('a cancelled task at node version %s keeps its cancel fields when the API sends nulls', async (typeVersion, expected) => {
+		const failure = { code: 'cancelled', failure_class: null, retryable: null, detail: null };
+		const { output } = await runNode({ operation: 'verifyStatus', taskId: 't' }, () => ({ status: 'cancelled', failure }), false, 1, {
+			typeVersion,
+		});
+		expect(output[0].json).toMatchObject({ ...expected, failure_reason: 'cancelled' });
+		expect(String(output[0].json.message)).not.toMatch(/null/);
+		expect(String(output[0].json.message)).toMatch(/cancelled/);
+	});
+
 	it('a cancelled task keeps the failure details the API sends', async () => {
 		const failure = { code: 'cancelled', failure_class: 'cancelled', retryable: false, detail: 'Cancelled with its review.' };
 		const v14 = await runNode({ operation: 'verifyStatus', taskId: 't' }, () => ({ status: 'cancelled', failure }), false, 1, {

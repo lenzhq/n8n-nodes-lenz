@@ -1137,13 +1137,19 @@ function mapVerifyStatus(
 	// the stand-in values below.
 	if (state === 'cancelled') {
 		const failure = asObject(status.failure);
+		// Only keys the API actually filled override the stand-ins: a null
+		// failure_class would otherwise erase the one field that tells a cancel
+		// apart on versions 1 to 1.3.
+		const sent = Object.fromEntries(
+			Object.entries(failure).filter(([, value]) => value !== null && value !== undefined && value !== ''),
+		);
 		const fields = failureFields({
 			failure: {
 				code: 'cancelled',
 				failure_class: 'cancelled',
 				retryable: false,
 				detail: 'The check was cancelled.',
-				...failure,
+				...sent,
 			},
 		});
 		// Versions 1 to 1.3 return a cancel the way they always have: as
@@ -1161,8 +1167,8 @@ function mapVerifyStatus(
 			task_id: taskId,
 			...fields,
 			message:
-				failure.detail !== undefined
-					? String(failure.detail)
+				typeof sent.detail === 'string'
+					? sent.detail
 					: 'This verification was cancelled before it finished. It was not charged and nothing was saved.',
 		};
 	}
@@ -2393,7 +2399,7 @@ export class Lenz implements INodeType {
 					show: { operation: ['verify'], waitForCompletion: [true] },
 				},
 				description:
-					'The longest to keep polling before giving up and returning Status "timeout" with the task ID. It is a ceiling, not a delay: a verification that finishes sooner returns as soon as it does. A standard-depth run is about 90s but can run past two minutes, which is why this defaults to 300. Giving up never cancels anything: the task keeps running server-side and stays fetchable with Get Verify Status, so the credits are not lost; to stop it instead, use Cancel Verification. Lower it only if the workflow cannot afford to block this long.',
+					'The longest to keep polling before giving up and returning Status "timeout" with the task ID. It is a ceiling, not a delay: a verification that finishes sooner returns as soon as it does. A standard-depth run is about 90s but can run past two minutes, which is why this defaults to 300. Giving up never cancels anything: the task keeps running server-side and stays fetchable with Get Verify Status, so the credits are not lost; to stop it instead, use Cancel (Verification resource). Lower it only if the workflow cannot afford to block this long.',
 			},
 			// ── Review / Check Citations ─────────────────────────────────────
 			{
@@ -3651,7 +3657,7 @@ export class Lenz implements INodeType {
 											lastPollError.message +
 											'. The task itself may be unaffected — '
 										: 'It may still be running server-side — ') +
-									'the credits were spent at submit either way, so fetch the result later with Get Verify Status rather than resubmitting, or stop it with Cancel Verification.',
+									'the credits were spent at submit either way, so fetch the result later with Get Verify Status rather than resubmitting, or stop it with Cancel (Verification resource).',
 							};
 						} else {
 							responseData = mapVerifyStatus(terminal, taskId, includeAudit, this.getNode().typeVersion ?? 1);
