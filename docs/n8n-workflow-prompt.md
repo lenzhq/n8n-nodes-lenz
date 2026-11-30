@@ -102,7 +102,7 @@ long time inside a webhook. It also gives up if the pipeline overruns, returning
 **`extract`** — free, and does not check anything. It pulls the verifiable
 claims out of a block of text, an uploaded document, image, or audio file, or a public
 URL, as plain strings. You can hand it text, binary data from an incoming file
-node (.docx, .pdf up to 100 pages, .png, .jpg/.jpeg, .webp, .mp3, .m4a, .wav, .ogg, .webm up to 10 MB), or a
+node (.docx, .pdf up to 300 pages, .png, .jpg/.jpeg, .webp, .mp3, .m4a, .wav, .ogg, .webm up to 10 MB), or a
 single public web page, Google Doc, PDF, YouTube video, image, or audio URL: Lenz reads
 the page, document, video transcript, image, or audio recording and extracts claims. A URL call
 typically takes 5-40 seconds; pages behind a login (Facebook, Instagram, Threads,
@@ -118,7 +118,7 @@ choose, filtering or deduplicating the list, storing it, or checking a subset.
 **For a document, `extract` first is the designed path, not a redundancy.**
 `assess` truncates a single text at 10,000 characters and says nothing about
 having done so — the claims past the cut are silently never checked. `extract`
-accepts 50,000 (or uploaded files up to 100 pages / 10 MB). So anything article- or transcript-sized goes to `extract`,
+accepts 50,000 (or uploaded files up to 300 pages / 10 MB). So anything article- or transcript-sized goes to `extract`,
 then its claims to `assess`; one `extract` output is one `assess` call. Sending
 a long document straight to `assess` is the silently-lossy option.
 
