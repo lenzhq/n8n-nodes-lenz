@@ -2,7 +2,13 @@
 // `node:path` and `__dirname` in this package, tests included.
 import packageJson from '../../../package.json';
 import { NodeApiError, NodeOperationError, sleep } from 'n8n-workflow';
-import type { IDataObject, IExecuteFunctions, IHttpRequestOptions } from 'n8n-workflow';
+import type {
+	IDataObject,
+	IExecuteFunctions,
+	IHttpRequestOptions,
+	INodePropertyCollection,
+	INodePropertyOptions,
+} from 'n8n-workflow';
 
 // sleep is used for verify polling backoff; make it instant in tests.
 jest.mock('n8n-workflow', () => ({
@@ -210,6 +216,70 @@ describe('Lenz node - Assess (Fast)', () => {
 		expect(claims[2].rationale).toBeNull();
 		expect(claims[3].rationale).toBeNull();
 		for (const row of claims) expect('dissent' in row).toBe(false);
+	});
+
+	it('passes through error_code, identified_claims, and hint on Assess rows', async () => {
+		const responder: Responder = () => ({
+			status: 'ok',
+			claims: [
+				{
+					claim: 'Primary claim.',
+					status: 'completed',
+					verdict: 'True',
+					confidence: 'high',
+					more_claims: ['Second claim.', 42, 'Third claim.'],
+					failure: null,
+				},
+				{
+					claim: 'hello',
+					status: 'failed',
+					verdict: null,
+					confidence: null,
+					more_claims: [],
+					failure: {
+						code: 'no_checkable_claim',
+						detail: 'No claim in the input could be checked against public evidence.',
+						hint: 'Send one factual claim.',
+						failure_class: 'invalid_input',
+						retryable: false,
+					},
+				},
+				{
+					claim: 'vendor down',
+					status: 'failed',
+					verdict: null,
+					confidence: null,
+					more_claims: 'not-a-list',
+					failure: {
+						code: 'future_cause',
+						hint: 123,
+					},
+				},
+			],
+		});
+		const { output } = await runNode({ operation: 'assess', text: 'some text' }, responder);
+		const claims = (output[0].json as IDataObject).claims as IDataObject[];
+		expect(claims[0]).toMatchObject({
+			verdict: 'True',
+			error_code: null,
+			identified_claims: ['Second claim.', 'Third claim.'],
+			hint: null,
+		});
+		expect(claims[1]).toMatchObject({
+			verdict: 'Error',
+			confidence: 'low',
+			error_code: 'no_claim',
+			identified_claims: [],
+			hint: 'Send one factual claim.',
+		});
+		expect(claims[2]).toMatchObject({
+			verdict: 'Error',
+			confidence: 'low',
+			error_code: 'future_cause',
+			identified_claims: [],
+			hint: null,
+		});
+		for (const row of claims) expect('candidate_claims' in row).toBe(false);
 	});
 
 	describe('Suggest Rewrite', () => {
@@ -1467,14 +1537,100 @@ describe('Lenz node - Language "auto"', () => {
 		['extract', { operation: 'extract', text: 'Berlin ist die Hauptstadt.' }, extractResponder, '/extract'],
 	];
 
-	it('stays a free-text field whose description names auto and the operations that take it', () => {
-		const field = new Lenz().description.properties.find(
+	const languageCopies = () =>
+		new Lenz().description.properties.filter(
 			(p) => p.name === 'language' && p.displayOptions?.show?.operation !== undefined,
 		);
-		expect(field?.type).toBe('string');
-		expect(field?.default).toBe('');
-		expect(field?.description).toContain('`auto`');
-		expect(field?.description).toContain('Assess, Verify, Extract and Review Draft');
+	const versionCondition = (p: { displayOptions?: { show?: Record<string, unknown> } }) =>
+		p.displayOptions?.show?.['@version'];
+
+	// A workflow saved on 1 to 1.3 may hold any typed value (`Es`, `es-ES`, `ja`).
+	// In a dropdown that reads as an invalid option and n8n blocks a manual run,
+	// so those versions keep the free-text field exactly as it shipped.
+	it('stays a free-text field on node versions 1 to 1.3', () => {
+		const [freeText] = languageCopies().filter((p) => p.type === 'string');
+		expect(freeText.default).toBe('');
+		expect(freeText.placeholder).toBe('Es');
+		expect(versionCondition(freeText)).toEqual([{ _cnd: { lt: 1.4 } }]);
+		expect(freeText.displayOptions?.show?.operation).toEqual([
+			'assess',
+			'extract',
+			'verify',
+			'verifyBatch',
+			'reviewDraft',
+			'checkCitations',
+		]);
+		expect(freeText.description).toContain('`auto`');
+		expect(freeText.description).toContain('Assess, Verify, Extract and Review Draft');
+	});
+
+	it('offers the 39 supported languages as options from node version 1.4, with auto only where it is accepted', () => {
+		const dropdowns = languageCopies().filter((p) => p.type === 'options');
+		expect(dropdowns).toHaveLength(2);
+		const [withAuto, withoutAuto] = dropdowns;
+		for (const copy of dropdowns) {
+			expect(copy.default).toBe('');
+			expect(versionCondition(copy)).toEqual([{ _cnd: { gte: 1.4 } }]);
+			expect(copy.description).not.toMatch(/\benter\b/i);
+		}
+		expect(withAuto.displayOptions?.show?.operation).toEqual(['assess', 'extract', 'verify', 'reviewDraft']);
+		const withAutoValues = (withAuto.options as Array<{ value: string }>).map((o) => o.value);
+		expect(withAutoValues.slice(0, 2)).toEqual(['', 'auto']);
+		expect(withAutoValues).toHaveLength(41);
+
+		expect(withoutAuto.displayOptions?.show?.operation).toEqual(['verifyBatch', 'checkCitations']);
+		const withoutAutoValues = (withoutAuto.options as Array<{ value: string }>).map((o) => o.value);
+		expect(withoutAutoValues[0]).toBe('');
+		expect(withoutAutoValues).not.toContain('auto');
+		expect(withoutAutoValues).toHaveLength(40);
+	});
+
+	it('keeps the per-claim Submit Batch Language free text before 1.4 and a dropdown from 1.4', () => {
+		const batchClaims = new Lenz().description.properties.find((p) => p.name === 'batchClaims');
+		const values = (batchClaims?.options as INodePropertyCollection[])[0].values;
+		const copies = values.filter((v) => v.name === 'language');
+		expect(copies.map((c) => [c.type, versionCondition(c)])).toEqual([
+			['string', [{ _cnd: { lt: 1.4 } }]],
+			['options', [{ _cnd: { gte: 1.4 } }]],
+		]);
+		const itemValues = (copies[1].options as INodePropertyOptions[]).map((o) => o.value);
+		expect(itemValues[0]).toBe('');
+		expect(itemValues).not.toContain('auto');
+		expect(itemValues).toHaveLength(40);
+	});
+
+	// Auto picked on Assess stays saved when a 1.4 node is switched to an
+	// operation whose list has no Auto. Refused before anything is sent.
+	it.each([
+		['verifyBatch', { operation: 'verifyBatch', batchClaims: { claim: [{ text: 'Claim one' }] } }],
+		['checkCitations', { operation: 'checkCitations', citationInput: 'text', citationText: 'See [1].' }],
+	])('refuses a carried-over auto on %s at node version 1.4 without calling the API', async (_op, params) => {
+		const ctx = createContext({ ...params, language: 'auto' }, noCall, false, 1, { typeVersion: 1.4 });
+		await expect(new Lenz().execute.call(ctx.ctx)).rejects.toThrow(/Auto, which Verify Batch and Check Citations do not support/);
+		expect(ctx.httpMock).not.toHaveBeenCalled();
+	});
+
+	it.each(['Auto', ' auto ', 'AUTO'])('refuses %j from an expression on Verify Batch at node version 1.4', async (value) => {
+		const ctx = createContext(
+			{ operation: 'verifyBatch', batchClaims: { claim: [{ text: 'Claim one' }] }, language: value },
+			noCall,
+			false,
+			1,
+			{ typeVersion: 1.4 },
+		);
+		await expect(new Lenz().execute.call(ctx.ctx)).rejects.toThrow(/do not support/);
+		expect(ctx.httpMock).not.toHaveBeenCalled();
+	});
+
+	it('leaves a version 1.3 node sending auto as typed, as it always did', async () => {
+		const { calls } = await runNode(
+			{ operation: 'verifyBatch', batchClaims: { claim: [{ text: 'Claim one' }] }, language: 'auto', waitForCompletion: false },
+			() => ({ batch_id: 'b1', items: [] }),
+			false,
+			1,
+			{ typeVersion: 1.3 },
+		);
+		expect((calls[0].body as IDataObject).language).toBe('auto');
 	});
 
 	it.each(cases)('sends auto unchanged as body.language on %s', async (_op, params, responder, url) => {
@@ -1694,7 +1850,7 @@ describe('Lenz node - client identification', () => {
 	// keeps its own output keys.
 	it('every node version asks for API version 2026-10-11', async () => {
 		const versions = new Lenz().description.version as number[];
-		expect(versions).toEqual([1, 1.1, 1.2, 1.3]);
+		expect(versions).toEqual([1, 1.1, 1.2, 1.3, 1.4]);
 		for (const typeVersion of [...versions, undefined]) {
 			for (const operation of ['usage', 'assess', 'verify']) {
 				const { calls } = await runNode(
@@ -3145,6 +3301,7 @@ describe('Lenz node - Authentication', () => {
 		[1.1, 'lenzApi'],
 		[1.2, 'lenzOAuth2Api'],
 		[1.3, 'lenzOAuth2Api'],
+		[1.4, 'lenzOAuth2Api'],
 	])('a version %s node that never saved authentication uses %s', async (typeVersion, credential) => {
 		const { httpMock } = await runNode({ operation: 'usage' }, usage, false, 1, { typeVersion });
 		expect(httpMock.mock.calls[0][0]).toBe(credential);
@@ -3197,13 +3354,14 @@ describe('Lenz node - Authentication', () => {
 		[1.1, 'apiKey'],
 		[1.2, 'oAuth2'],
 		[1.3, 'oAuth2'],
+		[1.4, 'oAuth2'],
 	])('version %s defaults to %s', (version, expected) => {
 		expect(authenticationDefaultAt(version)).toBe(expected);
 	});
 
 	it('a new node is created at the version that defaults to OAuth', () => {
 		const versions = new Lenz().description.version as number[];
-		expect(Math.max(...versions)).toBe(1.3);
+		expect(Math.max(...versions)).toBe(1.4);
 	});
 
 	it('offers each credential only under its own authentication value', () => {
@@ -5049,6 +5207,90 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 					{ typeVersion: 1.3 },
 				),
 			).rejects.toThrow('Lenz returned an empty document export.');
+		});
+
+		it('extract & reviewDraft: sends start_page and end_page on PDF binary uploads and rejects non-PDF or invalid ranges', async () => {
+			const dummyPdf = Buffer.from('%PDF-1.4 fake pdf');
+			const dummyDocx = Buffer.from('PK\x03\x04fake docx');
+			let extractSubmit: IHttpRequestOptions | undefined;
+			let reviewSubmit: IHttpRequestOptions | undefined;
+
+			await runNode(
+				{
+					operation: 'extract',
+					inputSource: 'binary',
+					binaryPropertyName: 'data',
+					startPage: 2,
+					endPage: 6,
+				},
+				(options) => {
+					extractSubmit = options;
+					return { status: 'ready', claims: [], identified_claims: [], language: 'en' };
+				},
+				false,
+				1,
+				{ typeVersion: 1.3 },
+				[{ data: { buffer: dummyPdf, fileName: 'paper.pdf', mimeType: 'application/pdf' } }],
+			);
+			const extractBody = (extractSubmit!.body as Buffer).toString('utf8');
+			expect(extractBody).toContain('name="start_page"\r\n\r\n2');
+			expect(extractBody).toContain('name="end_page"\r\n\r\n6');
+
+			await runNode(
+				{
+					operation: 'reviewDraft',
+					inputSource: 'binary',
+					binaryPropertyName: 'data',
+					waitForCompletion: false,
+					startPage: 3,
+					endPage: 8,
+				},
+				(options) => {
+					reviewSubmit = options;
+					return { review_id: 'rev_pdf_range', status: 'queued' };
+				},
+				false,
+				1,
+				{ typeVersion: 1.3 },
+				[{ data: { buffer: dummyPdf, fileName: 'paper.pdf', mimeType: 'application/pdf' } }],
+			);
+			const reviewBody = (reviewSubmit!.body as Buffer).toString('utf8');
+			expect(reviewBody).toContain('name="start_page"\r\n\r\n3');
+			expect(reviewBody).toContain('name="end_page"\r\n\r\n8');
+
+			await expect(
+				runNode(
+					{
+						operation: 'reviewDraft',
+						inputSource: 'binary',
+						binaryPropertyName: 'data',
+						startPage: 1,
+						endPage: 3,
+					},
+					noCall,
+					false,
+					1,
+					{ typeVersion: 1.3 },
+					[{ data: { buffer: dummyDocx, fileName: 'report.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' } }],
+				),
+			).rejects.toThrow('only supported for PDF (.pdf) files');
+
+			await expect(
+				runNode(
+					{
+						operation: 'extract',
+						inputSource: 'binary',
+						binaryPropertyName: 'data',
+						startPage: 10,
+						endPage: 3,
+					},
+					noCall,
+					false,
+					1,
+					{ typeVersion: 1.3 },
+					[{ data: { buffer: dummyPdf, fileName: 'paper.pdf', mimeType: 'application/pdf' } }],
+				),
+			).rejects.toThrow('Start Page (PDF) must be less than or equal to End Page (PDF)');
 		});
 	});
 });

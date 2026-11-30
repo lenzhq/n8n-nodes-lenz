@@ -128,7 +128,7 @@ const KNOWN: Record<string, Record<string, string>> = {
 	verify__stored_progress_failed_insufficient_evidence: { '[0].message': PROSE },
 };
 
-const VERSIONS = [1, 1.1, 1.2, 1.3];
+const VERSIONS = [1, 1.1, 1.2, 1.3, 1.4];
 
 describe('every node version gives the 0.8.0 output from the 2026-10-11 shape', () => {
 	const names = Object.keys(canonicalCases);
