@@ -133,3 +133,104 @@ jobs:
           npm run release
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  notify:
+    name: Discord notify
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Post to Discord #key-system-events
+        env:
+          WEBHOOK: ${{ secrets.KEY_SYSTEM_EVENTS_WEBHOOK_URL }}
+        run: |
+          if [ -z "$WEBHOOK" ]; then echo "No KEY_SYSTEM_EVENTS_WEBHOOK_URL secret; skipping."; exit 0; fi
+          VERSION="${GITHUB_REF_NAME#v}"
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          URL="https://www.npmjs.com/package/n8n-nodes-lenz/v/${VERSION}"
+          PAYLOAD="$(python3 - "$VERSION" "$SHORT_SHA" "$URL" <<'PY'
+          import json, pathlib, re, subprocess, sys
+
+          version, short_sha, url = sys.argv[1], sys.argv[2], sys.argv[3]
+          notes = ""
+          changelog = pathlib.Path("CHANGELOG.md")
+          if changelog.is_file():
+              lines = changelog.read_text(encoding="utf-8").splitlines()
+              pat = re.compile(rf"^(#{{2,4}})\s+\[?v?{re.escape(version)}\]?(?:\(|\s|-|$)")
+              level = None
+              buf = []
+              for line in lines:
+                  if level is None:
+                      m = pat.match(line)
+                      if m:
+                          level = len(m.group(1))
+                  else:
+                      m_next = re.match(r"^(#{2,4})\s+", line)
+                      if m_next and len(m_next.group(1)) <= level:
+                          break
+                      buf.append(line)
+              notes = "\n".join(buf).strip()
+
+          prev_tag = ""
+          try:
+              prev_tag = subprocess.check_output(
+                  ["git", "describe", "--tags", "--abbrev=0", "--match", "[0-9]*.[0-9]*.[0-9]*", "HEAD^"],
+                  text=True,
+                  stderr=subprocess.DEVNULL,
+              ).strip()
+          except Exception:
+              prev_tag = ""
+
+          if not notes and prev_tag and changelog.is_file():
+              try:
+                  diff_out = subprocess.check_output(
+                      ["git", "diff", f"{prev_tag}..HEAD", "--", "CHANGELOG.md"],
+                      text=True,
+                      stderr=subprocess.DEVNULL,
+                  )
+                  added = [
+                      l[1:]
+                      for l in diff_out.splitlines()
+                      if l.startswith("+") and not l.startswith("+++") and re.match(r"^\+(?:###\s+|\*\*|- |\* |  )", l)
+                  ]
+                  notes = "\n".join(added).strip()
+              except Exception:
+                  notes = ""
+
+          if not notes:
+              rev_range = f"{prev_tag}..HEAD" if prev_tag else "HEAD"
+              try:
+                  notes = subprocess.check_output(
+                      ["git", "log", "--no-merges", "--max-count=25", "--pretty=- %s", rev_range],
+                      text=True,
+                      stderr=subprocess.DEVNULL,
+                  ).strip()
+              except Exception:
+                  notes = ""
+
+          desc = f"`{short_sha}` · {url}"
+          if notes:
+              desc = f"{desc}\n\n{notes}"
+          if len(desc) > 3500:
+              desc = desc[:3487] + "\n…(truncated)"
+
+          payload = {
+              "embeds": [
+                  {
+                      "title": f"🟢 n8n-nodes-lenz@{version} published to npm",
+                      "description": desc,
+                      "color": 3066993,
+                  }
+              ],
+              "allowed_mentions": {"parse": []},
+          }
+          print(json.dumps(payload))
+          PY
+          )"
+          printf 'url = "%s"\n' "$WEBHOOK" | curl -q -K - --globoff --max-time 15 -fsS \
+            -H "Content-Type: application/json" -X POST -d "$PAYLOAD" \
+            || echo "::warning::Discord #key-system-events notification failed (non-fatal)"
