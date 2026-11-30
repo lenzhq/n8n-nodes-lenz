@@ -1578,6 +1578,18 @@ describe('Lenz node - Language "auto"', () => {
 		expect(ctx.httpMock).not.toHaveBeenCalled();
 	});
 
+	it.each(['Auto', ' auto ', 'AUTO'])('refuses %j from an expression on Verify Batch at node version 1.4', async (value) => {
+		const ctx = createContext(
+			{ operation: 'verifyBatch', batchClaims: { claim: [{ text: 'Claim one' }] }, language: value },
+			noCall,
+			false,
+			1,
+			{ typeVersion: 1.4 },
+		);
+		await expect(new Lenz().execute.call(ctx.ctx)).rejects.toThrow(/do not support/);
+		expect(ctx.httpMock).not.toHaveBeenCalled();
+	});
+
 	it('leaves a version 1.3 node sending auto as typed, as it always did', async () => {
 		const { calls } = await runNode(
 			{ operation: 'verifyBatch', batchClaims: { claim: [{ text: 'Claim one' }] }, language: 'auto', waitForCompletion: false },

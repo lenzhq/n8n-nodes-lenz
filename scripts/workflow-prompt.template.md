@@ -311,8 +311,9 @@ it later. Add an error branch for it only if the user asked for one.
      `passed` reports every one of those as "the claim is false" — a provider
      outage becomes a debunking. Gate on `status` first, route the non-verdict
      statuses somewhere of their own, and only then branch on `passed`.
-7. **`language` is an ISO 639-1 code, or `auto` on four operations.** Leave it
-   out for English. `auto` answers in the language of the submitted text, and is
+7. **`language` is one of the codes listed under the operation tables, or `auto` on
+   four operations.** Any other value, `ES` or `es-ES` included, is an invalid
+   option on the node. Leave it out for English. `auto` answers in the language of the submitted text, and is
    accepted by `assess`, `verify`, `extract` and `reviewDraft` only; on `extract` it means
    the language of the text (of the page when the input is a URL), English for a text too short to tell;
    on `reviewDraft` the language of the draft (one language for the whole review), and on `assess` with several claims one

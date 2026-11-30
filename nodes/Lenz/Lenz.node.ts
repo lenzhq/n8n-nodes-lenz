@@ -2783,7 +2783,7 @@ export class Lenz implements INodeType {
 				type: 'string',
 				default: '',
 				placeholder: 'Es',
-				description: 'Optional ISO 639-1 response language code. Defaults to English. Assess, Verify, Extract and Review Draft also accept `auto`, which answers in the language of the submitted text (for Extract, the language of the text, or of the page when the input is a URL, with English for a text too short to tell; for Review Draft, the language of the draft, one language for the whole review). With several claims in one Assess request, Auto picks one language for the whole request, the one most items agree on and otherwise English; enter a language code to avoid that for a list in mixed languages. Select, Verify Batch and Check Citations need a language code, not `auto`.',
+				description: 'Optional ISO 639-1 response language code. Defaults to English. Assess, Verify, Extract and Review Draft also accept `auto`, which answers in the language of the submitted text (for Extract, the language of the text, or of the page when the input is a URL, with English for a text too short to tell; for Review Draft, the language of the draft, one language for the whole review). With several claims in one Assess request, Auto picks one language for the whole request, the one most items agree on and otherwise English; enter a language code to avoid that for a list in mixed languages. Verify Batch and Check Citations need a language code, not `auto`.',
 				displayOptions: {
 					show: {
 						operation: ['assess', 'extract', 'verify', 'verifyBatch', 'reviewDraft', 'checkCitations'],
@@ -3385,7 +3385,7 @@ export class Lenz implements INodeType {
 				// Verify Batch or Check Citations, whose list has no Auto, and the API
 				// would refuse it. Say so before anything is sent or charged.
 				if (
-					language === 'auto' &&
+					language?.trim().toLowerCase() === 'auto' &&
 					(operation === 'verifyBatch' || operation === 'checkCitations') &&
 					(this.getNode().typeVersion ?? 0) >= 1.4
 				) {

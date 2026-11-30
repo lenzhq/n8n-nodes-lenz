@@ -164,6 +164,23 @@ for (const opProp of operationProps) {
 lines.push('`*` = required. Parameters not listed for an operation are not shown by the node and');
 lines.push('must not appear in the workflow JSON for it.');
 
+// The `language` values a new node accepts, read from the dropdown shown at
+// `typeVersion`, so the prompt cannot name a code the node would flag.
+const languageCodes = [
+	...new Set(
+		properties
+			.filter((p) => p.name === 'language' && p.type === 'options' && shownAtTypeVersion(p))
+			.flatMap((p) => p.options.map((o) => o.value))
+			.filter((v) => v !== '' && v !== 'auto'),
+	),
+].sort();
+if (languageCodes.length > 0) {
+	lines.push('');
+	lines.push(
+		`\`language\` codes (lowercase, exactly as listed): ${languageCodes.map((c) => `\`${c}\``).join(', ')}.`,
+	);
+}
+
 const generated = lines.join('\n');
 const template = readFileSync(TEMPLATE, 'utf8');
 if (!template.includes(BEGIN) || !template.includes(END)) {
