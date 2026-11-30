@@ -2,7 +2,13 @@
 // `node:path` and `__dirname` in this package, tests included.
 import packageJson from '../../../package.json';
 import { NodeApiError, NodeOperationError, sleep } from 'n8n-workflow';
-import type { IDataObject, IExecuteFunctions, IHttpRequestOptions } from 'n8n-workflow';
+import type {
+	IDataObject,
+	IExecuteFunctions,
+	IHttpRequestOptions,
+	INodePropertyCollection,
+	INodePropertyOptions,
+} from 'n8n-workflow';
 
 // sleep is used for verify polling backoff; make it instant in tests.
 jest.mock('n8n-workflow', () => ({
@@ -1499,29 +1505,88 @@ describe('Lenz node - Language "auto"', () => {
 		['extract', { operation: 'extract', text: 'Berlin ist die Hauptstadt.' }, extractResponder, '/extract'],
 	];
 
-	it('offers the 39 supported languages as options, with auto only on the operations that accept it', () => {
-		const languageProps = new Lenz().description.properties.filter(
+	const languageCopies = () =>
+		new Lenz().description.properties.filter(
 			(p) => p.name === 'language' && p.displayOptions?.show?.operation !== undefined,
 		);
-		expect(languageProps).toHaveLength(2);
-		const [withAuto, withoutAuto] = languageProps;
-		expect(withAuto.type).toBe('options');
-		expect(withAuto.default).toBe('');
+	const versionCondition = (p: { displayOptions?: { show?: Record<string, unknown> } }) =>
+		p.displayOptions?.show?.['@version'];
+
+	// A workflow saved on 1 to 1.3 may hold any typed value (`Es`, `es-ES`, `ja`).
+	// In a dropdown that reads as an invalid option and n8n blocks a manual run,
+	// so those versions keep the free-text field exactly as it shipped.
+	it('stays a free-text field on node versions 1 to 1.3', () => {
+		const [freeText] = languageCopies().filter((p) => p.type === 'string');
+		expect(freeText.default).toBe('');
+		expect(freeText.placeholder).toBe('Es');
+		expect(versionCondition(freeText)).toEqual([{ _cnd: { lt: 1.4 } }]);
+		expect(freeText.displayOptions?.show?.operation).toEqual([
+			'assess',
+			'extract',
+			'verify',
+			'verifyBatch',
+			'reviewDraft',
+			'checkCitations',
+		]);
+		expect(freeText.description).toContain('`auto`');
+		expect(freeText.description).toContain('Assess, Verify, Extract and Review Draft');
+	});
+
+	it('offers the 39 supported languages as options from node version 1.4, with auto only where it is accepted', () => {
+		const dropdowns = languageCopies().filter((p) => p.type === 'options');
+		expect(dropdowns).toHaveLength(2);
+		const [withAuto, withoutAuto] = dropdowns;
+		for (const copy of dropdowns) {
+			expect(copy.default).toBe('');
+			expect(versionCondition(copy)).toEqual([{ _cnd: { gte: 1.4 } }]);
+			expect(copy.description).not.toMatch(/\benter\b/i);
+		}
 		expect(withAuto.displayOptions?.show?.operation).toEqual(['assess', 'extract', 'verify', 'reviewDraft']);
-		expect(withAuto.description).toContain('`auto`');
-		expect(withAuto.description).toContain('Assess, Verify, Extract and Review Draft');
-		expect(withAuto.description).not.toContain('Select,');
 		const withAutoValues = (withAuto.options as Array<{ value: string }>).map((o) => o.value);
 		expect(withAutoValues.slice(0, 2)).toEqual(['', 'auto']);
 		expect(withAutoValues).toHaveLength(41);
 
-		expect(withoutAuto.type).toBe('options');
-		expect(withoutAuto.default).toBe('');
 		expect(withoutAuto.displayOptions?.show?.operation).toEqual(['verifyBatch', 'checkCitations']);
 		const withoutAutoValues = (withoutAuto.options as Array<{ value: string }>).map((o) => o.value);
 		expect(withoutAutoValues[0]).toBe('');
 		expect(withoutAutoValues).not.toContain('auto');
 		expect(withoutAutoValues).toHaveLength(40);
+	});
+
+	it('keeps the per-claim Submit Batch Language free text before 1.4 and a dropdown from 1.4', () => {
+		const batchClaims = new Lenz().description.properties.find((p) => p.name === 'batchClaims');
+		const values = (batchClaims?.options as INodePropertyCollection[])[0].values;
+		const copies = values.filter((v) => v.name === 'language');
+		expect(copies.map((c) => [c.type, versionCondition(c)])).toEqual([
+			['string', [{ _cnd: { lt: 1.4 } }]],
+			['options', [{ _cnd: { gte: 1.4 } }]],
+		]);
+		const itemValues = (copies[1].options as INodePropertyOptions[]).map((o) => o.value);
+		expect(itemValues[0]).toBe('');
+		expect(itemValues).not.toContain('auto');
+		expect(itemValues).toHaveLength(40);
+	});
+
+	// Auto picked on Assess stays saved when a 1.4 node is switched to an
+	// operation whose list has no Auto. Refused before anything is sent.
+	it.each([
+		['verifyBatch', { operation: 'verifyBatch', batchClaims: { claim: [{ text: 'Claim one' }] } }],
+		['checkCitations', { operation: 'checkCitations', citationInput: 'text', citationText: 'See [1].' }],
+	])('refuses a carried-over auto on %s at node version 1.4 without calling the API', async (_op, params) => {
+		const ctx = createContext({ ...params, language: 'auto' }, noCall, false, 1, { typeVersion: 1.4 });
+		await expect(new Lenz().execute.call(ctx.ctx)).rejects.toThrow(/Auto, which Verify Batch and Check Citations do not support/);
+		expect(ctx.httpMock).not.toHaveBeenCalled();
+	});
+
+	it('leaves a version 1.3 node sending auto as typed, as it always did', async () => {
+		const { calls } = await runNode(
+			{ operation: 'verifyBatch', batchClaims: { claim: [{ text: 'Claim one' }] }, language: 'auto', waitForCompletion: false },
+			() => ({ batch_id: 'b1', items: [] }),
+			false,
+			1,
+			{ typeVersion: 1.3 },
+		);
+		expect((calls[0].body as IDataObject).language).toBe('auto');
 	});
 
 	it.each(cases)('sends auto unchanged as body.language on %s', async (_op, params, responder, url) => {
@@ -1741,7 +1806,7 @@ describe('Lenz node - client identification', () => {
 	// keeps its own output keys.
 	it('every node version asks for API version 2026-10-11', async () => {
 		const versions = new Lenz().description.version as number[];
-		expect(versions).toEqual([1, 1.1, 1.2, 1.3]);
+		expect(versions).toEqual([1, 1.1, 1.2, 1.3, 1.4]);
 		for (const typeVersion of [...versions, undefined]) {
 			for (const operation of ['usage', 'assess', 'verify']) {
 				const { calls } = await runNode(
@@ -3192,6 +3257,7 @@ describe('Lenz node - Authentication', () => {
 		[1.1, 'lenzApi'],
 		[1.2, 'lenzOAuth2Api'],
 		[1.3, 'lenzOAuth2Api'],
+		[1.4, 'lenzOAuth2Api'],
 	])('a version %s node that never saved authentication uses %s', async (typeVersion, credential) => {
 		const { httpMock } = await runNode({ operation: 'usage' }, usage, false, 1, { typeVersion });
 		expect(httpMock.mock.calls[0][0]).toBe(credential);
@@ -3244,13 +3310,14 @@ describe('Lenz node - Authentication', () => {
 		[1.1, 'apiKey'],
 		[1.2, 'oAuth2'],
 		[1.3, 'oAuth2'],
+		[1.4, 'oAuth2'],
 	])('version %s defaults to %s', (version, expected) => {
 		expect(authenticationDefaultAt(version)).toBe(expected);
 	});
 
 	it('a new node is created at the version that defaults to OAuth', () => {
 		const versions = new Lenz().description.version as number[];
-		expect(Math.max(...versions)).toBe(1.3);
+		expect(Math.max(...versions)).toBe(1.4);
 	});
 
 	it('offers each credential only under its own authentication value', () => {

@@ -88,19 +88,36 @@ describe('Review resource parameter keys (saved in 0.8.0 workflows)', () => {
 		}
 	});
 
-	it('every copy of a shared key keeps one type and never shows twice for an operation', () => {
-		for (const key of ['waitForCompletion', 'maxWaitSeconds', 'webhookUrl', 'operation', 'additionalFields', 'language']) {
-			const copies = props.filter((p) => p.name === key);
-			if (key !== 'operation') {
-				expect(new Set(copies.map((c) => c.type)).size).toBe(1);
-			}
-			const seen = new Map<string, number>();
-			for (const copy of copies) {
-				for (const op of (copy.displayOptions?.show?.operation as string[] | undefined) ?? []) {
-					seen.set(op, (seen.get(op) ?? 0) + 1);
+	// Whether a copy is shown at a node version, read the way n8n reads
+	// `@version`: a literal list, or `_cnd` ranges (only lt / gte are used here).
+	const shownAtVersion = (copy: INodeProperties, version: number) => {
+		const conditions = copy.displayOptions?.show?.['@version'] as unknown[] | undefined;
+		if (conditions === undefined) return true;
+		return conditions.some((c) => {
+			if (typeof c === 'number') return c === version;
+			const cnd = (c as { _cnd: { lt?: number; gte?: number } })._cnd;
+			if (cnd.lt !== undefined) return version < cnd.lt;
+			if (cnd.gte !== undefined) return version >= cnd.gte;
+			throw new Error(`unhandled @version condition ${JSON.stringify(c)}`);
+		});
+	};
+
+	it('at every node version, a shared key keeps one type and never shows twice for an operation', () => {
+		const versions = new Lenz().description.version as number[];
+		for (const version of versions) {
+			for (const key of ['waitForCompletion', 'maxWaitSeconds', 'webhookUrl', 'operation', 'additionalFields', 'language']) {
+				const copies = props.filter((p) => p.name === key && shownAtVersion(p, version));
+				if (key !== 'operation') {
+					expect([key, version, new Set(copies.map((c) => c.type)).size]).toEqual([key, version, 1]);
 				}
+				const seen = new Map<string, number>();
+				for (const copy of copies) {
+					for (const op of (copy.displayOptions?.show?.operation as string[] | undefined) ?? []) {
+						seen.set(op, (seen.get(op) ?? 0) + 1);
+					}
+				}
+				for (const [op, n] of seen) expect([key, version, op, n]).toEqual([key, version, op, 1]);
 			}
-			for (const [op, n] of seen) expect([key, op, n]).toEqual([key, op, 1]);
 		}
 	});
 
