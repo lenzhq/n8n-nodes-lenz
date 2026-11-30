@@ -892,7 +892,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": "https://lenz.io/api/v1/verifications/b452a842",
       "rationale": "The claim is verified.",
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      }
     ]
    }
@@ -928,7 +931,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      }
     ]
    }
@@ -950,7 +956,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      }
     ]
    }
@@ -972,7 +981,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": "no_claim",
+      "identified_claims": [],
+      "hint": "The input is a greeting. Send one factual claim, or run the text through /extract to enumerate its claims."
      },
      {
       "claim": "hello",
@@ -982,7 +994,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": "no_claim",
+      "identified_claims": [],
+      "hint": "The input is a greeting. Send one factual claim, or run the text through /extract to enumerate its claims."
      }
     ]
    }
@@ -1004,7 +1019,13 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [
+       "Second claim.",
+       "Third claim."
+      ],
+      "hint": null
      },
      {
       "claim": "A plain claim.",
@@ -1014,7 +1035,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      }
     ]
    }
@@ -1036,7 +1060,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      },
      {
       "claim": "hello there",
@@ -1046,7 +1073,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": "no_claim",
+      "identified_claims": [],
+      "hint": "The input is a greeting. Send one factual claim, or run the text through /extract to enumerate its claims."
      },
      {
       "claim": "vendor is down",
@@ -1056,7 +1086,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": "upstream_unavailable",
+      "identified_claims": [],
+      "hint": "A model provider was unavailable for this item. Retry it; nothing was charged."
      },
      {
       "claim": "cannot frame",
@@ -1066,7 +1099,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": "internal",
+      "identified_claims": [],
+      "hint": "This item could not be processed; retrying it as-is will not help. Send it rephrased as one factual statement; nothing was charged."
      }
     ]
    }
@@ -1088,7 +1124,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": "The river runs through the city.",
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      }
     ]
    }
@@ -1122,7 +1161,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": "The registry lists 4,200 filings for 2024 and has not revised the figure.",
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      }
     ]
    }
@@ -1144,7 +1186,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      },
      {
       "claim": "Claim number 1 is documented.",
@@ -1154,7 +1199,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      },
      {
       "claim": "Claim number 2 is documented.",
@@ -1164,7 +1212,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      },
      {
       "claim": "Claim number 3 is documented.",
@@ -1174,7 +1225,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      },
      {
       "claim": "Claim number 4 is documented.",
@@ -1184,7 +1238,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      },
      {
       "claim": "Claim number 5 is documented.",
@@ -1194,7 +1251,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      },
      {
       "claim": "Claim number 6 is documented.",
@@ -1204,7 +1264,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      },
      {
       "claim": "Claim number 7 is documented.",
@@ -1214,7 +1277,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      },
      {
       "claim": "Claim number 8 is documented.",
@@ -1224,7 +1290,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      },
      {
       "claim": "Claim number 9 is documented.",
@@ -1234,7 +1303,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      },
      {
       "claim": "Claim number 10 is documented.",
@@ -1244,7 +1316,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      },
      {
       "claim": "Claim number 11 is documented.",
@@ -1254,7 +1329,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      },
      {
       "claim": "Claim number 12 is documented.",
@@ -1264,7 +1342,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      },
      {
       "claim": "Claim number 13 is documented.",
@@ -1274,7 +1355,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      },
      {
       "claim": "Claim number 14 is documented.",
@@ -1284,7 +1368,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      },
      {
       "claim": "Claim number 15 is documented.",
@@ -1294,7 +1381,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      },
      {
       "claim": "Claim number 16 is documented.",
@@ -1304,7 +1394,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      },
      {
       "claim": "Claim number 17 is documented.",
@@ -1314,7 +1407,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      },
      {
       "claim": "Claim number 18 is documented.",
@@ -1324,7 +1420,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      },
      {
       "claim": "Claim number 19 is documented.",
@@ -1334,7 +1433,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      }
     ]
    }
@@ -1356,7 +1458,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      },
      {
       "claim": "The Moon is made of cheese.",
@@ -1366,7 +1471,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      },
      {
       "claim": "The Pacific is the deepest ocean.",
@@ -1376,7 +1484,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": null,
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      }
     ]
    }
@@ -1398,7 +1509,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": "Mercury, not Venus, is the closest planet to the Sun.",
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      },
      {
       "claim": "Mercury is the closest planet to the Sun.",
@@ -1408,7 +1522,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": "Mercury is the innermost planet.",
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      }
     ]
    }
@@ -2825,49 +2942,6 @@ export const canonicalOutput: Record<
   "threw": null,
   "thrown": null
  },
- "errors__ask_empty_message": {
-  "ok": [
-   {
-    "error": "Your request is invalid or could not be processed by the service",
-    "status_code": 422
-   }
-  ],
-  "threw": null,
-  "thrown": {
-   "message": "Your request is invalid or could not be processed by the service",
-   "description": "Message cannot be empty.",
-   "httpCode": "422"
-  }
- },
- "errors__ask_failed": {
-  "ok": [
-   {
-    "error": "Bad gateway - the service failed to handle your request",
-    "status_code": 502,
-    "code": "ask_failed"
-   }
-  ],
-  "threw": null,
-  "thrown": {
-   "message": "Bad gateway - the service failed to handle your request",
-   "description": "ask_failed",
-   "httpCode": "502"
-  }
- },
- "errors__ask_not_completed": {
-  "ok": [
-   {
-    "error": "Bad request - please check your parameters",
-    "status_code": 400
-   }
-  ],
-  "threw": null,
-  "thrown": {
-   "message": "Bad request - please check your parameters",
-   "description": "Ask is only available for completed verifications.",
-   "httpCode": "400"
-  }
- },
  "errors__auth_bad_key": {
   "ok": [
    {
@@ -2923,26 +2997,6 @@ export const canonicalOutput: Record<
    "message": "The resource you are requesting could not be found",
    "description": "Task not found.",
    "httpCode": "404"
-  }
- },
- "errors__payment_required_ask": {
-  "ok": [
-   {
-    "error": "Payment required - perhaps check your payment details?",
-    "status_code": 402,
-    "code": "no_credits",
-    "cost": 1,
-    "credits_remaining": 0,
-    "upgrade_url": "https://lenz.io/plans?wall=3f2b8c1e-5a4d-4e6f-9a7b-1c2d3e4f5a6b",
-    "error_message": "Lenz: No remaining ask credits.",
-    "error_description": "This call costs 1 credit and you have 0 left. Retrying will not help — this clears when you top up or your monthly credits reset. See https://lenz.io/plans?wall=3f2b8c1e-5a4d-4e6f-9a7b-1c2d3e4f5a6b (credits reset 2026-09-01T10:00:00+00:00)."
-   }
-  ],
-  "threw": null,
-  "thrown": {
-   "message": "Lenz: No remaining ask credits.",
-   "description": "This call costs 1 credit and you have 0 left. Retrying will not help — this clears when you top up or your monthly credits reset. See https://lenz.io/plans?wall=3f2b8c1e-5a4d-4e6f-9a7b-1c2d3e4f5a6b (credits reset 2026-09-01T10:00:00+00:00).",
-   "httpCode": "402"
   }
  },
  "errors__payment_required_assess": {
@@ -3023,24 +3077,6 @@ export const canonicalOutput: Record<
    "message": "Lenz: Daily /extract limit of 1000 reached for this account. The allowance is shared by every key on the account and by extractions run from the Lenz website. Resets in ~15 minutes.",
    "description": "Rate limited (HTTP 429). Nothing was charged, and the stated limit is 1000. That is too long to wait inside a workflow: the execution would stay pending for ~15 minutes, where an execution timeout or a Cloud duration limit can cancel it before the limit clears. Re-run the workflow after the reset, or schedule it for then, or raise the cap: https://lenz.io/plans.",
    "httpCode": "429"
-  }
- },
- "errors__service_unavailable_ask": {
-  "ok": [
-   {
-    "error": "Service unavailable - try again later or consider setting this node to retry automatically (in the node settings)",
-    "status_code": 503,
-    "code": "upstream_unavailable",
-    "retry_after": 90,
-    "error_message": "Lenz: Lenz's model providers are temporarily unavailable — retry in ~90s.",
-    "error_description": "Transient (HTTP 503, code: upstream_unavailable). Nothing was charged. Wait ~90s before submitting again: send this node's error output into a Wait node set to 90 seconds — Wait Unit: Seconds, since it defaults to Hours — and loop it back, or re-run the workflow after the wait. \"Retry On Fail\" is not enough on its own — its tries are spaced too closely to clear the wait."
-   }
-  ],
-  "threw": null,
-  "thrown": {
-   "message": "Lenz: Lenz's model providers are temporarily unavailable — retry in ~90s.",
-   "description": "Transient (HTTP 503, code: upstream_unavailable). Nothing was charged. Wait ~90s before submitting again: send this node's error output into a Wait node set to 90 seconds — Wait Unit: Seconds, since it defaults to Hours — and loop it back, or re-run the workflow after the wait. \"Retry On Fail\" is not enough on its own — its tries are spaced too closely to clear the wait.",
-   "httpCode": "503"
   }
  },
  "errors__service_unavailable_capacity": {
@@ -3228,17 +3264,6 @@ export const canonicalOutput: Record<
       "positions": null
      }
     ],
-    "domain": "Economics",
-    "key_entities": [
-     {
-      "name": "Alpha",
-      "type": "organization"
-     },
-     {
-      "name": "Beta",
-      "type": "organization"
-     }
-    ],
     "presumed_intent": "Verify reported figures",
     "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year.",
     "claim": "Beta fell 3% last year.",
@@ -3279,17 +3304,6 @@ export const canonicalOutput: Record<
       "positions": null
      }
     ],
-    "domain": "Economics",
-    "key_entities": [
-     {
-      "name": "Alpha",
-      "type": "organization"
-     },
-     {
-      "name": "Beta",
-      "type": "organization"
-     }
-    ],
     "presumed_intent": "Verify reported figures",
     "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year.",
     "claim": "Alpha rose 5% in 2024.",
@@ -3310,17 +3324,6 @@ export const canonicalOutput: Record<
    {
     "status": "not_a_claim",
     "claims": [],
-    "domain": "",
-    "key_entities": [
-     {
-      "name": "Alpha",
-      "type": "organization"
-     },
-     {
-      "name": "Beta",
-      "type": "organization"
-     }
-    ],
     "presumed_intent": "Verify reported figures",
     "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year.",
     "claim": "",
@@ -3345,17 +3348,6 @@ export const canonicalOutput: Record<
      {
       "claim": "Beta fell 3% last year.",
       "positions": null
-     }
-    ],
-    "domain": "Economics",
-    "key_entities": [
-     {
-      "name": "Alpha",
-      "type": "organization"
-     },
-     {
-      "name": "Beta",
-      "type": "organization"
      }
     ],
     "presumed_intent": "Verify reported figures",
@@ -3387,17 +3379,6 @@ export const canonicalOutput: Record<
         "text": "Alpha rose 5% in 2024."
        }
       ]
-     }
-    ],
-    "domain": "Economics",
-    "key_entities": [
-     {
-      "name": "Alpha",
-      "type": "organization"
-     },
-     {
-      "name": "Beta",
-      "type": "organization"
      }
     ],
     "presumed_intent": "Verify reported figures",
@@ -3447,17 +3428,6 @@ export const canonicalOutput: Record<
         "text": "Beta fell 3% last year."
        }
       ]
-     }
-    ],
-    "domain": "Economics",
-    "key_entities": [
-     {
-      "name": "Alpha",
-      "type": "organization"
-     },
-     {
-      "name": "Beta",
-      "type": "organization"
      }
     ],
     "presumed_intent": "Verify reported figures",
@@ -3522,17 +3492,6 @@ export const canonicalOutput: Record<
       ]
      }
     ],
-    "domain": "Economics",
-    "key_entities": [
-     {
-      "name": "Alpha",
-      "type": "organization"
-     },
-     {
-      "name": "Beta",
-      "type": "organization"
-     }
-    ],
     "presumed_intent": "Verify reported figures",
     "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year.",
     "claim": "Alpha rose 5% in 2024.",
@@ -3574,8 +3533,6 @@ export const canonicalOutput: Record<
    {
     "status": "no_match",
     "claims": [],
-    "domain": "",
-    "key_entities": [],
     "presumed_intent": "",
     "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year.",
     "claim": "",
@@ -3594,8 +3551,6 @@ export const canonicalOutput: Record<
    {
     "status": "not_a_claim",
     "claims": [],
-    "domain": "",
-    "key_entities": [],
     "presumed_intent": "",
     "original_input": "What a lovely day.",
     "claim": "",
@@ -3618,17 +3573,6 @@ export const canonicalOutput: Record<
       "positions": null
      }
     ],
-    "domain": "Economics",
-    "key_entities": [
-     {
-      "name": "Alpha",
-      "type": "organization"
-     },
-     {
-      "name": "Beta",
-      "type": "organization"
-     }
-    ],
     "presumed_intent": "Verify reported figures",
     "original_input": "Alpha rose 5% in 2024.",
     "claim": "Alpha rose 5% in 2024.",
@@ -3649,17 +3593,6 @@ export const canonicalOutput: Record<
      {
       "claim": "Alpha rose 5% in 2024.",
       "positions": null
-     }
-    ],
-    "domain": "Economics",
-    "key_entities": [
-     {
-      "name": "Alpha",
-      "type": "organization"
-     },
-     {
-      "name": "Beta",
-      "type": "organization"
      }
     ],
     "presumed_intent": "Verify reported figures",
@@ -3686,17 +3619,6 @@ export const canonicalOutput: Record<
      {
       "claim": "Beta fell 3% last year.",
       "positions": null
-     }
-    ],
-    "domain": "Economics",
-    "key_entities": [
-     {
-      "name": "Alpha",
-      "type": "organization"
-     },
-     {
-      "name": "Beta",
-      "type": "organization"
      }
     ],
     "presumed_intent": "Verify reported figures",
@@ -3761,17 +3683,6 @@ export const canonicalOutput: Record<
         "text": "Alpha rose 5% in 2024."
        }
       ]
-     }
-    ],
-    "domain": "Economics",
-    "key_entities": [
-     {
-      "name": "Alpha",
-      "type": "organization"
-     },
-     {
-      "name": "Beta",
-      "type": "organization"
      }
     ],
     "presumed_intent": "Verify reported figures",
@@ -7321,8 +7232,6 @@ export const canonicalOutput: Record<
        "language": "en",
        "visibility": "private",
        "depth": "standard",
-       "domain": "",
-       "entities": [],
        "verdict": "False",
        "confidence": "high",
        "lenz_score": 2,
@@ -7380,8 +7289,6 @@ export const canonicalOutput: Record<
        "language": "en",
        "visibility": "private",
        "depth": "standard",
-       "domain": "",
-       "entities": [],
        "verdict": "False",
        "confidence": "high",
        "lenz_score": 2,
@@ -7612,8 +7519,6 @@ export const canonicalOutput: Record<
        "language": "en",
        "visibility": "private",
        "depth": "standard",
-       "domain": "",
-       "entities": [],
        "verdict": "False",
        "confidence": "high",
        "lenz_score": 2,
@@ -7700,8 +7605,6 @@ export const canonicalOutput: Record<
        "language": null,
        "visibility": null,
        "depth": null,
-       "domain": null,
-       "entities": [],
        "verdict": null,
        "confidence": null,
        "lenz_score": null,
@@ -8993,8 +8896,6 @@ export const canonicalOutput: Record<
        "language": "en",
        "visibility": "private",
        "depth": "standard",
-       "domain": "",
-       "entities": [],
        "verdict": "False",
        "confidence": "high",
        "lenz_score": 2,
@@ -9148,8 +9049,6 @@ export const canonicalOutput: Record<
        "language": "en",
        "visibility": "private",
        "depth": "standard",
-       "domain": "",
-       "entities": [],
        "verdict": "False",
        "confidence": "high",
        "lenz_score": 2,
@@ -9511,8 +9410,6 @@ export const canonicalOutput: Record<
        "language": "en",
        "visibility": "private",
        "depth": "standard",
-       "domain": "",
-       "entities": [],
        "verdict": "False",
        "confidence": "high",
        "lenz_score": 2,
@@ -9587,8 +9484,6 @@ export const canonicalOutput: Record<
        "language": null,
        "visibility": null,
        "depth": null,
-       "domain": null,
-       "entities": [],
        "verdict": null,
        "confidence": null,
        "lenz_score": null,
@@ -9982,8 +9877,6 @@ export const canonicalOutput: Record<
        "language": null,
        "visibility": null,
        "depth": null,
-       "domain": null,
-       "entities": [],
        "verdict": null,
        "confidence": null,
        "lenz_score": null,
@@ -10431,8 +10324,6 @@ export const canonicalOutput: Record<
    {
     "verification_id": "0cce5f94",
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [],
     "verdict": "True",
     "confidence": "high",
     "lenz_score": 9,
@@ -10441,14 +10332,13 @@ export const canonicalOutput: Record<
     "suggested_rewrite": null,
     "created_at": "2026-09-01T10:00:00.000000+00:00",
     "completed_at": "2026-09-01T10:00:00.000000+00:00",
+    "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
     "language": "en",
     "modified_at": null
    },
    {
     "verification_id": "0f67b4fc",
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [],
     "verdict": "True",
     "confidence": "high",
     "lenz_score": 9,
@@ -10457,6 +10347,7 @@ export const canonicalOutput: Record<
     "suggested_rewrite": null,
     "created_at": "2026-09-01T10:00:00.000000+00:00",
     "completed_at": "2026-09-01T10:00:00.000000+00:00",
+    "url": "https://lenz.io/c/the-earth-is-round-0f67b4fc",
     "language": "en",
     "modified_at": null
    }
@@ -10469,8 +10360,6 @@ export const canonicalOutput: Record<
    {
     "verification_id": "0cce5f94",
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [],
     "verdict": "True",
     "confidence": "high",
     "lenz_score": 9,
@@ -10479,6 +10368,7 @@ export const canonicalOutput: Record<
     "suggested_rewrite": null,
     "created_at": "2026-09-01T10:00:00.000000+00:00",
     "completed_at": "2026-09-01T10:00:00.000000+00:00",
+    "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
     "language": "en",
     "modified_at": null
    }
@@ -10491,8 +10381,6 @@ export const canonicalOutput: Record<
    {
     "verification_id": "0cce5f94",
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [],
     "verdict": "True",
     "confidence": "high",
     "lenz_score": 9,
@@ -10501,6 +10389,7 @@ export const canonicalOutput: Record<
     "suggested_rewrite": null,
     "created_at": "2026-09-01T10:00:00.000000+00:00",
     "completed_at": "2026-09-01T10:00:00.000000+00:00",
+    "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
     "language": "en",
     "modified_at": null
    }
@@ -10523,8 +10412,6 @@ export const canonicalOutput: Record<
    {
     "verification_id": "0cce5f94",
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [],
     "verdict": "True",
     "confidence": "high",
     "lenz_score": 9,
@@ -10533,6 +10420,7 @@ export const canonicalOutput: Record<
     "suggested_rewrite": null,
     "created_at": "2026-09-01T10:00:00.000000+00:00",
     "completed_at": "2026-09-01T10:00:00.000000+00:00",
+    "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
     "language": "en",
     "modified_at": null
    }
@@ -10711,13 +10599,6 @@ export const canonicalOutput: Record<
      "Relies on limited sources"
     ],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "citations": [
      {
@@ -10736,6 +10617,7 @@ export const canonicalOutput: Record<
      }
     ],
     "verification_id": "ab6b91fe",
+    "url": "https://lenz.io/c/the-earth-is-round-ab6b91fe",
     "visibility": "private",
     "depth": "standard",
     "language": "en",
@@ -10761,13 +10643,6 @@ export const canonicalOutput: Record<
      "Relies on limited sources"
     ],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "citations": [
      {
@@ -10786,6 +10661,7 @@ export const canonicalOutput: Record<
      }
     ],
     "verification_id": "ab6b91fe",
+    "url": "https://lenz.io/c/the-earth-is-round-ab6b91fe",
     "visibility": "private",
     "depth": "standard",
     "language": "en",
@@ -10811,13 +10687,6 @@ export const canonicalOutput: Record<
      "Relies on limited sources"
     ],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "citations": [
      {
@@ -10836,6 +10705,7 @@ export const canonicalOutput: Record<
      }
     ],
     "verification_id": "ab6b91fe",
+    "url": "https://lenz.io/c/the-earth-is-round-ab6b91fe",
     "visibility": "private",
     "depth": "standard",
     "language": "en",
@@ -10861,13 +10731,6 @@ export const canonicalOutput: Record<
      "Relies on limited sources"
     ],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "citations": [
      {
@@ -10886,6 +10749,7 @@ export const canonicalOutput: Record<
      }
     ],
     "verification_id": "ab6b91fe",
+    "url": "https://lenz.io/c/the-earth-is-round-ab6b91fe",
     "visibility": "private",
     "depth": "standard",
     "language": "en",
@@ -10911,13 +10775,6 @@ export const canonicalOutput: Record<
      "Relies on limited sources"
     ],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "citations": [
      {
@@ -10936,6 +10793,7 @@ export const canonicalOutput: Record<
      }
     ],
     "verification_id": "ab6b91fe",
+    "url": "https://lenz.io/c/the-earth-is-round-ab6b91fe",
     "visibility": "private",
     "depth": "standard",
     "language": "en",
@@ -10961,13 +10819,6 @@ export const canonicalOutput: Record<
      "Relies on limited sources"
     ],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "citations": [
      {
@@ -10986,6 +10837,7 @@ export const canonicalOutput: Record<
      }
     ],
     "verification_id": "ab6b91fe",
+    "url": "https://lenz.io/c/the-earth-is-round-ab6b91fe",
     "visibility": "private",
     "depth": "standard",
     "language": "en",
@@ -11070,12 +10922,10 @@ export const canonicalOutput: Record<
     "claims": [
      {
       "claim": "The Earth is round.",
-      "domain": "Science",
       "text": "The Earth is round."
      },
      {
       "claim": "Water boils at 100C at sea level.",
-      "domain": "Science",
       "text": "Water boils at 100C at sea level."
      }
     ],
@@ -11214,13 +11064,6 @@ export const canonicalOutput: Record<
      "Relies on limited sources"
     ],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "citations": [
      {
@@ -11239,6 +11082,7 @@ export const canonicalOutput: Record<
      }
     ],
     "verification_id": "ab6b91fe",
+    "url": "https://lenz.io/c/the-earth-is-round-ab6b91fe",
     "visibility": "private",
     "depth": "standard",
     "language": "en",
@@ -11364,13 +11208,6 @@ export const canonicalOutput: Record<
      "Relies on limited sources"
     ],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "citations": [
      {
@@ -11389,6 +11226,7 @@ export const canonicalOutput: Record<
      }
     ],
     "verification_id": "0cce5f94",
+    "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
     "visibility": "private",
     "depth": "standard",
     "language": "en",
@@ -11414,13 +11252,6 @@ export const canonicalOutput: Record<
      "Relies on limited sources"
     ],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "citations": [
      {
@@ -11439,6 +11270,7 @@ export const canonicalOutput: Record<
      }
     ],
     "verification_id": "0cce5f94",
+    "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
     "visibility": "private",
     "depth": "standard",
     "language": "en",
@@ -11496,13 +11328,6 @@ export const canonicalOutput: Record<
      "Relies on limited sources"
     ],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "citations": [
      {
@@ -11521,6 +11346,7 @@ export const canonicalOutput: Record<
      }
     ],
     "verification_id": "0cce5f94",
+    "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
     "visibility": "private",
     "depth": "standard",
     "language": "en",
@@ -11546,13 +11372,6 @@ export const canonicalOutput: Record<
      "Relies on limited sources"
     ],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "citations": [
      {
@@ -11571,6 +11390,7 @@ export const canonicalOutput: Record<
      }
     ],
     "verification_id": "0cce5f94",
+    "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
     "visibility": "private",
     "depth": "standard",
     "language": "en",
@@ -11628,13 +11448,6 @@ export const canonicalOutput: Record<
      "Relies on limited sources"
     ],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "citations": [
      {
@@ -11653,6 +11466,7 @@ export const canonicalOutput: Record<
      }
     ],
     "verification_id": "0cce5f94",
+    "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
     "visibility": "private",
     "depth": "standard",
     "language": "en",
@@ -11678,13 +11492,6 @@ export const canonicalOutput: Record<
      "Relies on limited sources"
     ],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "citations": [
      {
@@ -11703,6 +11510,7 @@ export const canonicalOutput: Record<
      }
     ],
     "verification_id": "0cce5f94",
+    "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
     "visibility": "private",
     "depth": "standard",
     "language": "en",
@@ -11760,13 +11568,6 @@ export const canonicalOutput: Record<
      "Relies on limited sources"
     ],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "citations": [
      {
@@ -11785,6 +11586,7 @@ export const canonicalOutput: Record<
      }
     ],
     "verification_id": "0cce5f94",
+    "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
     "visibility": "private",
     "depth": "standard",
     "language": "en",
@@ -11810,13 +11612,6 @@ export const canonicalOutput: Record<
      "Relies on limited sources"
     ],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "citations": [
      {
@@ -11835,6 +11630,7 @@ export const canonicalOutput: Record<
      }
     ],
     "verification_id": "0cce5f94",
+    "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
     "visibility": "private",
     "depth": "standard",
     "language": "en",
@@ -11892,13 +11688,6 @@ export const canonicalOutput: Record<
      "Relies on limited sources"
     ],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "citations": [
      {
@@ -11917,6 +11706,7 @@ export const canonicalOutput: Record<
      }
     ],
     "verification_id": "0cce5f94",
+    "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
     "visibility": "private",
     "depth": "standard",
     "language": "en",
@@ -11942,13 +11732,6 @@ export const canonicalOutput: Record<
      "Relies on limited sources"
     ],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "citations": [
      {
@@ -11967,6 +11750,7 @@ export const canonicalOutput: Record<
      }
     ],
     "verification_id": "0cce5f94",
+    "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
     "visibility": "private",
     "depth": "standard",
     "language": "en",
@@ -12024,13 +11808,6 @@ export const canonicalOutput: Record<
      "Relies on limited sources"
     ],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "citations": [
      {
@@ -12049,6 +11826,7 @@ export const canonicalOutput: Record<
      }
     ],
     "verification_id": "0cce5f94",
+    "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
     "visibility": "private",
     "depth": "standard",
     "language": "en",
@@ -12074,13 +11852,6 @@ export const canonicalOutput: Record<
      "Relies on limited sources"
     ],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "citations": [
      {
@@ -12099,6 +11870,7 @@ export const canonicalOutput: Record<
      }
     ],
     "verification_id": "0cce5f94",
+    "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
     "visibility": "private",
     "depth": "standard",
     "language": "en",
@@ -12154,11 +11926,10 @@ export const canonicalOutput: Record<
     "suggested_rewrite": "",
     "warnings": [],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [],
     "presumed_intent": "",
     "citations": [],
     "verification_id": "0cce5f94",
+    "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
     "visibility": "private",
     "depth": "standard",
     "language": "en",
@@ -12182,11 +11953,10 @@ export const canonicalOutput: Record<
     "suggested_rewrite": "",
     "warnings": [],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [],
     "presumed_intent": "",
     "citations": [],
     "verification_id": "0cce5f94",
+    "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
     "visibility": "private",
     "depth": "standard",
     "language": "en",
@@ -12225,11 +11995,10 @@ export const canonicalOutput: Record<
     "suggested_rewrite": "",
     "warnings": [],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [],
     "presumed_intent": "",
     "citations": [],
     "verification_id": "0cce5f94",
+    "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
     "visibility": "private",
     "depth": "standard",
     "language": "en",
@@ -12253,11 +12022,10 @@ export const canonicalOutput: Record<
     "suggested_rewrite": "",
     "warnings": [],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [],
     "presumed_intent": "",
     "citations": [],
     "verification_id": "0cce5f94",
+    "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
     "visibility": "private",
     "depth": "standard",
     "language": "en",
@@ -12296,8 +12064,6 @@ export const canonicalOutput: Record<
     "suggested_rewrite": "",
     "warnings": [],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [],
     "presumed_intent": "",
     "citations": [
      {
@@ -12309,6 +12075,7 @@ export const canonicalOutput: Record<
      }
     ],
     "verification_id": "0cce5f94",
+    "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
     "visibility": "private",
     "depth": "standard",
     "language": "en",
@@ -12332,8 +12099,6 @@ export const canonicalOutput: Record<
     "suggested_rewrite": "",
     "warnings": [],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [],
     "presumed_intent": "",
     "citations": [
      {
@@ -12345,6 +12110,7 @@ export const canonicalOutput: Record<
      }
     ],
     "verification_id": "0cce5f94",
+    "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
     "visibility": "private",
     "depth": "standard",
     "language": "en",
@@ -12407,13 +12173,6 @@ export const canonicalOutput: Record<
      "Relies on limited sources"
     ],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "citations": [
      {
@@ -12432,6 +12191,7 @@ export const canonicalOutput: Record<
      }
     ],
     "verification_id": "0cce5f94",
+    "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
     "visibility": "private",
     "depth": "standard",
     "language": "en",
@@ -12457,13 +12217,6 @@ export const canonicalOutput: Record<
      "Relies on limited sources"
     ],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "citations": [
      {
@@ -12482,6 +12235,7 @@ export const canonicalOutput: Record<
      }
     ],
     "verification_id": "0cce5f94",
+    "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
     "visibility": "private",
     "depth": "standard",
     "language": "en",
@@ -12598,13 +12352,6 @@ export const canonicalOutput: Record<
      "Relies on limited sources"
     ],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "citations": [
      {
@@ -12623,6 +12370,7 @@ export const canonicalOutput: Record<
      }
     ],
     "verification_id": "0cce5f94",
+    "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
     "visibility": "public",
     "depth": "standard",
     "language": "en",
@@ -12648,13 +12396,6 @@ export const canonicalOutput: Record<
      "Relies on limited sources"
     ],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "citations": [
      {
@@ -12673,6 +12414,7 @@ export const canonicalOutput: Record<
      }
     ],
     "verification_id": "0cce5f94",
+    "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
     "visibility": "public",
     "depth": "standard",
     "language": "en",
@@ -12730,13 +12472,6 @@ export const canonicalOutput: Record<
      "Relies on limited sources"
     ],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "citations": [
      {
@@ -12755,6 +12490,7 @@ export const canonicalOutput: Record<
      }
     ],
     "verification_id": "0cce5f94",
+    "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
     "visibility": "public",
     "depth": "standard",
     "language": "en",
@@ -12780,13 +12516,6 @@ export const canonicalOutput: Record<
      "Relies on limited sources"
     ],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "citations": [
      {
@@ -12805,6 +12534,7 @@ export const canonicalOutput: Record<
      }
     ],
     "verification_id": "0cce5f94",
+    "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
     "visibility": "public",
     "depth": "standard",
     "language": "en",
@@ -12891,13 +12621,6 @@ export const canonicalOutput: Record<
      "Relies on limited sources"
     ],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "citations": [
      {
@@ -12916,6 +12639,7 @@ export const canonicalOutput: Record<
      }
     ],
     "verification_id": "0cce5f94",
+    "url": "https://lenz.io/c/claim-0cce5f94",
     "visibility": "private",
     "depth": "standard",
     "language": "en",
@@ -12941,13 +12665,6 @@ export const canonicalOutput: Record<
      "Relies on limited sources"
     ],
     "claim": "The Earth is round.",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "citations": [
      {
@@ -12966,6 +12683,7 @@ export const canonicalOutput: Record<
      }
     ],
     "verification_id": "0cce5f94",
+    "url": "https://lenz.io/c/claim-0cce5f94",
     "visibility": "private",
     "depth": "standard",
     "language": "en",
@@ -13037,7 +12755,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": "No source the reviewers found records the vote or the budget.",
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      },
      {
       "claim": "The Danube flows through Vienna.",
@@ -13047,7 +12768,10 @@ export const canonicalOutput: Record<
       "language": "en",
       "verification_url": null,
       "rationale": "The river runs through the city.",
-      "searched_pages": []
+      "searched_pages": [],
+      "error_code": null,
+      "identified_claims": [],
+      "hint": null
      }
     ]
    }

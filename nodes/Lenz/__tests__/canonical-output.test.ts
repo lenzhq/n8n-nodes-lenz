@@ -17,14 +17,14 @@ import { runRecordedCase, thrownBy } from './recorded-harness';
 
 void sleep;
 
-const VERSIONS = [1, 1.1, 1.2, 1.3];
+const VERSIONS = [1, 1.1, 1.2, 1.3, 1.4];
 
 describe('every node version gives the 0.9.1 version 1.3 output', () => {
 	const names = Object.keys(canonicalCases);
 
 	it('covers every recorded case', () => {
 		expect(Object.keys(canonicalOutput).sort()).toEqual([...names].sort());
-		expect(names.length).toBeGreaterThan(270);
+		expect(names.length).toBeGreaterThan(265);
 	});
 
 	const cases = VERSIONS.flatMap((version) => names.map((name) => [version, name] as const));

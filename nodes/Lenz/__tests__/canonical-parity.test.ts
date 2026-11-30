@@ -26,7 +26,10 @@ import { runRecordedCase } from './recorded-harness';
 void sleep;
 
 // Every place `actual` lacks a key `expected` has, or holds another value.
-// Paths read like `[0].claims[1].verdict`. Keys only `actual` has are allowed.
+// Paths read like `[0].claims[1].verdict`. Keys only `actual` has are allowed,
+// and retired output fields are excluded.
+const RETIRED_FIELDS = new Set(['domain', 'entities', 'key_entities']);
+
 function differences(actual: unknown, expected: unknown, path = ''): string[] {
 	if (Array.isArray(expected)) {
 		if (!Array.isArray(actual) || actual.length !== expected.length) return [path];
@@ -34,11 +37,12 @@ function differences(actual: unknown, expected: unknown, path = ''): string[] {
 	}
 	if (expected && typeof expected === 'object') {
 		if (!actual || typeof actual !== 'object' || Array.isArray(actual)) return [path];
-		return Object.entries(expected).flatMap(([k, v]) =>
-			k in (actual as object)
+		return Object.entries(expected).flatMap(([k, v]) => {
+			if (RETIRED_FIELDS.has(k)) return [];
+			return k in (actual as object)
 				? differences((actual as IDataObject)[k], v, `${path}.${k}`)
-				: [`${path}.${k}`],
-		);
+				: [`${path}.${k}`];
+		});
 	}
 	return actual === expected ? [] : [path];
 }
@@ -124,14 +128,14 @@ const KNOWN: Record<string, Record<string, string>> = {
 	verify__stored_progress_failed_insufficient_evidence: { '[0].message': PROSE },
 };
 
-const VERSIONS = [1, 1.1, 1.2, 1.3];
+const VERSIONS = [1, 1.1, 1.2, 1.3, 1.4];
 
 describe('every node version gives the 0.8.0 output from the 2026-10-11 shape', () => {
 	const names = Object.keys(canonicalCases);
 
 	it('covers every recorded case', () => {
 		expect(Object.keys(output080).sort()).toEqual([...names].sort());
-		expect(names.length).toBeGreaterThan(270);
+		expect(names.length).toBeGreaterThan(265);
 		for (const name of Object.keys(KNOWN)) expect(names).toContain(name);
 	});
 

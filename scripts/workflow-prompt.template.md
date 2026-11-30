@@ -37,8 +37,7 @@ regenerated when the node changes.
 **`verify`** — the full multi-model pipeline (research → debate → adjudication).
 Worth it when a wrong answer is expensive and someone will want to see the
 reasoning: publishing, legal or medical copy, anything a customer sees unedited.
-It returns citations, an executive summary, and a `verification_id` you can ask
-follow-up questions about. Do not put a `verify` on a path that needs to respond
+It returns citations, an executive summary, and a `verification_id`. Do not put a `verify` on a path that needs to respond
 quickly — it is the slowest thing here by two orders of magnitude, which is a
 long time inside a webhook. It also gives up if the pipeline overruns, returning
 `status: "timeout"` rather than a verdict; see the branching rule below.
@@ -83,6 +82,16 @@ either one silently:
   only selects among the claims the extractor already found — it cannot add
   one or reword one — and when nothing matches you get `status: "no_match"`
   and an empty list rather than the unfocused claims.
+- **`locate` on `extract`** ("Locate Claims") keeps only the claims found in
+  the text and fills `locations: [ { claim, positions: [ { start, end, text } ] } ]`
+  (`start`/`end` are `null` for a URL or a file). `start`/`end` count Unicode
+  code points of the Text field: slice with `Array.from(text).slice(start, end)`,
+  not `text.slice`. `locations` is `[]` when no claim is left and `null` when
+  Lenz could not locate them (or on a `no_match`).
+- **`suggestRewrite` on `assess`** ("Suggest Rewrite") adds `suggested_rewrite`
+  to each claim: a corrected sentence for a high-confidence False or Mostly
+  False claim, else `null`. It is not verified itself; show it to a person,
+  never write it back automatically.
 
 ## Where the check belongs
 
@@ -107,7 +116,7 @@ for Mixed, Mostly False and False, and `null` for the verdict `No Public Record`
 **`assess`** returns **one item containing every claim it found**:
 
 ```
-{ status: "ok", claims: [ { claim, verdict, confidence, passed, language, verification_url, rationale, searched_pages }, ... ] }
+{ status: "ok", claims: [ { claim, verdict, confidence, passed, language, verification_url, rationale, searched_pages, error_code, identified_claims, hint }, ... ] }
 ```
 
 `rationale` is a reviewer's note, not a checked source, and can be `null`. Put
@@ -130,7 +139,7 @@ a silent false.
 name from `assess`, with a different set of status values:
 
 ```
-{ status: "ready",       identified_claims: [ "Claim A", "Claim B" ], claim: "…", domain: "General" }
+{ status: "ready",       identified_claims: [ "Claim A", "Claim B" ], claim: "…" }
 { status: "not_a_claim", identified_claims: [], claim: "" }
 { status: "no_match",    identified_claims: [], claim: "", message: "…" }
 ```
@@ -292,8 +301,10 @@ it later. Add an error branch for it only if the user asked for one.
    - **Only verdict operations emit `passed`:** `assess`, `verify`, the
      `verifyStatus` poll, and the review and citation-check operations
      (`reviewDraft`, `getReview`, `cancelReview`, `checkCitations`,
-     `getCitationCheck`, `cancelCitationCheck`). `extract`, `verifyBatch`,
-     `ask`, `usage`, `select`, `cancelVerification`
+     `getCitationCheck`, `cancelCitationCheck`). `reviewDraft` and
+     `checkCitations` emit it only with `waitForCompletion` on; with it off they
+     return just `status`, the ID and a `message`. `extract`, `verifyBatch`,
+     `usage`, `select`, `cancelVerification`
      and every list or delete operation do not. Do not put an IF on `passed` after one of those — the
      field is `undefined` and every item takes the false branch. A workflow that
      ends in "list my verifications" is finished when it has listed them.
@@ -307,14 +318,14 @@ it later. Add an error branch for it only if the user asked for one.
      `passed` reports every one of those as "the claim is false" — a provider
      outage becomes a debunking. Gate on `status` first, route the non-verdict
      statuses somewhere of their own, and only then branch on `passed`.
-7. **`language` is an ISO 639-1 code, or `auto` on five operations.** Leave it
-   out for English. `auto` answers in the language of the submitted text, and is
-   accepted by `assess`, `verify`, `ask`, `extract` and `reviewDraft` only; on `extract` it means
-   the language of the text (of the page when the input is a URL), English for a text too short to tell; on `ask` it means
-   the language of the claim being discussed, on `reviewDraft` the language of
-   the draft (one language for the whole review), and on `assess` with several claims one
+7. **`language` is one of the codes listed under the operation tables, or `auto` on
+   four operations.** Any other value, `ES` or `es-ES` included, is an invalid
+   option on the node. Leave it out for English. `auto` answers in the language of the submitted text, and is
+   accepted by `assess`, `verify`, `extract` and `reviewDraft` only; on `extract` it means
+   the language of the text (of the page when the input is a URL), English for a text too short to tell;
+   on `reviewDraft` the language of the draft (one language for the whole review), and on `assess` with several claims one
    language is chosen for the whole request, so name a code for a list in mixed
-   languages. Select, Verify Batch and Check Citations need a code, not `auto`.
+   languages. Verify Batch and Check Citations need a code, not `auto`.
 
 ## Before you answer
 

@@ -26,7 +26,7 @@ your assumptions in one line underneath.
 | Field | Value |
 |---|---|
 | Node type | `n8n-nodes-lenz.lenz` |
-| `typeVersion` | `1.3` |
+| `typeVersion` | `1.4` |
 | Credential type | `lenzOAuth2Api` — **omit the `credentials` block entirely** (see rules) |
 | `authentication` | Omit it: the node defaults to `oAuth2` (`lenzOAuth2Api`). Set `"apiKey"` only if asked to use `lenzApi` |
 | Inputs / outputs | 1 main in, 1 main out |
@@ -37,8 +37,8 @@ Generated from `n8n-nodes-lenz`. Do not hand-edit.
 
 | `operation` | What it does | Parameters |
 |---|---|---|
-| `assess` | Fast 3-model panel verdict (~15s), one entry per claim found in the text | `text`**\***, `language` |
-| `extract` | Pull verifiable claims out of text, an uploaded file (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm), or a public web page, Google Doc, PDF, YouTube video, image, or audio URL. Free, capped at 1000 calls per account per day, shared across your API keys (resets 00:00 UTC). | `inputSource`, `binaryPropertyName`**\*** *(when `inputSource: "binary"`)*, `text`**\*** *(when `inputSource: "text"`)*, `focus`, `language` |
+| `assess` | Fast 3-model panel verdict (~15s), one entry per claim found in the text | `text`**\***, `suggestRewrite`, `language` |
+| `extract` | Pull verifiable claims out of text, an uploaded file (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm), or a public web page, Google Doc, PDF, YouTube video, image, or audio URL. Free, capped at 1000 calls per account per day, shared across your API keys (resets 00:00 UTC). | `inputSource`, `binaryPropertyName`**\*** *(when `inputSource: "binary"`)*, `startPage` *(when `inputSource: "binary"`)*, `endPage` *(when `inputSource: "binary"`)*, `text`**\*** *(when `inputSource: "text"`)*, `focus`, `locate`, `language` |
 | `verify` | Multi-model pipeline with sourced citations (~90s). Reserve for high-stakes claims. | `claim`**\***, `waitForCompletion`, `maxWaitSeconds`, `includeAudit`, `sourceUrl`, `webhookUrl`, `visibility`, `depth`, `language`, `additionalFields` |
 
 ### `resource: "review"` — Review
@@ -50,8 +50,9 @@ Generated from `n8n-nodes-lenz`. Do not hand-edit.
 | `checkCitations` | Check whether each cited source says what the text says it does: the links and DOIs in a text, or statement-source pairs you list. 1 credit per citation checked. | `citationInput`, `citationText`**\***, `citationPairs`, `maxCitations`, `citationOptions`, `waitForCompletion`, `language`, `additionalFields` |
 | `exportReview` | Download an annotated Word document (.docx) with inline verification comments for a completed text or file review | `reviewId`**\***, `binaryPropertyName`**\*** |
 | `getCitationCheck` | Retrieve a citation check by its ID | `citecheckId`**\*** |
+| `listReviews` | Retrieve the reviews stored in your Lenz account | `returnAll`, `limit` |
 | `getReview` | Retrieve a review by its ID | `reviewId`**\***, `issuesOnly` |
-| `reviewDraft` | Review a whole draft, URL, or uploaded file (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm): find its claims, quick-check them, deep-check the doubtful ones and optionally check its citations | `inputSource`, `binaryPropertyName`**\*** *(when `inputSource: "binary"`)*, `draft`**\*** *(when `inputSource: "text"`)*, `waitForCompletion`, `reviewOptions`, `visibility`, `language`, `additionalFields` |
+| `reviewDraft` | Review a whole draft, URL, or uploaded file (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm): find its claims, quick-check them, deep-check the doubtful ones and optionally check its citations | `inputSource`, `binaryPropertyName`**\*** *(when `inputSource: "binary"`)*, `startPage` *(when `inputSource: "binary"`)*, `endPage` *(when `inputSource: "binary"`)*, `draft`**\*** *(when `inputSource: "text"`)*, `waitForCompletion`, `reviewOptions`, `visibility`, `language`, `additionalFields` |
 
 ### `resource: "verification"` — Verification
 
@@ -66,14 +67,6 @@ Generated from `n8n-nodes-lenz`. Do not hand-edit.
 | `select` | Resolve a needs-input interrupt by picking which offered claims to verify | `taskId`**\***, `selectedClaims`**\*** |
 | `verifyBatch` | Submit up to 20 claims for deep verification at once, without waiting | `batchClaims`, `webhookUrl`, `visibility`, `depth`, `language` |
 
-### `resource: "askResource"` — Ask
-
-| `operation` | What it does | Parameters |
-|---|---|---|
-| `askHistory` | Retrieve the follow-up conversation, how many questions were used and whether another can be asked | `verificationId`**\*** |
-| `resetAsk` | Delete the follow-up conversation stored for a verification | `verificationId`**\*** |
-| `ask` | Ask a grounded follow-up question about a completed Verify (Deep) result | `verificationId`**\***, `question`**\***, `language` |
-
 ### `resource: "account"` — Account
 
 | `operation` | What it does | Parameters |
@@ -83,6 +76,8 @@ Generated from `n8n-nodes-lenz`. Do not hand-edit.
 
 `*` = required. Parameters not listed for an operation are not shown by the node and
 must not appear in the workflow JSON for it.
+
+`language` codes (lowercase, exactly as listed): `ar`, `be`, `bg`, `ca`, `cs`, `cy`, `da`, `de`, `el`, `en`, `es`, `et`, `eu`, `fi`, `fr`, `ga`, `hi`, `hr`, `hu`, `is`, `it`, `ko`, `lt`, `lv`, `mk`, `mt`, `nl`, `no`, `pl`, `pt`, `ro`, `ru`, `sk`, `sl`, `sq`, `sr`, `sv`, `tr`, `uk`.
 
 <!-- END GENERATED -->
 
@@ -99,8 +94,7 @@ regenerated when the node changes.
 **`verify`** — the full multi-model pipeline (research → debate → adjudication).
 Worth it when a wrong answer is expensive and someone will want to see the
 reasoning: publishing, legal or medical copy, anything a customer sees unedited.
-It returns citations, an executive summary, and a `verification_id` you can ask
-follow-up questions about. Do not put a `verify` on a path that needs to respond
+It returns citations, an executive summary, and a `verification_id`. Do not put a `verify` on a path that needs to respond
 quickly — it is the slowest thing here by two orders of magnitude, which is a
 long time inside a webhook. It also gives up if the pipeline overruns, returning
 `status: "timeout"` rather than a verdict; see the branching rule below.
@@ -145,6 +139,16 @@ either one silently:
   only selects among the claims the extractor already found — it cannot add
   one or reword one — and when nothing matches you get `status: "no_match"`
   and an empty list rather than the unfocused claims.
+- **`locate` on `extract`** ("Locate Claims") keeps only the claims found in
+  the text and fills `locations: [ { claim, positions: [ { start, end, text } ] } ]`
+  (`start`/`end` are `null` for a URL or a file). `start`/`end` count Unicode
+  code points of the Text field: slice with `Array.from(text).slice(start, end)`,
+  not `text.slice`. `locations` is `[]` when no claim is left and `null` when
+  Lenz could not locate them (or on a `no_match`).
+- **`suggestRewrite` on `assess`** ("Suggest Rewrite") adds `suggested_rewrite`
+  to each claim: a corrected sentence for a high-confidence False or Mostly
+  False claim, else `null`. It is not verified itself; show it to a person,
+  never write it back automatically.
 
 ## Where the check belongs
 
@@ -169,7 +173,7 @@ for Mixed, Mostly False and False, and `null` for the verdict `No Public Record`
 **`assess`** returns **one item containing every claim it found**:
 
 ```
-{ status: "ok", claims: [ { claim, verdict, confidence, passed, language, verification_url, rationale, searched_pages }, ... ] }
+{ status: "ok", claims: [ { claim, verdict, confidence, passed, language, verification_url, rationale, searched_pages, error_code, identified_claims, hint }, ... ] }
 ```
 
 `rationale` is a reviewer's note, not a checked source, and can be `null`. Put
@@ -192,7 +196,7 @@ a silent false.
 name from `assess`, with a different set of status values:
 
 ```
-{ status: "ready",       identified_claims: [ "Claim A", "Claim B" ], claim: "…", domain: "General" }
+{ status: "ready",       identified_claims: [ "Claim A", "Claim B" ], claim: "…" }
 { status: "not_a_claim", identified_claims: [], claim: "" }
 { status: "no_match",    identified_claims: [], claim: "", message: "…" }
 ```
@@ -354,8 +358,10 @@ it later. Add an error branch for it only if the user asked for one.
    - **Only verdict operations emit `passed`:** `assess`, `verify`, the
      `verifyStatus` poll, and the review and citation-check operations
      (`reviewDraft`, `getReview`, `cancelReview`, `checkCitations`,
-     `getCitationCheck`, `cancelCitationCheck`). `extract`, `verifyBatch`,
-     `ask`, `usage`, `select`, `cancelVerification`
+     `getCitationCheck`, `cancelCitationCheck`). `reviewDraft` and
+     `checkCitations` emit it only with `waitForCompletion` on; with it off they
+     return just `status`, the ID and a `message`. `extract`, `verifyBatch`,
+     `usage`, `select`, `cancelVerification`
      and every list or delete operation do not. Do not put an IF on `passed` after one of those — the
      field is `undefined` and every item takes the false branch. A workflow that
      ends in "list my verifications" is finished when it has listed them.
@@ -369,14 +375,14 @@ it later. Add an error branch for it only if the user asked for one.
      `passed` reports every one of those as "the claim is false" — a provider
      outage becomes a debunking. Gate on `status` first, route the non-verdict
      statuses somewhere of their own, and only then branch on `passed`.
-7. **`language` is an ISO 639-1 code, or `auto` on five operations.** Leave it
-   out for English. `auto` answers in the language of the submitted text, and is
-   accepted by `assess`, `verify`, `ask`, `extract` and `reviewDraft` only; on `extract` it means
-   the language of the text (of the page when the input is a URL), English for a text too short to tell; on `ask` it means
-   the language of the claim being discussed, on `reviewDraft` the language of
-   the draft (one language for the whole review), and on `assess` with several claims one
+7. **`language` is one of the codes listed under the operation tables, or `auto` on
+   four operations.** Any other value, `ES` or `es-ES` included, is an invalid
+   option on the node. Leave it out for English. `auto` answers in the language of the submitted text, and is
+   accepted by `assess`, `verify`, `extract` and `reviewDraft` only; on `extract` it means
+   the language of the text (of the page when the input is a URL), English for a text too short to tell;
+   on `reviewDraft` the language of the draft (one language for the whole review), and on `assess` with several claims one
    language is chosen for the whole request, so name a code for a list in mixed
-   languages. Select, Verify Batch and Check Citations need a code, not `auto`.
+   languages. Verify Batch and Check Citations need a code, not `auto`.
 
 ## Before you answer
 

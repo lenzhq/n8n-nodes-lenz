@@ -5,6 +5,7 @@ import type {
 	IHttpRequestOptions,
 	INode,
 	INodeExecutionData,
+	INodePropertyOptions,
 	INodeType,
 	INodeTypeDescription,
 	JsonObject,
@@ -611,6 +612,67 @@ function describeApiError(
 
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MiB
 
+// The 39 ISO 639-1 response languages accepted by the Lenz API
+// (lenz/languages.py SUPPORTED_LANGUAGES), alphabetised by display name for
+// n8n's options lists.
+const SUPPORTED_LANGUAGE_OPTIONS: INodePropertyOptions[] = [
+	{ name: 'Albanian', value: 'sq' },
+	{ name: 'Arabic', value: 'ar' },
+	{ name: 'Basque', value: 'eu' },
+	{ name: 'Belarusian', value: 'be' },
+	{ name: 'Bulgarian', value: 'bg' },
+	{ name: 'Catalan', value: 'ca' },
+	{ name: 'Croatian', value: 'hr' },
+	{ name: 'Czech', value: 'cs' },
+	{ name: 'Danish', value: 'da' },
+	{ name: 'Dutch', value: 'nl' },
+	{ name: 'English', value: 'en' },
+	{ name: 'Estonian', value: 'et' },
+	{ name: 'Finnish', value: 'fi' },
+	{ name: 'French', value: 'fr' },
+	{ name: 'German', value: 'de' },
+	{ name: 'Greek', value: 'el' },
+	{ name: 'Hindi', value: 'hi' },
+	{ name: 'Hungarian', value: 'hu' },
+	{ name: 'Icelandic', value: 'is' },
+	{ name: 'Irish', value: 'ga' },
+	{ name: 'Italian', value: 'it' },
+	{ name: 'Korean', value: 'ko' },
+	{ name: 'Latvian', value: 'lv' },
+	{ name: 'Lithuanian', value: 'lt' },
+	{ name: 'Macedonian', value: 'mk' },
+	{ name: 'Maltese', value: 'mt' },
+	{ name: 'Norwegian', value: 'no' },
+	{ name: 'Polish', value: 'pl' },
+	{ name: 'Portuguese', value: 'pt' },
+	{ name: 'Romanian', value: 'ro' },
+	{ name: 'Russian', value: 'ru' },
+	{ name: 'Serbian', value: 'sr' },
+	{ name: 'Slovak', value: 'sk' },
+	{ name: 'Slovenian', value: 'sl' },
+	{ name: 'Spanish', value: 'es' },
+	{ name: 'Swedish', value: 'sv' },
+	{ name: 'Turkish', value: 'tr' },
+	{ name: 'Ukrainian', value: 'uk' },
+	{ name: 'Welsh', value: 'cy' },
+];
+
+const LANGUAGE_OPTIONS_WITH_AUTO: INodePropertyOptions[] = [
+	{ name: 'Default (English)', value: '' },
+	{ name: 'Auto (Detect From Input)', value: 'auto' },
+	...SUPPORTED_LANGUAGE_OPTIONS,
+];
+
+const LANGUAGE_OPTIONS_NO_AUTO: INodePropertyOptions[] = [
+	{ name: 'Default (English)', value: '' },
+	...SUPPORTED_LANGUAGE_OPTIONS,
+];
+
+const BATCH_ITEM_LANGUAGE_OPTIONS: INodePropertyOptions[] = [
+	{ name: 'Batch Default', value: '' },
+	...SUPPORTED_LANGUAGE_OPTIONS,
+];
+
 function fnv1aBytes(buf: Buffer): string {
 	let hash = 0x811c9dc5;
 	for (let i = 0; i < buf.length; i++) {
@@ -961,11 +1023,10 @@ function mapCompletedVerification(result: IDataObject, includeAudit: boolean): I
 		suggested_rewrite: typeof result.suggested_rewrite === 'string' ? result.suggested_rewrite : '',
 		warnings: result.warnings ?? [],
 		claim: result.claim ?? '',
-		domain: result.domain ?? '',
-		entities: result.entities ?? [],
 		presumed_intent: result.presumed_intent ?? '',
 		citations: mapCitations(sources),
 		verification_id: result.verification_id ?? null,
+		url: result.url ?? null,
 		visibility: result.visibility ?? '',
 		// The depth this verdict was actually PRODUCED with, which is not
 		// always the depth that was requested: a low request served from an
@@ -1246,14 +1307,45 @@ function fillReviewOutputKeys(body: IDataObject): IDataObject {
 }
 
 /**
+ * Move every numeric `start`/`end` in `claims[].positions` along by `by`
+ * code points. Lenz's offsets index the text exactly as it received it (it
+ * strips the text itself and adds its own leading offset back, and maps any
+ * normalised match back to raw code points), but this node trims the field
+ * before sending it, so without this a claim in a field that starts with
+ * blank lines would point that many characters too early in the field the
+ * user wrote. The raw `claims[].positions` are shifted in place, so they and
+ * `locations` (built from them) both index the field. Null offsets (a URL or
+ * a file) stay null.
+ */
+function shiftPositions(claims: unknown, by: number): void {
+	if (!by || !Array.isArray(claims)) return;
+	for (const claim of claims) {
+		const positions = claim && typeof claim === 'object' ? (claim as IDataObject).positions : undefined;
+		if (!Array.isArray(positions)) continue;
+		for (const position of positions) {
+			if (!position || typeof position !== 'object') continue;
+			const p = position as IDataObject;
+			if (typeof p.start === 'number') p.start += by;
+			if (typeof p.end === 'number') p.end += by;
+		}
+	}
+}
+
+/**
  * An /extract answer (`claims: [{ claim, positions }]`), given the keys this
  * node has always output: `claim` (the first claim, or ''),
  * `identified_claims` (every claim when there are several, else []),
  * `candidate_claims` (always []) and `locations` (every claim with its
  * positions when every claim has them, else null), and `status` in this
  * node's word: `not_a_claim` where the API says `no_checkable_claim`.
+ *
+ * `located` says the request asked for positions (Locate Claims). With it, an
+ * empty claim list (other than a Focus's `no_match`) gives `locations: []`:
+ * no claim was left, either because none was found in the text or because
+ * the text had none to check. Lenz answers both the same way, and this node
+ * returned [] for that answer before 0.9.0. Null still means "not located".
  */
-function fillExtractOutputKeys(body: IDataObject): void {
+function fillExtractOutputKeys(body: IDataObject, located = false): void {
 	if (!Array.isArray(body.claims)) return;
 	const claims = body.claims.filter((entry) => entry && typeof entry === 'object').map((entry) => asObject(entry));
 	const texts = claims.map((c) => asText(c.claim));
@@ -1261,10 +1353,14 @@ function fillExtractOutputKeys(body: IDataObject): void {
 	body.claim = texts[0] ?? '';
 	body.identified_claims = texts.length > 1 ? texts : [];
 	body.candidate_claims = [];
-	body.locations =
-		claims.length && claims.every((c) => Array.isArray(c.positions))
-			? claims.map((c, i) => ({ claim: texts[i], positions: c.positions }))
-			: null;
+	if (located && !claims.length && body.status !== 'no_match') {
+		body.locations = [];
+	} else {
+		body.locations =
+			claims.length && claims.every((c) => Array.isArray(c.positions))
+				? claims.map((c, i) => ({ claim: texts[i], positions: c.positions }))
+				: null;
+	}
 }
 
 // The per-capability blocks this node has always output for /me/usage, in
@@ -1423,7 +1519,6 @@ const CODELESS = new Set([
 const ERROR_ECHO_CODES = new Set([
 	'framing_failed',
 	'extraction_failed',
-	'ask_failed',
 	'private_claim',
 	'invalid_selection',
 	'no_selection_pending',
@@ -1432,6 +1527,7 @@ const ERROR_ECHO_CODES = new Set([
 const isReviewFamily = (path: string): boolean =>
 	path === '/review' ||
 	path === '/review/file' ||
+	path === '/reviews' ||
 	path.startsWith('/reviews/') ||
 	path === '/citecheck' ||
 	path.startsWith('/citechecks/');
@@ -1587,11 +1683,9 @@ export function errorBodyAsNodeReads(
 			out.detail = 'texts is required and must be non-empty.';
 		}
 	}
-	// Assess sent `too_many_items`; Ask sent no code for an unfinished
-	// verification.
+	// Assess sent `too_many_items`.
 	const codeless =
-		(CODELESS.has(code) && !(code === 'too_many_items' && path === '/assess')) ||
-		(code === 'verification_not_ready' && path.startsWith('/ask/'));
+		CODELESS.has(code) && !(code === 'too_many_items' && path === '/assess');
 	if (codeless) delete out.code;
 	delete out.errors;
 	nodeWaitAndLink(out, status);
@@ -1655,7 +1749,7 @@ function reviewPolicy(
 	if (verdicts) policy.verdicts = verdicts;
 	const confidence = list(options.confidence, 'Deep-Check Confidence');
 	if (confidence) policy.confidence = confidence;
-	const maxAssessments = count(options.maxAssessments, 'Max Quick Checks', 0, 20);
+	const maxAssessments = count(options.maxAssessments, 'Max Quick Checks', 0, 50);
 	if (maxAssessments !== undefined) policy.max_assessments = maxAssessments;
 	const maxVerifications = count(options.maxVerifications, 'Max Deep Checks', 0, 20);
 	if (maxVerifications !== undefined) policy.max_verifications = maxVerifications;
@@ -1686,7 +1780,7 @@ export class Lenz implements INodeType {
 		name: 'lenz',
 		icon: { light: 'file:lenz.svg', dark: 'file:lenz.dark.svg' },
 		group: ['transform'],
-		version: [1, 1.1, 1.2, 1.3],
+		version: [1, 1.1, 1.2, 1.3, 1.4],
 		subtitle: '={{$parameter["operation"]}}',
 		description: 'Check facts, figures, and citations in your workflows with sourced verdicts',
 		defaults: {
@@ -1737,7 +1831,7 @@ export class Lenz implements INodeType {
 				noDataExpression: true,
 				options: AUTHENTICATION_OPTIONS,
 				default: 'oAuth2',
-				displayOptions: { show: { '@version': [1.2, 1.3] } },
+				displayOptions: { show: { '@version': [1.2, 1.3, 1.4] } },
 			},
 			// Resource + Operation (node version 1.1 and later). Version 1 keeps the
 			// flat operation list it shipped with, so nodes already saved in a
@@ -1753,10 +1847,6 @@ export class Lenz implements INodeType {
 					{
 						name: 'Account',
 						value: 'account',
-					},
-					{
-						name: 'Ask',
-						value: 'askResource',
 					},
 					{
 						name: 'Claim',
@@ -1851,6 +1941,12 @@ export class Lenz implements INodeType {
 						action: 'Get a citation check',
 					},
 					{
+						name: 'Get Many Reviews',
+						value: 'listReviews',
+						description: 'Retrieve the reviews stored in your Lenz account',
+						action: 'Get many reviews',
+					},
+					{
 						name: 'Get Review',
 						value: 'getReview',
 						description: 'Retrieve a review by its ID',
@@ -1933,36 +2029,6 @@ export class Lenz implements INodeType {
 				type: 'options',
 				noDataExpression: true,
 				displayOptions: {
-					show: { resource: ['askResource'], '@version': [{ _cnd: { gte: 1.1 } }] },
-				},
-				options: [
-					{
-						name: 'Get History',
-						value: 'askHistory',
-						description: 'Retrieve the follow-up conversation, how many questions were used and whether another can be asked',
-						action: 'Get ask history for a verification',
-					},
-					{
-						name: 'Reset History',
-						value: 'resetAsk',
-						description: 'Delete the follow-up conversation stored for a verification',
-						action: 'Reset ask history for a verification',
-					},
-					{
-						name: 'Send',
-						value: 'ask',
-						description: 'Ask a grounded follow-up question about a completed Verify (Deep) result',
-						action: 'Ask a follow up question',
-					},
-				],
-				default: 'ask',
-			},
-			{
-				displayName: 'Operation',
-				name: 'operation',
-				type: 'options',
-				noDataExpression: true,
-				displayOptions: {
 					show: { resource: ['account'], '@version': [{ _cnd: { gte: 1.1 } }] },
 				},
 				options: [
@@ -1994,12 +2060,6 @@ export class Lenz implements INodeType {
 					show: { '@version': [{ _cnd: { lt: 1.1 } }] },
 				},
 				options: [
-					{
-						name: 'Ask Follow-Up',
-						value: 'ask',
-						description: 'Ask a grounded follow-up question about a completed Verify (Deep) result',
-						action: 'Ask a follow up question',
-					},
 					{
 						name: 'Assess (Fast)',
 						value: 'assess',
@@ -2056,6 +2116,17 @@ export class Lenz implements INodeType {
 				description: 'The claim to check. If it contains several claims, each is assessed separately.',
 			},
 			{
+				displayName: 'Suggest Rewrite',
+				name: 'suggestRewrite',
+				type: 'boolean',
+				default: false,
+				displayOptions: {
+					show: { operation: ['assess'] },
+				},
+				description:
+					"Whether to add a Suggested Rewrite to each row: the claim with its wrong part corrected, when the check found it False or Mostly False with high confidence (null otherwise). No extra credits. It comes from the quick check's reasoning and is not itself verified: review it, or run it through Verify, before using it.",
+			},
+			{
 				displayName: 'Input',
 				name: 'inputSource',
 				type: 'options',
@@ -2086,7 +2157,31 @@ export class Lenz implements INodeType {
 					show: { operation: ['extract', 'reviewDraft'], inputSource: ['binary'] },
 				},
 				description:
-					'The name of the input binary field holding the file to upload (.docx, .pdf up to 100 pages, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, or .webm, up to 10 MB)',
+					'The name of the input binary field holding the file to upload (.docx, .pdf up to 300 pages, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, or .webm, up to 10 MB)',
+			},
+			{
+				displayName: 'Start Page (PDF)',
+				name: 'startPage',
+				type: 'number',
+				typeOptions: { minValue: 1, maxValue: 300 },
+				default: '',
+				displayOptions: {
+					show: { operation: ['extract', 'reviewDraft'], inputSource: ['binary'] },
+				},
+				description:
+					'Optional first PDF page to read (1-indexed, inclusive, 1-300; PDF files only). Leave empty to start at page 1.',
+			},
+			{
+				displayName: 'End Page (PDF)',
+				name: 'endPage',
+				type: 'number',
+				typeOptions: { minValue: 1, maxValue: 300 },
+				default: '',
+				displayOptions: {
+					show: { operation: ['extract', 'reviewDraft'], inputSource: ['binary'] },
+				},
+				description:
+					'Optional last PDF page to read (1-indexed, inclusive, 1-300; PDF files only). Leave empty to read through the last page.',
 			},
 			{
 				displayName: 'Text',
@@ -2160,6 +2255,16 @@ export class Lenz implements INodeType {
 								default: '',
 								placeholder: 'Es',
 								description: 'Optional ISO 639-1 response language code for this claim. Falls back to the batch language.',
+								displayOptions: { show: { '@version': [{ _cnd: { lt: 1.4 } }] } },
+							},
+							{
+								displayName: 'Language',
+								name: 'language',
+								type: 'options',
+								options: BATCH_ITEM_LANGUAGE_OPTIONS,
+								default: '',
+								description: 'Optional response language for this claim. Batch Default uses the batch language.',
+								displayOptions: { show: { '@version': [{ _cnd: { gte: 1.4 } }] } },
 							},
 							{
 								displayName: 'Source URL',
@@ -2205,27 +2310,13 @@ export class Lenz implements INodeType {
 				displayOptions: {
 					show: {
 						operation: [
-							'ask',
-							'askHistory',
 							'deleteVerification',
 							'getVerification',
 							'listRelated',
-							'resetAsk',
 						],
 					},
 				},
 				description: 'The verification_id from a successful Verify (Deep) result. A timed-out or needs-input result returns a task_id instead, which won\'t work here.',
-			},
-			{
-				displayName: 'Question',
-				name: 'question',
-				type: 'string',
-				default: '',
-				required: true,
-				displayOptions: {
-					show: { operation: ['ask'] },
-				},
-				description: 'The follow-up question, answered from the verification full research and evidence',
 			},
 			{
 				displayName: 'Task ID',
@@ -2574,7 +2665,7 @@ export class Lenz implements INodeType {
 						name: 'maxAssessments',
 						type: 'number',
 						default: 20,
-						typeOptions: { minValue: 0, maxValue: 20 },
+						typeOptions: { minValue: 0, maxValue: 50 },
 						description:
 							"How many of the draft's claims, most check-worthy first, get a quick verdict (1 credit each). 0 checks only the citations.",
 					},
@@ -2625,7 +2716,7 @@ export class Lenz implements INodeType {
 				type: 'boolean',
 				default: false,
 				displayOptions: {
-					show: { operation: ['listVerifications'] },
+					show: { operation: ['listReviews', 'listVerifications'] },
 				},
 				description: 'Whether to return all results or only up to a given limit',
 			},
@@ -2636,7 +2727,7 @@ export class Lenz implements INodeType {
 				typeOptions: { minValue: 1 },
 				default: 50,
 				displayOptions: {
-					show: { operation: ['listVerifications'], returnAll: [false] },
+					show: { operation: ['listReviews', 'listVerifications'], returnAll: [false] },
 				},
 				description: 'Max number of results to return',
 			},
@@ -2727,15 +2818,60 @@ export class Lenz implements INodeType {
 				description: 'Optional hint that narrows the result to the claims it describes, at most 300 characters. It only selects from the claims the extractor already found — it cannot add one, reword one, or change what counts as a claim. When nothing matches, Status comes back as no_match with an empty list; the unfocused claims are never substituted. Costs no extra credits.',
 			},
 			{
+				displayName: 'Locate Claims',
+				name: 'locate',
+				type: 'boolean',
+				default: false,
+				displayOptions: {
+					show: { operation: ['extract'] },
+				},
+				description:
+					'Whether to return only the claims traced back to the text, with where each is made in Locations: up to 10 positions per claim, each with Start and End (in Unicode code points of the Text field, so in a Code node use Array.from(text).slice(start, end), not text.slice) and the passage. A claim found nowhere in the text, or with a different figure, is left out; Locations is an empty list when no claim is left, and null on a Focus no_match. Adds a few seconds, at most 20. If Lenz cannot locate the claims, Locations is null and the list is returned unfiltered. For a URL or a file, Start and End are null and the passage is given. No extra credits.',
+			},
+			// Language. Versions 1 to 1.3 keep the free-text field they shipped
+			// with: a saved value such as `Es`, `es-ES` or a code outside the list
+			// would read as an invalid option in a dropdown, and n8n blocks a manual
+			// run of a node with parameter issues. From 1.4 on it is a dropdown.
+			// All copies share the key `language`, so execute() reads one value.
+			{
 				displayName: 'Language',
 				name: 'language',
 				type: 'string',
 				default: '',
 				placeholder: 'Es',
-				description: 'Optional ISO 639-1 response language code. Defaults to English. Assess, Verify, Ask, Extract and Review Draft also accept `auto`, which answers in the language of the submitted text (for Extract, the language of the text, or of the page when the input is a URL, with English for a text too short to tell; for Ask, the language of the claim being discussed; for Review Draft, the language of the draft, one language for the whole review). With several claims in one Assess request, Auto picks one language for the whole request, the one most items agree on and otherwise English; enter a language code to avoid that for a list in mixed languages. Select, Verify Batch and Check Citations need a language code, not `auto`.',
+				description: 'Optional ISO 639-1 response language code. Defaults to English. Assess, Verify, Extract and Review Draft also accept `auto`, which answers in the language of the submitted text (for Extract, the language of the text, or of the page when the input is a URL, with English for a text too short to tell; for Review Draft, the language of the draft, one language for the whole review). With several claims in one Assess request, Auto picks one language for the whole request, the one most items agree on and otherwise English; enter a language code to avoid that for a list in mixed languages. Verify Batch and Check Citations need a language code, not `auto`.',
 				displayOptions: {
 					show: {
-						operation: ['ask', 'assess', 'extract', 'verify', 'verifyBatch', 'reviewDraft', 'checkCitations'],
+						operation: ['assess', 'extract', 'verify', 'verifyBatch', 'reviewDraft', 'checkCitations'],
+						'@version': [{ _cnd: { lt: 1.4 } }],
+					},
+				},
+			},
+			{
+				displayName: 'Language',
+				name: 'language',
+				type: 'options',
+				options: LANGUAGE_OPTIONS_WITH_AUTO,
+				default: '',
+				description: 'Optional response language. Defaults to English. Auto answers in the language of the submitted text (for Extract, the language of the text, or of the page when the input is a URL, with English for a text too short to tell; for Review Draft, the language of the draft, one language for the whole review). With several claims in one Assess request, Auto picks one language for the whole request, the one most items agree on and otherwise English; pick a language to avoid that for a list in mixed languages.',
+				displayOptions: {
+					show: {
+						operation: ['assess', 'extract', 'verify', 'reviewDraft'],
+						'@version': [{ _cnd: { gte: 1.4 } }],
+					},
+				},
+			},
+			{
+				displayName: 'Language',
+				name: 'language',
+				type: 'options',
+				options: LANGUAGE_OPTIONS_NO_AUTO,
+				default: '',
+				description: 'Optional response language. Defaults to English. Verify Batch and Check Citations do not take Auto.',
+				displayOptions: {
+					show: {
+						operation: ['verifyBatch', 'checkCitations'],
+						'@version': [{ _cnd: { gte: 1.4 } }],
 					},
 				},
 			},
@@ -2840,9 +2976,9 @@ export class Lenz implements INodeType {
 		// position alone, the second run would reuse the first run's key with
 		// different text and the API would reject it (422, or 409 while the first
 		// is still in flight). The path belongs in the fingerprint for the same
-		// reason the body does: Ask Follow-Up and Select Claims carry the thing
-		// they act on in the URL, so asking one question of two verifications is
-		// two identical bodies and must not be one key.
+		// reason the body does: Select Claims carries the thing it acts on in the
+		// URL, so selecting claims across different tasks produces identical bodies
+		// that must not share one key.
 		// The node's identity is HASHED into the key, never written into it raw.
 		// Node refuses to send a header value containing anything above U+00FF —
 		// verified: `Prüfung` and `Vérification` are accepted (Latin-1 passes),
@@ -2937,6 +3073,49 @@ export class Lenz implements INodeType {
 			}
 			const { filename, contentType } = normalizeUploadFile(binaryMeta.fileName, binaryMeta.mimeType);
 			return { filename, contentType, content: buffer };
+		};
+
+		const readPdfPageRange = (
+			itemIndex: number,
+			file: { filename: string; contentType: string },
+		): { start_page?: string; end_page?: string } => {
+			const parsePage = (paramName: 'startPage' | 'endPage', label: string): number | undefined => {
+				const raw = this.getNodeParameter(paramName, itemIndex, '');
+				if (raw === undefined || raw === null || String(raw).trim() === '') {
+					return undefined;
+				}
+				const n = Number(raw);
+				if (typeof raw === 'boolean' || !Number.isInteger(n) || n < 1 || n > 300) {
+					throw new NodeOperationError(
+						this.getNode(),
+						`${label} must be a whole number from 1 to 300`,
+						{ itemIndex },
+					);
+				}
+				return n;
+			};
+			const startPage = parsePage('startPage', 'Start Page (PDF)');
+			const endPage = parsePage('endPage', 'End Page (PDF)');
+			if (startPage !== undefined && endPage !== undefined && startPage > endPage) {
+				throw new NodeOperationError(
+					this.getNode(),
+					'Start Page (PDF) must be less than or equal to End Page (PDF)',
+					{ itemIndex },
+				);
+			}
+			const isPdf =
+				file.contentType === 'application/pdf' || file.filename.toLowerCase().endsWith('.pdf');
+			if ((startPage !== undefined || endPage !== undefined) && !isPdf) {
+				throw new NodeOperationError(
+					this.getNode(),
+					'Start Page (PDF) and End Page (PDF) are only supported for PDF (.pdf) files',
+					{ itemIndex },
+				);
+			}
+			const out: { start_page?: string; end_page?: string } = {};
+			if (startPage !== undefined) out.start_page = String(startPage);
+			if (endPage !== undefined) out.end_page = String(endPage);
+			return out;
 		};
 
 		// Calls the Lenz REST API with the credential's Bearer auth attached by
@@ -3260,6 +3439,24 @@ export class Lenz implements INodeType {
 			try {
 				const operation = this.getNodeParameter('operation', itemIndex) as string;
 				const language = (this.getNodeParameter('language', itemIndex, '') as string) || undefined;
+				// From version 1.4, Language is a dropdown shared by every operation.
+				// Auto picked on Assess stays saved when the operation is switched to
+				// Verify Batch or Check Citations, whose list has no Auto, and the API
+				// would refuse it. Say so before anything is sent or charged.
+				if (
+					language?.trim().toLowerCase() === 'auto' &&
+					(operation === 'verifyBatch' || operation === 'checkCitations') &&
+					(this.getNode().typeVersion ?? 0) >= 1.4
+				) {
+					throw new NodeOperationError(
+						this.getNode(),
+						'Language is set to Auto, which Verify Batch and Check Citations do not support',
+						{
+							itemIndex,
+							description: 'Open the Language field and pick a language, or Default (English).',
+						},
+					);
+				}
 
 				// List-shaped operations push their own items and `continue`, so this
 				// stays undefined for them.
@@ -3598,6 +3795,12 @@ export class Lenz implements INodeType {
 					if (language) {
 						body.language = language;
 					}
+					// Sent only when asked for, so a request with it off is the body this
+					// node has always sent (and fingerprints into the same Idempotency-Key).
+					const suggestRewrite = this.getNodeParameter('suggestRewrite', itemIndex, false) as boolean;
+					if (suggestRewrite) {
+						body.suggest_rewrite = true;
+					}
 					const result = await lenzRequest('POST', '/assess', body, {
 						idempotent: { operation, itemIndex },
 					});
@@ -3623,22 +3826,45 @@ export class Lenz implements INodeType {
 						responseData = {
 							status: 'ok',
 							not_a_claim: noCheckable,
-							claims: claims.map((c) => ({
-								claim: c.claim ?? '',
-								verdict: c.verdict ?? (rowFailed(c) ? 'Error' : null),
-								confidence: c.confidence ?? (rowFailed(c) ? 'low' : null),
-								passed: isPassingVerdict(c.verdict as string | undefined),
-								language: c.language ?? '',
-								verification_url: c.verification_url ?? null,
-								// A reviewer's note, not a checked source. Null on Error rows, and
-								// absent from a response stored before the API added it, which
-								// Lenz replays for 24h on a reused Idempotency-Key.
-								rationale: typeof c.rationale === 'string' ? c.rationale : null,
-								// The pages the reviewers looked at: titles and links, not
-								// checked sources. `[]` on an Error row and on a response from
-								// an API that does not send the key.
-								searched_pages: readSearchedPages(c.searched_pages),
-							})),
+							claims: claims.map((c) => {
+								const failure = asObject(c.failure);
+								const failed = rowFailed(c);
+								return {
+									claim: c.claim ?? '',
+									verdict: c.verdict ?? (failed ? 'Error' : null),
+									confidence: c.confidence ?? (failed ? 'low' : null),
+									passed: isPassingVerdict(c.verdict as string | undefined),
+									language: c.language ?? '',
+									verification_url: c.verification_url ?? null,
+									// A reviewer's note, not a checked source. Null on Error rows, and
+									// absent from a response stored before the API added it, which
+									// Lenz replays for 24h on a reused Idempotency-Key.
+									rationale: typeof c.rationale === 'string' ? c.rationale : null,
+									// The pages the reviewers looked at: titles and links, not
+									// checked sources. `[]` on an Error row and on a response from
+									// an API that does not send the key.
+									searched_pages: readSearchedPages(c.searched_pages),
+									// Why an Error row has no verdict (`no_claim`,
+									// `upstream_unavailable`, `internal`), null on a verdict row.
+									error_code:
+										failed && typeof failure.code === 'string'
+											? (nodeNoClaimWord(failure.code) as string)
+											: null,
+									// Other claims found in a compound item that were not assessed.
+									identified_claims: Array.isArray(c.more_claims)
+										? c.more_claims.filter((x): x is string => typeof x === 'string')
+										: [],
+									// One-sentence hint on what to send next when a row failed, null otherwise.
+									hint: typeof failure.hint === 'string' ? failure.hint : null,
+									// Only with Suggest Rewrite on, so a node without it keeps the
+									// keys it always had. Null when the row has no rewrite (not False
+									// or Mostly False with high confidence, an Error row, or a
+									// response that predates the field).
+									...(suggestRewrite
+										? { suggested_rewrite: typeof c.suggested_rewrite === 'string' ? c.suggested_rewrite : null }
+										: {}),
+								};
+							}),
 						};
 					}
 				} else if (operation === 'extract') {
@@ -3673,11 +3899,22 @@ export class Lenz implements INodeType {
 						);
 					}
 
+					// Sent only when asked for: off, the request is the one this node has
+					// always sent. The API reads the multipart field as the string "true".
+					const locate = this.getNodeParameter('locate', itemIndex, false) as boolean;
+					// Code points the node trims off the front of the text before sending it,
+					// to put Lenz's positions back on the text as the user wrote it.
+					let leadingTrimmed = 0;
+
 					if (inputSource === 'binary') {
 						const file = await readBinaryUpload(itemIndex);
+						const pageRange = readPdfPageRange(itemIndex, file);
 						const fields: Record<string, string> = {};
 						if (language) fields.language = language;
 						if (focus) fields.focus = focus;
+						if (locate) fields.locate = 'true';
+						if (pageRange.start_page) fields.start_page = pageRange.start_page;
+						if (pageRange.end_page) fields.end_page = pageRange.end_page;
 
 						responseData = await lenzRequest('POST', '/extract/file', undefined, {
 							idempotent: { operation, itemIndex },
@@ -3696,6 +3933,13 @@ export class Lenz implements INodeType {
 						if (focus) {
 							body.focus = focus;
 						}
+						if (locate) {
+							body.locate = true;
+							const raw = this.getNodeParameter('text', itemIndex, '');
+							if (typeof raw === 'string') {
+								leadingTrimmed = Array.from(raw).length - Array.from(raw.trimStart()).length;
+							}
+						}
 						responseData = await lenzRequest('POST', '/extract', body, {
 							idempotent: { operation, itemIndex },
 						});
@@ -3705,60 +3949,13 @@ export class Lenz implements INodeType {
 					// its own it is indistinguishable from "nothing here", so name the
 					// cause and the way out.
 					const nothing = isNoCheckable(responseData.status);
-					fillExtractOutputKeys(responseData);
+					shiftPositions(responseData.claims, leadingTrimmed);
+					fillExtractOutputKeys(responseData, locate);
 					responseData.not_a_claim = nothing;
 					if (responseData.status === 'no_match') {
 						responseData.message =
 							'Claims were found, but none fall within the focus. Widen or reword it and run again — the unfocused claims are deliberately not substituted.';
 					}
-				} else if (operation === 'ask') {
-					const verificationId = readText('verificationId', itemIndex);
-					const question = readText('question', itemIndex);
-					if (!verificationId || !question) {
-						returnData.push({
-							json: { skipped: true, reason: 'empty_input' },
-							pairedItem: { item: itemIndex },
-						});
-						continue;
-					}
-
-					const body: IDataObject = { message: question };
-					if (language) {
-						body.language = language;
-					}
-					// Billable, and the only one where paying twice is also visible in
-					// the product: an unkeyed retry asks again, so the question and a
-					// second answer join the conversation that Get Ask History returns
-					// and that the next follow-up reads as context. With the key, Lenz
-					// replays the first answer instead. A retry that arrives while the
-					// first question is still being answered gets a 409: there is no
-					// answer yet to replay.
-					const reply = await lenzRequest('POST', `/ask/${encodeURIComponent(verificationId)}`, body, {
-						idempotent: { operation, itemIndex },
-					});
-					responseData = {
-						answer: reply.content ?? '',
-					};
-				} else if (operation === 'askHistory') {
-					const verificationId = readText('verificationId', itemIndex);
-					if (!verificationId) {
-						returnData.push({
-							json: { skipped: true, reason: 'empty_input' },
-							pairedItem: { item: itemIndex },
-						});
-						continue;
-					}
-					responseData = await lenzRequest('GET', `/ask/${encodeURIComponent(verificationId)}`);
-				} else if (operation === 'resetAsk') {
-					const verificationId = readText('verificationId', itemIndex);
-					if (!verificationId) {
-						returnData.push({
-							json: { skipped: true, reason: 'empty_input' },
-							pairedItem: { item: itemIndex },
-						});
-						continue;
-					}
-					responseData = await lenzRequest('DELETE', `/ask/${encodeURIComponent(verificationId)}`);
 				} else if (operation === 'getVerification') {
 					const verificationId = readText('verificationId', itemIndex);
 					if (!verificationId) {
@@ -3893,12 +4090,15 @@ export class Lenz implements INodeType {
 					let accepted: IDataObject;
 					if (inputSource === 'binary') {
 						const file = await readBinaryUpload(itemIndex);
+						const pageRange = readPdfPageRange(itemIndex, file);
 						const fields: Record<string, string> = {};
 						if (language) fields.language = language;
 						if (visibility) fields.visibility = visibility;
 						if (webhookUrl) fields.webhook_url = webhookUrl;
 						if (policy) fields.escalate = JSON.stringify(policy);
 						if (suppliedSources.length > 0) fields.supplied_sources = JSON.stringify(suppliedSources);
+						if (pageRange.start_page) fields.start_page = pageRange.start_page;
+						if (pageRange.end_page) fields.end_page = pageRange.end_page;
 
 						accepted = await submitJob(
 							'/review/file',
@@ -3970,6 +4170,37 @@ export class Lenz implements INodeType {
 							issuesOnly ? { qs: { view: 'issues' } } : undefined,
 						),
 					);
+				} else if (operation === 'listReviews') {
+					const returnAll = this.getNodeParameter('returnAll', itemIndex, false) as boolean;
+					const limit = returnAll
+						? Number.POSITIVE_INFINITY
+						: (this.getNodeParameter('limit', itemIndex, 50) as number);
+
+					let page = 1;
+					let collected = 0;
+					const pageSize = returnAll ? MAX_PAGE_SIZE : Math.min(MAX_PAGE_SIZE, limit);
+					while (collected < limit) {
+						const response = await lenzRequest('GET', '/reviews', undefined, {
+							qs: { page, page_size: pageSize },
+						});
+						const pageItems = (response.items ?? []) as IDataObject[];
+						for (const review of pageItems) {
+							if (collected >= limit) {
+								break;
+							}
+							returnData.push({
+								json: withPassed(review),
+								pairedItem: { item: itemIndex },
+							});
+							collected += 1;
+						}
+						const total = (response.total as number) ?? 0;
+						if (pageItems.length < pageSize || collected >= total) {
+							break;
+						}
+						page += 1;
+					}
+					continue;
 				} else if (operation === 'checkCitations') {
 					const input = this.getNodeParameter('citationInput', itemIndex, 'text') as string;
 					const body: IDataObject = {};

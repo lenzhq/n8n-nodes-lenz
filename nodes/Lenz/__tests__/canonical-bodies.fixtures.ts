@@ -2734,52 +2734,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "status": "queued"
   }
  },
- "errors__ask_empty_message": {
-  "operation": "ask",
-  "params": {
-   "verificationId": "ver_1",
-   "question": "why?"
-  },
-  "status": 422,
-  "body": {
-   "detail": "Message cannot be empty.",
-   "code": "blank_input",
-   "errors": [
-    {
-     "loc": [
-      "body",
-      "message"
-     ],
-     "msg": "Message cannot be empty.",
-     "type": "blank_input"
-    }
-   ]
-  }
- },
- "errors__ask_failed": {
-  "operation": "ask",
-  "params": {
-   "verificationId": "ver_1",
-   "question": "why?"
-  },
-  "status": 502,
-  "body": {
-   "detail": "The chat model could not answer this question.",
-   "code": "ask_failed"
-  }
- },
- "errors__ask_not_completed": {
-  "operation": "ask",
-  "params": {
-   "verificationId": "ver_1",
-   "question": "why?"
-  },
-  "status": 400,
-  "body": {
-   "detail": "Ask is only available for completed verifications.",
-   "code": "verification_not_ready"
-  }
- },
  "errors__auth_bad_key": {
   "operation": "verify",
   "params": {
@@ -2825,25 +2779,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
   "body": {
    "detail": "Task not found.",
    "code": "not_found"
-  }
- },
- "errors__payment_required_ask": {
-  "operation": "ask",
-  "params": {
-   "verificationId": "ver_1",
-   "question": "why?"
-  },
-  "status": 402,
-  "body": {
-   "detail": "No remaining ask credits.",
-   "code": "no_credits",
-   "docs_url": "https://lenz.io/docs/errors#quota",
-   "upgrade_url": "https://lenz.io/plans?wall=3f2b8c1e-5a4d-4e6f-9a7b-1c2d3e4f5a6b",
-   "wall_id": "3f2b8c1e-5a4d-4e6f-9a7b-1c2d3e4f5a6b",
-   "remaining": 0,
-   "resets_at": "2026-09-01T10:00:00+00:00",
-   "credits_remaining": 0,
-   "cost": 1
   }
  },
  "errors__payment_required_assess": {
@@ -2924,20 +2859,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "retry_after": 900,
    "docs_url": "https://lenz.io/docs/errors#rate-limits",
    "upgrade_url": "https://lenz.io/plans"
-  }
- },
- "errors__service_unavailable_ask": {
-  "operation": "ask",
-  "params": {
-   "verificationId": "ver_1",
-   "question": "why?"
-  },
-  "status": 503,
-  "body": {
-   "detail": "The chat model is unavailable right now. Retry shortly.",
-   "code": "upstream_unavailable",
-   "retry_after": 90,
-   "docs_url": "https://lenz.io/docs/errors#unavailable"
   }
  },
  "errors__service_unavailable_capacity": {
@@ -3150,17 +3071,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
      "positions": null
     }
    ],
-   "domain": "Economics",
-   "key_entities": [
-    {
-     "name": "Alpha",
-     "type": "organization"
-    },
-    {
-     "name": "Beta",
-     "type": "organization"
-    }
-   ],
    "presumed_intent": "Verify reported figures",
    "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year."
   }
@@ -3194,17 +3104,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
      "positions": null
     }
    ],
-   "domain": "Economics",
-   "key_entities": [
-    {
-     "name": "Alpha",
-     "type": "organization"
-    },
-    {
-     "name": "Beta",
-     "type": "organization"
-    }
-   ],
    "presumed_intent": "Verify reported figures",
    "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year."
   }
@@ -3218,17 +3117,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
   "body": {
    "status": "no_checkable_claim",
    "claims": [],
-   "domain": "",
-   "key_entities": [
-    {
-     "name": "Alpha",
-     "type": "organization"
-    },
-    {
-     "name": "Beta",
-     "type": "organization"
-    }
-   ],
    "presumed_intent": "Verify reported figures",
    "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year."
   }
@@ -3249,17 +3137,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
     {
      "claim": "Beta fell 3% last year.",
      "positions": null
-    }
-   ],
-   "domain": "Economics",
-   "key_entities": [
-    {
-     "name": "Alpha",
-     "type": "organization"
-    },
-    {
-     "name": "Beta",
-     "type": "organization"
     }
    ],
    "presumed_intent": "Verify reported figures",
@@ -3284,17 +3161,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
        "text": "Alpha rose 5% in 2024."
       }
      ]
-    }
-   ],
-   "domain": "Economics",
-   "key_entities": [
-    {
-     "name": "Alpha",
-     "type": "organization"
-    },
-    {
-     "name": "Beta",
-     "type": "organization"
     }
    ],
    "presumed_intent": "Verify reported figures",
@@ -3331,17 +3197,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
      ]
     }
    ],
-   "domain": "Economics",
-   "key_entities": [
-    {
-     "name": "Alpha",
-     "type": "organization"
-    },
-    {
-     "name": "Beta",
-     "type": "organization"
-    }
-   ],
    "presumed_intent": "Verify reported figures",
    "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year."
   }
@@ -3376,17 +3231,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
      ]
     }
    ],
-   "domain": "Economics",
-   "key_entities": [
-    {
-     "name": "Alpha",
-     "type": "organization"
-    },
-    {
-     "name": "Beta",
-     "type": "organization"
-    }
-   ],
    "presumed_intent": "Verify reported figures",
    "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year."
   }
@@ -3400,8 +3244,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
   "body": {
    "status": "no_match",
    "claims": [],
-   "domain": "",
-   "key_entities": [],
    "presumed_intent": "",
    "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year."
   }
@@ -3415,8 +3257,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
   "body": {
    "status": "no_checkable_claim",
    "claims": [],
-   "domain": "",
-   "key_entities": [],
    "presumed_intent": "",
    "original_input": "What a lovely day."
   }
@@ -3435,17 +3275,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
      "positions": null
     }
    ],
-   "domain": "Economics",
-   "key_entities": [
-    {
-     "name": "Alpha",
-     "type": "organization"
-    },
-    {
-     "name": "Beta",
-     "type": "organization"
-    }
-   ],
    "presumed_intent": "Verify reported figures",
    "original_input": "Alpha rose 5% in 2024."
   }
@@ -3462,17 +3291,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
     {
      "claim": "Alpha rose 5% in 2024.",
      "positions": null
-    }
-   ],
-   "domain": "Economics",
-   "key_entities": [
-    {
-     "name": "Alpha",
-     "type": "organization"
-    },
-    {
-     "name": "Beta",
-     "type": "organization"
     }
    ],
    "presumed_intent": "Verify reported figures",
@@ -3495,17 +3313,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
     {
      "claim": "Beta fell 3% last year.",
      "positions": null
-    }
-   ],
-   "domain": "Economics",
-   "key_entities": [
-    {
-     "name": "Alpha",
-     "type": "organization"
-    },
-    {
-     "name": "Beta",
-     "type": "organization"
     }
    ],
    "presumed_intent": "Verify reported figures",
@@ -3555,17 +3362,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
        "text": "Alpha rose 5% in 2024."
       }
      ]
-    }
-   ],
-   "domain": "Economics",
-   "key_entities": [
-    {
-     "name": "Alpha",
-     "type": "organization"
-    },
-    {
-     "name": "Beta",
-     "type": "organization"
     }
    ],
    "presumed_intent": "Verify reported figures",
@@ -7108,8 +6904,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
       "language": "en",
       "visibility": "private",
       "depth": "standard",
-      "domain": "",
-      "entities": [],
       "verdict": "False",
       "confidence": "high",
       "lenz_score": 2,
@@ -7163,8 +6957,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
       "language": "en",
       "visibility": "private",
       "depth": "standard",
-      "domain": "",
-      "entities": [],
       "verdict": "False",
       "confidence": "high",
       "lenz_score": 2,
@@ -7384,8 +7176,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
       "language": "en",
       "visibility": "private",
       "depth": "standard",
-      "domain": "",
-      "entities": [],
       "verdict": "False",
       "confidence": "high",
       "lenz_score": 2,
@@ -7464,8 +7254,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
       "language": null,
       "visibility": null,
       "depth": null,
-      "domain": null,
-      "entities": [],
       "verdict": null,
       "confidence": null,
       "lenz_score": null,
@@ -8690,8 +8478,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
       "language": "en",
       "visibility": "private",
       "depth": "standard",
-      "domain": "",
-      "entities": [],
       "verdict": "False",
       "confidence": "high",
       "lenz_score": 2,
@@ -8839,8 +8625,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
       "language": "en",
       "visibility": "private",
       "depth": "standard",
-      "domain": "",
-      "entities": [],
       "verdict": "False",
       "confidence": "high",
       "lenz_score": 2,
@@ -9189,8 +8973,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
       "language": "en",
       "visibility": "private",
       "depth": "standard",
-      "domain": "",
-      "entities": [],
       "verdict": "False",
       "confidence": "high",
       "lenz_score": 2,
@@ -9261,8 +9043,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
       "language": null,
       "visibility": null,
       "depth": null,
-      "domain": null,
-      "entities": [],
       "verdict": null,
       "confidence": null,
       "lenz_score": null,
@@ -9643,8 +9423,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
       "language": null,
       "visibility": null,
       "depth": null,
-      "domain": null,
-      "entities": [],
       "verdict": null,
       "confidence": null,
       "lenz_score": null,
@@ -10202,8 +9980,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
     {
      "verification_id": "0cce5f94",
      "claim": "The Earth is round.",
-     "domain": "Science",
-     "entities": [],
      "verdict": "True",
      "confidence": "high",
      "lenz_score": 9,
@@ -10212,13 +9988,12 @@ export const canonicalCases: Record<string, RecordedCase> = {
      "suggested_rewrite": null,
      "created_at": "2026-09-01T10:00:00.000000+00:00",
      "completed_at": "2026-09-01T10:00:00.000000+00:00",
+      "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
      "language": "en"
     },
     {
      "verification_id": "0f67b4fc",
      "claim": "The Earth is round.",
-     "domain": "Science",
-     "entities": [],
      "verdict": "True",
      "confidence": "high",
      "lenz_score": 9,
@@ -10227,6 +10002,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
      "suggested_rewrite": null,
      "created_at": "2026-09-01T10:00:00.000000+00:00",
      "completed_at": "2026-09-01T10:00:00.000000+00:00",
+      "url": "https://lenz.io/c/the-earth-is-round-0f67b4fc",
      "language": "en"
     }
    ],
@@ -10247,8 +10023,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
     {
      "verification_id": "0cce5f94",
      "claim": "The Earth is round.",
-     "domain": "Science",
-     "entities": [],
      "verdict": "True",
      "confidence": "high",
      "lenz_score": 9,
@@ -10257,6 +10031,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
      "suggested_rewrite": null,
      "created_at": "2026-09-01T10:00:00.000000+00:00",
      "completed_at": "2026-09-01T10:00:00.000000+00:00",
+      "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
      "language": "en"
     }
    ],
@@ -10277,8 +10052,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
     {
      "verification_id": "0cce5f94",
      "claim": "The Earth is round.",
-     "domain": "Science",
-     "entities": [],
      "verdict": "True",
      "confidence": "high",
      "lenz_score": 9,
@@ -10287,6 +10060,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
      "suggested_rewrite": null,
      "created_at": "2026-09-01T10:00:00.000000+00:00",
      "completed_at": "2026-09-01T10:00:00.000000+00:00",
+      "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
      "language": "en"
     }
    ],
@@ -10335,8 +10109,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
     {
      "verification_id": "0cce5f94",
      "claim": "The Earth is round.",
-     "domain": "Science",
-     "entities": [],
      "verdict": "True",
      "confidence": "high",
      "lenz_score": 9,
@@ -10345,6 +10117,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
      "suggested_rewrite": null,
      "created_at": "2026-09-01T10:00:00.000000+00:00",
      "completed_at": "2026-09-01T10:00:00.000000+00:00",
+      "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
      "language": "en"
     }
    ],
@@ -10579,13 +10352,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
     "claim": "The Earth is round.",
     "visibility": "private",
     "depth": "standard",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "verdict": "True",
     "confidence": "high",
@@ -10598,6 +10364,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
     "suggested_rewrite": null,
     "created_at": "2026-09-01T10:00:00.000000+00:00",
     "completed_at": "2026-09-01T10:00:00.000000+00:00",
+    "url": "https://lenz.io/c/the-earth-is-round-ab6b91fe",
     "sources": [
      {
       "source_name": "NASA",
@@ -10677,13 +10444,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
     "claim": "The Earth is round.",
     "visibility": "private",
     "depth": "standard",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "verdict": "True",
     "confidence": "high",
@@ -10696,6 +10456,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
     "suggested_rewrite": null,
     "created_at": "2026-09-01T10:00:00.000000+00:00",
     "completed_at": "2026-09-01T10:00:00.000000+00:00",
+    "url": "https://lenz.io/c/the-earth-is-round-ab6b91fe",
     "sources": [
      {
       "source_name": "NASA",
@@ -10775,13 +10536,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
     "claim": "The Earth is round.",
     "visibility": "private",
     "depth": "standard",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "verdict": "True",
     "confidence": "high",
@@ -10794,6 +10548,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
     "suggested_rewrite": null,
     "created_at": "2026-09-01T10:00:00.000000+00:00",
     "completed_at": "2026-09-01T10:00:00.000000+00:00",
+    "url": "https://lenz.io/c/the-earth-is-round-ab6b91fe",
     "sources": [
      {
       "source_name": "NASA",
@@ -10873,13 +10628,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
     "claim": "The Earth is round.",
     "visibility": "private",
     "depth": "standard",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "verdict": "True",
     "confidence": "high",
@@ -10892,6 +10640,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
     "suggested_rewrite": null,
     "created_at": "2026-09-01T10:00:00.000000+00:00",
     "completed_at": "2026-09-01T10:00:00.000000+00:00",
+    "url": "https://lenz.io/c/the-earth-is-round-ab6b91fe",
     "sources": [
      {
       "source_name": "NASA",
@@ -10971,13 +10720,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
     "claim": "The Earth is round.",
     "visibility": "private",
     "depth": "standard",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "verdict": "True",
     "confidence": "high",
@@ -10990,6 +10732,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
     "suggested_rewrite": null,
     "created_at": "2026-09-01T10:00:00.000000+00:00",
     "completed_at": "2026-09-01T10:00:00.000000+00:00",
+    "url": "https://lenz.io/c/the-earth-is-round-ab6b91fe",
     "sources": [
      {
       "source_name": "NASA",
@@ -11069,13 +10812,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
     "claim": "The Earth is round.",
     "visibility": "private",
     "depth": "standard",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "verdict": "True",
     "confidence": "high",
@@ -11088,6 +10824,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
     "suggested_rewrite": null,
     "created_at": "2026-09-01T10:00:00.000000+00:00",
     "completed_at": "2026-09-01T10:00:00.000000+00:00",
+    "url": "https://lenz.io/c/the-earth-is-round-ab6b91fe",
     "sources": [
      {
       "source_name": "NASA",
@@ -11241,12 +10978,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "reason": "multi_claim",
    "claims": [
     {
-     "claim": "The Earth is round.",
-     "domain": "Science"
+     "claim": "The Earth is round."
     },
     {
-     "claim": "Water boils at 100C at sea level.",
-     "domain": "Science"
+     "claim": "Water boils at 100C at sea level."
     }
    ],
    "hint": "The text holds several distinct claims. Send the ones to check to POST /verify/{task_id}/select."
@@ -11381,13 +11116,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
     "claim": "The Earth is round.",
     "visibility": "private",
     "depth": "standard",
-    "domain": "Science",
-    "entities": [
-     {
-      "name": "Earth",
-      "qid": null
-     }
-    ],
     "presumed_intent": "Verify a basic scientific fact",
     "verdict": "True",
     "confidence": "high",
@@ -11400,6 +11128,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
     "suggested_rewrite": null,
     "created_at": "2026-09-01T10:00:00.000000+00:00",
     "completed_at": "2026-09-01T10:00:00.000000+00:00",
+    "url": "https://lenz.io/c/the-earth-is-round-ab6b91fe",
     "sources": [
      {
       "source_name": "NASA",
@@ -11580,13 +11309,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "claim": "The Earth is round.",
    "visibility": "private",
    "depth": "standard",
-   "domain": "Science",
-   "entities": [
-    {
-     "name": "Earth",
-     "qid": null
-    }
-   ],
    "presumed_intent": "Verify a basic scientific fact",
    "verdict": "True",
    "confidence": "high",
@@ -11599,6 +11321,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "suggested_rewrite": null,
    "created_at": "2026-09-01T10:00:00.000000+00:00",
    "completed_at": "2026-09-01T10:00:00.000000+00:00",
+   "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
    "sources": [
     {
      "source_name": "NASA",
@@ -11675,13 +11398,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "claim": "The Earth is round.",
    "visibility": "private",
    "depth": "standard",
-   "domain": "Science",
-   "entities": [
-    {
-     "name": "Earth",
-     "qid": null
-    }
-   ],
    "presumed_intent": "Verify a basic scientific fact",
    "verdict": "True",
    "confidence": "high",
@@ -11694,6 +11410,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "suggested_rewrite": null,
    "created_at": "2026-09-01T10:00:00.000000+00:00",
    "completed_at": "2026-09-01T10:00:00.000000+00:00",
+   "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
    "sources": [
     {
      "source_name": "NASA",
@@ -11769,13 +11486,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "claim": "The Earth is round.",
    "visibility": "private",
    "depth": "standard",
-   "domain": "Science",
-   "entities": [
-    {
-     "name": "Earth",
-     "qid": null
-    }
-   ],
    "presumed_intent": "Verify a basic scientific fact",
    "verdict": "True",
    "confidence": "high",
@@ -11788,6 +11498,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "suggested_rewrite": null,
    "created_at": "2026-09-01T10:00:00.000000+00:00",
    "completed_at": "2026-09-01T10:00:00.000000+00:00",
+   "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
    "sources": [
     {
      "source_name": "NASA",
@@ -11862,13 +11573,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "claim": "The Earth is round.",
    "visibility": "private",
    "depth": "standard",
-   "domain": "Science",
-   "entities": [
-    {
-     "name": "Earth",
-     "qid": null
-    }
-   ],
    "presumed_intent": "Verify a basic scientific fact",
    "verdict": "True",
    "confidence": "high",
@@ -11881,6 +11585,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "suggested_rewrite": null,
    "created_at": "2026-09-01T10:00:00.000000+00:00",
    "completed_at": "2026-09-01T10:00:00.000000+00:00",
+   "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
    "sources": [
     {
      "source_name": "NASA",
@@ -11954,13 +11659,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "claim": "The Earth is round.",
    "visibility": "private",
    "depth": "standard",
-   "domain": "Science",
-   "entities": [
-    {
-     "name": "Earth",
-     "qid": null
-    }
-   ],
    "presumed_intent": "Verify a basic scientific fact",
    "verdict": "True",
    "confidence": "high",
@@ -11973,6 +11671,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "suggested_rewrite": null,
    "created_at": "2026-09-01T10:00:00.000000+00:00",
    "completed_at": "2026-09-01T10:00:00.000000+00:00",
+   "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
    "sources": [
     {
      "source_name": "NASA",
@@ -12049,13 +11748,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "claim": "The Earth is round.",
    "visibility": "private",
    "depth": "standard",
-   "domain": "Science",
-   "entities": [
-    {
-     "name": "Earth",
-     "qid": null
-    }
-   ],
    "presumed_intent": "Verify a basic scientific fact",
    "verdict": "True",
    "confidence": "high",
@@ -12068,6 +11760,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "suggested_rewrite": null,
    "created_at": "2026-09-01T10:00:00.000000+00:00",
    "completed_at": "2026-09-01T10:00:00.000000+00:00",
+   "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
    "sources": [
     {
      "source_name": "NASA",
@@ -12143,13 +11836,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "claim": "The Earth is round.",
    "visibility": "private",
    "depth": "standard",
-   "domain": "Science",
-   "entities": [
-    {
-     "name": "Earth",
-     "qid": null
-    }
-   ],
    "presumed_intent": "Verify a basic scientific fact",
    "verdict": "True",
    "confidence": "high",
@@ -12162,6 +11848,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "suggested_rewrite": null,
    "created_at": "2026-09-01T10:00:00.000000+00:00",
    "completed_at": "2026-09-01T10:00:00.000000+00:00",
+   "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
    "sources": [
     {
      "source_name": "NASA",
@@ -12238,13 +11925,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "claim": "The Earth is round.",
    "visibility": "private",
    "depth": "standard",
-   "domain": "Science",
-   "entities": [
-    {
-     "name": "Earth",
-     "qid": null
-    }
-   ],
    "presumed_intent": "Verify a basic scientific fact",
    "verdict": "True",
    "confidence": "high",
@@ -12257,6 +11937,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "suggested_rewrite": null,
    "created_at": "2026-09-01T10:00:00.000000+00:00",
    "completed_at": "2026-09-01T10:00:00.000000+00:00",
+   "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
    "sources": [
     {
      "source_name": "NASA",
@@ -12332,13 +12013,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "claim": "The Earth is round.",
    "visibility": "private",
    "depth": "standard",
-   "domain": "Science",
-   "entities": [
-    {
-     "name": "Earth",
-     "qid": null
-    }
-   ],
    "presumed_intent": "Verify a basic scientific fact",
    "verdict": "True",
    "confidence": "high",
@@ -12351,6 +12025,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "suggested_rewrite": null,
    "created_at": "2026-09-01T10:00:00.000000+00:00",
    "completed_at": "2026-09-01T10:00:00.000000+00:00",
+   "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
    "sources": [
     {
      "source_name": "NASA",
@@ -12427,13 +12102,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "claim": "The Earth is round.",
    "visibility": "private",
    "depth": "standard",
-   "domain": "Science",
-   "entities": [
-    {
-     "name": "Earth",
-     "qid": null
-    }
-   ],
    "presumed_intent": "Verify a basic scientific fact",
    "verdict": "True",
    "confidence": "high",
@@ -12446,6 +12114,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "suggested_rewrite": null,
    "created_at": "2026-09-01T10:00:00.000000+00:00",
    "completed_at": "2026-09-01T10:00:00.000000+00:00",
+   "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
    "sources": [
     {
      "source_name": "NASA",
@@ -12521,13 +12190,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "claim": "The Earth is round.",
    "visibility": "private",
    "depth": "standard",
-   "domain": "Science",
-   "entities": [
-    {
-     "name": "Earth",
-     "qid": null
-    }
-   ],
    "presumed_intent": "Verify a basic scientific fact",
    "verdict": "True",
    "confidence": "high",
@@ -12540,6 +12202,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "suggested_rewrite": null,
    "created_at": "2026-09-01T10:00:00.000000+00:00",
    "completed_at": "2026-09-01T10:00:00.000000+00:00",
+   "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
    "sources": [
     {
      "source_name": "NASA",
@@ -12616,13 +12279,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "claim": "The Earth is round.",
    "visibility": "private",
    "depth": "standard",
-   "domain": "Science",
-   "entities": [
-    {
-     "name": "Earth",
-     "qid": null
-    }
-   ],
    "presumed_intent": "Verify a basic scientific fact",
    "verdict": "True",
    "confidence": "high",
@@ -12635,6 +12291,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "suggested_rewrite": null,
    "created_at": "2026-09-01T10:00:00.000000+00:00",
    "completed_at": "2026-09-01T10:00:00.000000+00:00",
+   "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
    "sources": [
     {
      "source_name": "NASA",
@@ -12710,8 +12367,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "claim": "The Earth is round.",
    "visibility": "private",
    "depth": "standard",
-   "domain": "Science",
-   "entities": [],
    "presumed_intent": "",
    "verdict": "True",
    "confidence": "high",
@@ -12722,6 +12377,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "suggested_rewrite": null,
    "created_at": "2026-09-01T10:00:00.000000+00:00",
    "completed_at": "2026-09-01T10:00:00.000000+00:00",
+   "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
    "sources": [],
    "audit": {
     "adjudication_summary": "",
@@ -12766,8 +12422,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "claim": "The Earth is round.",
    "visibility": "private",
    "depth": "standard",
-   "domain": "Science",
-   "entities": [],
    "presumed_intent": "",
    "verdict": "True",
    "confidence": "high",
@@ -12778,6 +12432,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "suggested_rewrite": null,
    "created_at": "2026-09-01T10:00:00.000000+00:00",
    "completed_at": "2026-09-01T10:00:00.000000+00:00",
+   "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
    "sources": [],
    "audit": {
     "adjudication_summary": "",
@@ -12821,8 +12476,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "claim": "The Earth is round.",
    "visibility": "private",
    "depth": "standard",
-   "domain": "Science",
-   "entities": [],
    "presumed_intent": "",
    "verdict": "True",
    "confidence": "high",
@@ -12833,6 +12486,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "suggested_rewrite": null,
    "created_at": "2026-09-01T10:00:00.000000+00:00",
    "completed_at": "2026-09-01T10:00:00.000000+00:00",
+   "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
    "sources": [],
    "audit": {
     "adjudication_summary": "",
@@ -12877,8 +12531,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "claim": "The Earth is round.",
    "visibility": "private",
    "depth": "standard",
-   "domain": "Science",
-   "entities": [],
    "presumed_intent": "",
    "verdict": "True",
    "confidence": "high",
@@ -12889,6 +12541,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "suggested_rewrite": null,
    "created_at": "2026-09-01T10:00:00.000000+00:00",
    "completed_at": "2026-09-01T10:00:00.000000+00:00",
+   "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
    "sources": [],
    "audit": {
     "adjudication_summary": "",
@@ -12932,8 +12585,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "claim": "The Earth is round.",
    "visibility": "private",
    "depth": "standard",
-   "domain": "Science",
-   "entities": [],
    "presumed_intent": "",
    "verdict": "True",
    "confidence": "high",
@@ -12944,6 +12595,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "suggested_rewrite": null,
    "created_at": "2026-09-01T10:00:00.000000+00:00",
    "completed_at": "2026-09-01T10:00:00.000000+00:00",
+   "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
    "sources": [
     {
      "source_name": "",
@@ -13004,8 +12656,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "claim": "The Earth is round.",
    "visibility": "private",
    "depth": "standard",
-   "domain": "Science",
-   "entities": [],
    "presumed_intent": "",
    "verdict": "True",
    "confidence": "high",
@@ -13016,6 +12666,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "suggested_rewrite": null,
    "created_at": "2026-09-01T10:00:00.000000+00:00",
    "completed_at": "2026-09-01T10:00:00.000000+00:00",
+   "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
    "sources": [
     {
      "source_name": "",
@@ -13086,13 +12737,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "claim": "The Earth is round.",
    "visibility": "private",
    "depth": "standard",
-   "domain": "Science",
-   "entities": [
-    {
-     "name": "Earth",
-     "qid": null
-    }
-   ],
    "presumed_intent": "Verify a basic scientific fact",
    "verdict": "True",
    "confidence": "high",
@@ -13105,6 +12749,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "suggested_rewrite": null,
    "created_at": "2026-09-01T10:00:00.000000+00:00",
    "completed_at": "2026-09-01T10:00:00.000000+00:00",
+   "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
    "sources": [
     {
      "source_name": "NASA",
@@ -13181,13 +12826,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "claim": "The Earth is round.",
    "visibility": "private",
    "depth": "standard",
-   "domain": "Science",
-   "entities": [
-    {
-     "name": "Earth",
-     "qid": null
-    }
-   ],
    "presumed_intent": "Verify a basic scientific fact",
    "verdict": "True",
    "confidence": "high",
@@ -13200,6 +12838,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "suggested_rewrite": null,
    "created_at": "2026-09-01T10:00:00.000000+00:00",
    "completed_at": "2026-09-01T10:00:00.000000+00:00",
+   "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
    "sources": [
     {
      "source_name": "NASA",
@@ -13344,13 +12983,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "claim": "The Earth is round.",
    "visibility": "public",
    "depth": "standard",
-   "domain": "Science",
-   "entities": [
-    {
-     "name": "Earth",
-     "qid": null
-    }
-   ],
    "presumed_intent": "Verify a basic scientific fact",
    "verdict": "True",
    "confidence": "high",
@@ -13363,6 +12995,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "suggested_rewrite": null,
    "created_at": "2026-09-01T10:00:00.000000+00:00",
    "completed_at": "2026-09-01T10:00:00.000000+00:00",
+   "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
    "sources": [
     {
      "source_name": "NASA",
@@ -13427,13 +13060,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "claim": "The Earth is round.",
    "visibility": "public",
    "depth": "standard",
-   "domain": "Science",
-   "entities": [
-    {
-     "name": "Earth",
-     "qid": null
-    }
-   ],
    "presumed_intent": "Verify a basic scientific fact",
    "verdict": "True",
    "confidence": "high",
@@ -13446,6 +13072,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "suggested_rewrite": null,
    "created_at": "2026-09-01T10:00:00.000000+00:00",
    "completed_at": "2026-09-01T10:00:00.000000+00:00",
+   "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
    "sources": [
     {
      "source_name": "NASA",
@@ -13509,13 +13136,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "claim": "The Earth is round.",
    "visibility": "public",
    "depth": "standard",
-   "domain": "Science",
-   "entities": [
-    {
-     "name": "Earth",
-     "qid": null
-    }
-   ],
    "presumed_intent": "Verify a basic scientific fact",
    "verdict": "True",
    "confidence": "high",
@@ -13528,6 +13148,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "suggested_rewrite": null,
    "created_at": "2026-09-01T10:00:00.000000+00:00",
    "completed_at": "2026-09-01T10:00:00.000000+00:00",
+   "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
    "sources": [
     {
      "source_name": "NASA",
@@ -13604,13 +13225,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "claim": "The Earth is round.",
    "visibility": "public",
    "depth": "standard",
-   "domain": "Science",
-   "entities": [
-    {
-     "name": "Earth",
-     "qid": null
-    }
-   ],
    "presumed_intent": "Verify a basic scientific fact",
    "verdict": "True",
    "confidence": "high",
@@ -13623,6 +13237,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "suggested_rewrite": null,
    "created_at": "2026-09-01T10:00:00.000000+00:00",
    "completed_at": "2026-09-01T10:00:00.000000+00:00",
+   "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
    "sources": [
     {
      "source_name": "NASA",
@@ -13722,13 +13337,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "claim": "The Earth is round.",
    "visibility": "private",
    "depth": "standard",
-   "domain": "Science",
-   "entities": [
-    {
-     "name": "Earth",
-     "qid": null
-    }
-   ],
    "presumed_intent": "Verify a basic scientific fact",
    "verdict": "True",
    "confidence": "high",
@@ -13741,6 +13349,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "suggested_rewrite": null,
    "created_at": "2026-09-01T10:00:00.000000+00:00",
    "completed_at": "2026-09-01T10:00:00.000000+00:00",
+   "url": "https://lenz.io/c/claim-0cce5f94",
    "sources": [
     {
      "source_name": "NASA",
@@ -13817,13 +13426,6 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "claim": "The Earth is round.",
    "visibility": "private",
    "depth": "standard",
-   "domain": "Science",
-   "entities": [
-    {
-     "name": "Earth",
-     "qid": null
-    }
-   ],
    "presumed_intent": "Verify a basic scientific fact",
    "verdict": "True",
    "confidence": "high",
@@ -13836,6 +13438,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "suggested_rewrite": null,
    "created_at": "2026-09-01T10:00:00.000000+00:00",
    "completed_at": "2026-09-01T10:00:00.000000+00:00",
+   "url": "https://lenz.io/c/claim-0cce5f94",
    "sources": [
     {
      "source_name": "NASA",
