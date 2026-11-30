@@ -5326,6 +5326,13 @@ describe('Lenz node - spawned task items by node version', () => {
 		}
 	});
 
+	it.each(ops)('%s at node version 1.4 puts the batch_id on the error output with Continue On Fail', async (_op, params) => {
+		const { output } = await runNode(params, () => ({ batch_id: 'b9', partial: false }), true, 1, { typeVersion: 1.4 });
+		expect(output).toHaveLength(1);
+		expect(output[0].json.batch_id).toBe('b9');
+		expect(output[0].json.error).toMatch(/did not return the list of spawned tasks/);
+	});
+
 	it.each(ops)('%s at node version 1.4 returns one queued item per spawned task', async (_op, params) => {
 		const { output } = await runNode(
 			params,

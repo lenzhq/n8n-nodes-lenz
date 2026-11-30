@@ -3012,7 +3012,7 @@ export class Lenz implements INodeType {
 						'Lenz accepted the request but did not return the list of spawned tasks',
 						{
 							itemIndex,
-							description: `Batch ${batchId || '(no batch ID)'}: check the Lenz dashboard for its tasks before retrying, as they may already be running.`,
+							description: `Batch ${batchId || '(no batch ID)'} was accepted and its tasks may already be running and charged. Find them in the Lenz dashboard. Running this item again sends the same request and gets the same answer.`,
 						},
 					);
 				}
@@ -3421,6 +3421,9 @@ export class Lenz implements INodeType {
 			// The same, for a review or a citation check: its id and the sentence
 			// that tells the caller how to fetch it.
 			let pendingJob: { key: 'review_id' | 'citecheck_id'; id: string; receipt: string } | undefined;
+			// The same, for a batch Lenz accepted (Submit Batch, Select Claims):
+			// its tasks may already be running and charged.
+			let pendingBatchId = '';
 			try {
 				const operation = this.getNodeParameter('operation', itemIndex) as string;
 				const language = (this.getNodeParameter('language', itemIndex, '') as string) || undefined;
@@ -3695,6 +3698,7 @@ export class Lenz implements INodeType {
 					const accepted = await lenzRequest('POST', '/verify/batch', body, {
 						idempotent: { operation, itemIndex },
 					});
+					pendingBatchId = typeof accepted.batch_id === 'string' ? accepted.batch_id : '';
 					returnData.push(...spawnedTaskItems(accepted, itemIndex));
 					continue;
 				} else if (operation === 'select') {
@@ -3723,6 +3727,7 @@ export class Lenz implements INodeType {
 						{ texts: selected },
 						{ idempotent: { operation, itemIndex } },
 					);
+					pendingBatchId = typeof accepted.batch_id === 'string' ? accepted.batch_id : '';
 					returnData.push(...spawnedTaskItems(accepted, itemIndex));
 					continue;
 				} else if (operation === 'assess') {
@@ -4410,6 +4415,9 @@ export class Lenz implements INodeType {
 					}
 					if (pendingJob) {
 						json[pendingJob.key] = pendingJob.id;
+					}
+					if (pendingBatchId) {
+						json.batch_id = pendingBatchId;
 					}
 					const status = statusCodeOf(error);
 					if (status !== undefined) {
