@@ -16,7 +16,15 @@ jest.mock('n8n-workflow', () => ({
 	sleep: jest.fn(async () => {}),
 }));
 
-import { API_VERSION, Lenz, POLL_TIMEOUT_MS, normalizeUploadFile } from '../Lenz.node';
+import {
+	API_VERSION,
+	Lenz,
+	POLL_TIMEOUT_MS,
+	fillExtractOutputKeys,
+	fillReviewOutputKeys,
+	isPassingVerdict,
+	normalizeUploadFile,
+} from '../Lenz.node';
 
 // A responder receives the httpRequest options and returns the mocked response
 // body (or throws to simulate an API/transport error).
@@ -1579,7 +1587,13 @@ describe('Lenz node - Language "auto"', () => {
 			expect(versionCondition(copy)).toEqual([{ _cnd: { gte: 1.4 } }]);
 			expect(copy.description).not.toMatch(/\benter\b/i);
 		}
-		expect(withAuto.displayOptions?.show?.operation).toEqual(['assess', 'extract', 'verify', 'reviewDraft']);
+		expect(withAuto.displayOptions?.show?.operation).toEqual([
+			'assess',
+			'extract',
+			'verify',
+			'reviewDraft',
+			'check',
+		]);
 		const withAutoValues = (withAuto.options as Array<{ value: string }>).map((o) => o.value);
 		expect(withAutoValues.slice(0, 2)).toEqual(['', 'auto']);
 		expect(withAutoValues).toHaveLength(41);
@@ -1856,7 +1870,7 @@ describe('Lenz node - client identification', () => {
 	// keeps its own output keys.
 	it('every node version asks for API version 2026-10-11', async () => {
 		const versions = new Lenz().description.version as number[];
-		expect(versions).toEqual([1, 1.1, 1.2, 1.3, 1.4]);
+		expect(versions).toEqual([1, 1.1, 1.2, 1.3, 1.4, 2]);
 		for (const typeVersion of [...versions, undefined]) {
 			for (const operation of ['usage', 'assess', 'verify']) {
 				const { calls } = await runNode(
@@ -3361,13 +3375,14 @@ describe('Lenz node - Authentication', () => {
 		[1.2, 'oAuth2'],
 		[1.3, 'oAuth2'],
 		[1.4, 'oAuth2'],
+		[2, 'oAuth2'],
 	])('version %s defaults to %s', (version, expected) => {
 		expect(authenticationDefaultAt(version)).toBe(expected);
 	});
 
 	it('a new node is created at the version that defaults to OAuth', () => {
 		const versions = new Lenz().description.version as number[];
-		expect(Math.max(...versions)).toBe(1.4);
+		expect(Math.max(...versions)).toBe(2);
 	});
 
 	it('offers each credential only under its own authentication value', () => {
@@ -5557,5 +5572,200 @@ describe('Lenz node - codex file', () => {
 
 	it('uses only the Development category', () => {
 		expect(codex.categories).toEqual(['Development']);
+	});
+});
+
+describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
+	it('isPassingVerdict maps unified accuracy and citation labels alongside legacy labels', () => {
+		expect(isPassingVerdict('Accurate')).toBe(true);
+		expect(isPassingVerdict('Mostly accurate')).toBe(true);
+		expect(isPassingVerdict('True')).toBe(true);
+		expect(isPassingVerdict('Mostly True')).toBe(true);
+		expect(isPassingVerdict('Supported')).toBe(true);
+
+		expect(isPassingVerdict('Mixed')).toBe(false);
+		expect(isPassingVerdict('Mostly inaccurate')).toBe(false);
+		expect(isPassingVerdict('Inaccurate')).toBe(false);
+		expect(isPassingVerdict('Mostly False')).toBe(false);
+		expect(isPassingVerdict('False')).toBe(false);
+		expect(isPassingVerdict('Partly supported')).toBe(false);
+		expect(isPassingVerdict('Contradicted')).toBe(false);
+		expect(isPassingVerdict('Unsupported')).toBe(false);
+
+		expect(isPassingVerdict('No Public Record')).toBeNull();
+		expect(isPassingVerdict('Not checked')).toBeNull();
+		expect(isPassingVerdict(undefined)).toBeNull();
+	});
+
+	it('fillExtractOutputKeys supports 2026-10-11 statements[] while keeping backward-compatible claim keys', () => {
+		const body: IDataObject = {
+			status: 'ok',
+			statements: [
+				{ statement: 'Revenue grew 12% in 2024.', positions: [{ start: 0, end: 25, passage: 'Revenue grew 12% in 2024.' }] },
+				{ statement: 'Headcount reached 500.', positions: [{ start: 26, end: 48, passage: 'Headcount reached 500.' }] },
+			],
+		};
+		fillExtractOutputKeys(body, true);
+		expect(body.statement).toBe('Revenue grew 12% in 2024.');
+		expect(body.claim).toBe('Revenue grew 12% in 2024.');
+		expect(body.identified_claims).toEqual(['Revenue grew 12% in 2024.', 'Headcount reached 500.']);
+		expect(body.candidate_claims).toEqual([]);
+		expect(body.locations).toEqual([
+			{
+				statement: 'Revenue grew 12% in 2024.',
+				claim: 'Revenue grew 12% in 2024.',
+				positions: [{ start: 0, end: 25, passage: 'Revenue grew 12% in 2024.' }],
+			},
+			{
+				statement: 'Headcount reached 500.',
+				claim: 'Headcount reached 500.',
+				positions: [{ start: 26, end: 48, passage: 'Headcount reached 500.' }],
+			},
+		]);
+	});
+
+	it('fillReviewOutputKeys preserves findings[] and fills failure_reason on finding failures without crashing when claims[] is absent', () => {
+		const body: IDataObject = {
+			review_id: 'rev_u1',
+			status: 'completed',
+			outcome: 'issues_found',
+			summary: {
+				verifiers: {
+					fact: { quick_completed: 2, deep_completed: 1 },
+					citation: { checked: 1, unchecked: 0, failed: 0 },
+				},
+				findings_total: 2,
+				issues_found: 1,
+				unchecked_statements: 1,
+				unchecked_citations: 0,
+				citations_skipped: null,
+				input_truncated: false,
+			},
+			findings: [
+				{
+					index: 0,
+					verifier: 'fact',
+					statement: 'The EU AI Act entered into force in March 2024.',
+					status: 'completed',
+					verdict: 'Inaccurate',
+					confidence: 'high',
+					is_issue: true,
+					rationale: 'Entered into force 1 August 2024.',
+					failure: null,
+				},
+				{
+					index: 1,
+					verifier: 'fact',
+					statement: 'Hello world',
+					status: 'failed',
+					verdict: null,
+					confidence: null,
+					is_issue: false,
+					rationale: null,
+					failure: {
+						code: 'no_checkable_claim',
+						detail: 'Not a checkable statement.',
+						failure_class: 'invalid_input',
+						retryable: false,
+					},
+				},
+			],
+		};
+		const filled = fillReviewOutputKeys(body);
+		expect(Array.isArray(filled.findings)).toBe(true);
+		const findings = filled.findings as IDataObject[];
+		expect((findings[1].failure as IDataObject).failure_reason).toBe('no_claim');
+	});
+
+	it('check operation submits POST /check, polls GET /checks/{check_id}, and returns withPassed result', async () => {
+		let pollCount = 0;
+		const { calls, output } = await runNode(
+			{
+				operation: 'check',
+				verifier: 'fact',
+				depth: 'quick',
+				items: {
+					item: [{ statement: 'The Eiffel Tower is 330 metres tall.', context: 'Paris landmarks' }],
+				},
+				suggestRewrite: true,
+				language: 'en',
+				visibility: 'private',
+				waitForCompletion: true,
+			},
+			(opts) => {
+				if (opts.method === 'POST' && opts.url === '/check') {
+					return { check_id: 'chk_123', status: 'queued' };
+				}
+				if (opts.method === 'GET' && opts.url === '/checks/chk_123') {
+					pollCount += 1;
+					if (pollCount === 1) {
+						return { check_id: 'chk_123', status: 'running' };
+					}
+					return {
+						check_id: 'chk_123',
+						verifier: 'fact',
+						status: 'completed',
+						outcome: 'clean',
+						findings: [
+							{
+								index: 0,
+								verifier: 'fact',
+								statement: 'The Eiffel Tower is 330 metres tall.',
+								status: 'completed',
+								verdict: 'Accurate',
+								confidence: 'high',
+								is_issue: false,
+							},
+						],
+					};
+				}
+				throw new Error(`Unexpected request: ${opts.method} ${opts.url}`);
+			},
+			false,
+			1,
+			{ typeVersion: 2 },
+		);
+
+		expect(calls).toHaveLength(3);
+		expect(calls[0].method).toBe('POST');
+		expect(calls[0].url).toBe('/check');
+		expect(calls[0].body).toEqual({
+			verifier: 'fact',
+			depth: 'quick',
+			items: [{ statement: 'The Eiffel Tower is 330 metres tall.', context: 'Paris landmarks' }],
+			suggest_rewrite: true,
+			language: 'en',
+			visibility: 'private',
+		});
+		expect(output[0].json).toMatchObject({
+			passed: true,
+			check_id: 'chk_123',
+			status: 'completed',
+			outcome: 'clean',
+		});
+	});
+
+	it('getCheck and cancelCheck call GET /checks/{id} and POST /checks/{id}/cancel', async () => {
+		const getRun = await runNode(
+			{ operation: 'getCheck', checkId: 'chk_456' },
+			() => ({ check_id: 'chk_456', status: 'completed', outcome: 'issues_found', findings: [] }),
+			false,
+			1,
+			{ typeVersion: 2 },
+		);
+		expect(getRun.calls[0].method).toBe('GET');
+		expect(getRun.calls[0].url).toBe('/checks/chk_456');
+		expect(getRun.output[0].json.passed).toBe(false);
+
+		const cancelRun = await runNode(
+			{ operation: 'cancelCheck', checkId: 'chk_456' },
+			() => ({ check_id: 'chk_456', status: 'cancelled', outcome: null, findings: [] }),
+			false,
+			1,
+			{ typeVersion: 2 },
+		);
+		expect(cancelRun.calls[0].method).toBe('POST');
+		expect(cancelRun.calls[0].url).toBe('/checks/chk_456/cancel');
+		expect(cancelRun.output[0].json.passed).toBeNull();
 	});
 });
