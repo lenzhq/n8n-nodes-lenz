@@ -222,8 +222,17 @@ function rateLimitMessageFor(error: unknown): { message: string; description: st
 	// on the account (three), not about the plan: upgrade advice would name the
 	// wrong fix. The node already waits and resubmits on it, so reaching this
 	// message means the wait ran out with all three still running.
-	if (body.code === 'review_in_flight' || body.code === 'citecheck_in_flight') {
-		const what = body.code === 'review_in_flight' ? 'reviews' : 'citation checks';
+	if (
+		body.code === 'review_in_flight' ||
+		body.code === 'citecheck_in_flight' ||
+		body.code === 'check_in_flight'
+	) {
+		const what =
+			body.code === 'review_in_flight'
+				? 'reviews'
+				: body.code === 'check_in_flight'
+					? 'checks'
+					: 'citation checks';
 		const wait = statedWaitSeconds(body) ?? 60;
 		return {
 			message: `Lenz: this account already has ${IN_FLIGHT_CAP} ${what} running — retry when one finishes.`,
@@ -342,12 +351,24 @@ const MAX_FOCUS_CHARS = 300;
 // GET /verifications is paginated; 100 is the largest page the API allows.
 const MAX_PAGE_SIZE = 100;
 
-// `passed` for a verdict label. 'No Public Record' is neither a pass nor a
-// failure: Lenz found no public record of the claim, which does not make it
-// false, so it reads null (like every other answer that is not a verdict).
-function isPassingVerdict(verdict?: string): boolean | null {
-	if (verdict === 'No Public Record') return null;
-	return verdict === 'True' || verdict === 'Mostly True';
+// `passed` for a verdict label. 'No Public Record' and 'Not checked' are
+// neither a pass nor a failure: Lenz found no public record of the claim (or
+// did not check it), which does not make it false, so they read null (like
+// every other answer that is not a verdict).
+export function isPassingVerdict(verdict?: string): boolean | null {
+	if (verdict === undefined || verdict === 'No Public Record' || verdict === 'Not checked') {
+		return null;
+	}
+	if (
+		verdict === 'Accurate' ||
+		verdict === 'Mostly accurate' ||
+		verdict === 'True' ||
+		verdict === 'Mostly True' ||
+		verdict === 'Supported'
+	) {
+		return true;
+	}
+	return false;
 }
 
 // Where a caller tops up. Kept as a constant so the plans page can move
@@ -1009,7 +1030,7 @@ function mapCompletedVerification(result: IDataObject, includeAudit: boolean): I
 	const sources = result.sources;
 	const mapped: IDataObject = {
 		status: 'completed',
-		passed: isPassingVerdict(result.verdict as string | undefined),
+		passed: isPassingVerdict((result.verdict ?? null) as string | undefined),
 		verdict: result.verdict ?? null,
 		confidence: result.confidence ?? null,
 		lenz_score: result.lenz_score ?? null,
@@ -1252,7 +1273,21 @@ function statedPollAfterMs(progress: unknown): number | undefined {
 // null until there is an outcome, like Verify's.
 function withPassed(job: IDataObject): IDataObject {
 	const filled = fillReviewOutputKeys(job);
-	return { passed: filled.status === 'completed' ? filled.outcome === 'clean' : null, ...filled };
+	let passed: boolean | null = null;
+	if (filled.status === 'completed') {
+		if (typeof filled.outcome === 'string' && filled.outcome) {
+			passed = filled.outcome === 'clean';
+		} else if (Array.isArray(filled.findings)) {
+			passed = filled.findings.every(
+				(f) =>
+					f &&
+					typeof f === 'object' &&
+					!(f as IDataObject).is_issue &&
+					(f as IDataObject).status === 'completed',
+			);
+		}
+	}
+	return { passed, ...filled };
 }
 
 // This node's word, on reviews and citation checks, for the API's
@@ -1270,7 +1305,7 @@ const nodeNoClaimWord = (code: unknown): unknown => (isNoCheckable(code) ? 'no_c
  *    (null) and `identified_claims` (from `more_claims`);
  *  - each claim's `verification` gets `modified_at` (see modifiedAtOf).
  */
-function fillReviewOutputKeys(body: IDataObject): IDataObject {
+export function fillReviewOutputKeys(body: IDataObject): IDataObject {
 	const fillFailures = (node: unknown): void => {
 		if (Array.isArray(node)) {
 			node.forEach(fillFailures);
@@ -1300,6 +1335,12 @@ function fillReviewOutputKeys(body: IDataObject): IDataObject {
 				found !== undefined && limit !== undefined
 					? found >= limit
 					: (summary.claim_limit_exceeded as boolean | null);
+		} else if (
+			summary.verifiers &&
+			typeof summary.verifiers === 'object' &&
+			!('claim_limit_reached' in summary)
+		) {
+			summary.claim_limit_reached = Boolean(summary.unchecked_statements);
 		}
 		if ('citation_limit_exceeded' in summary) {
 			const found = count(summary.citations_found);
@@ -1308,6 +1349,12 @@ function fillReviewOutputKeys(body: IDataObject): IDataObject {
 				found !== undefined && limit !== undefined
 					? found > limit
 					: (summary.citation_limit_exceeded as boolean | null);
+		} else if (
+			summary.verifiers &&
+			typeof summary.verifiers === 'object' &&
+			!('citation_limit_reached' in summary)
+		) {
+			summary.citation_limit_reached = Boolean(summary.unchecked_citations);
 		}
 	}
 
@@ -1363,33 +1410,55 @@ function shiftPositions(claims: unknown, by: number): void {
 }
 
 /**
- * An /extract answer (`claims: [{ claim, positions }]`), given the keys this
- * node has always output: `claim` (the first claim, or ''),
- * `identified_claims` (every claim when there are several, else []),
- * `candidate_claims` (always []) and `locations` (every claim with its
- * positions when every claim has them, else null), and `status` in this
- * node's word: `not_a_claim` where the API says `no_checkable_claim`.
+ * An /extract answer (`statements: [{ statement, positions }]` or legacy
+ * `claims: [{ claim, positions }]`), given the keys this node has always
+ * output: `statement` (when `statements` is present), `claim` (the first
+ * statement/claim, or ''), `identified_claims` (every item when there are
+ * several, else []), `candidate_claims` (always []) and `locations` (every
+ * item with its positions when every item has them, else null), and `status`
+ * in this node's word: `not_a_claim` where the API says `no_checkable_claim`.
  *
  * `located` says the request asked for positions (Locate Claims). With it, an
- * empty claim list (other than a Focus's `no_match`) gives `locations: []`:
- * no claim was left, either because none was found in the text or because
+ * empty list (other than a Focus's `no_match`) gives `locations: []`:
+ * no item was left, either because none was found in the text or because
  * the text had none to check. Lenz answers both the same way, and this node
  * returned [] for that answer before 0.9.0. Null still means "not located".
  */
-function fillExtractOutputKeys(body: IDataObject, located = false): void {
-	if (!Array.isArray(body.claims)) return;
-	const claims = body.claims.filter((entry) => entry && typeof entry === 'object').map((entry) => asObject(entry));
-	const texts = claims.map((c) => asText(c.claim));
+export function fillExtractOutputKeys(body: IDataObject, located = false): void {
+	const hasStatements = Array.isArray(body.statements);
+	const rawList = hasStatements
+		? (body.statements as unknown[])
+		: Array.isArray(body.claims)
+			? (body.claims as unknown[])
+			: null;
+	if (!rawList) return;
+	const items = rawList
+		.filter((entry) => entry && typeof entry === 'object')
+		.map((entry) => asObject(entry));
+	const texts = items.map((s) => asText(s.statement ?? s.claim));
 	if (body.status === 'no_checkable_claim') body.status = 'not_a_claim';
+	if (hasStatements) {
+		body.statement = texts[0] ?? '';
+		if (!Array.isArray(body.claims)) {
+			body.claims = items.map((s, i) => ({
+				claim: texts[i],
+				...(s.positions !== undefined ? { positions: s.positions } : {}),
+			}));
+		}
+	}
 	body.claim = texts[0] ?? '';
 	body.identified_claims = texts.length > 1 ? texts : [];
 	body.candidate_claims = [];
-	if (located && !claims.length && body.status !== 'no_match') {
+	if (located && !items.length && body.status !== 'no_match') {
 		body.locations = [];
 	} else {
 		body.locations =
-			claims.length && claims.every((c) => Array.isArray(c.positions))
-				? claims.map((c, i) => ({ claim: texts[i], positions: c.positions }))
+			items.length && items.every((c) => Array.isArray(c.positions))
+				? items.map((c, i) =>
+						hasStatements
+							? { statement: texts[i], claim: texts[i], positions: c.positions }
+							: { claim: texts[i], positions: c.positions },
+					)
 				: null;
 	}
 }
@@ -1561,7 +1630,9 @@ const isReviewFamily = (path: string): boolean =>
 	path === '/reviews' ||
 	path.startsWith('/reviews/') ||
 	path === '/citecheck' ||
-	path.startsWith('/citechecks/');
+	path.startsWith('/citechecks/') ||
+	path === '/check' ||
+	path.startsWith('/checks/');
 
 /** `from` renamed to `to`. */
 function renameKey(o: IDataObject, from: string, to: string): void {
@@ -1575,7 +1646,10 @@ function renameKey(o: IDataObject, from: string, to: string): void {
 function nodeWaitAndLink(o: IDataObject, status: number): void {
 	const code = o.code;
 	if (status === 429 && code === 'extract_daily_limit') renameKey(o, 'retry_after', 'reset_in_seconds');
-	if (status === 429 && (code === 'review_in_flight' || code === 'citecheck_in_flight')) {
+	if (
+		status === 429 &&
+		(code === 'review_in_flight' || code === 'citecheck_in_flight' || code === 'check_in_flight')
+	) {
 		renameKey(o, 'retry_after', 'retry_after_seconds');
 	}
 	if (status === 402 || status === 429 || status === 503) renameKey(o, 'docs_url', 'doc_url');
@@ -1732,6 +1806,13 @@ export function errorBodyAsNodeReads(
 	return out;
 }
 
+const LEGACY_VERDICT_MAP: Record<string, string> = {
+	True: 'Accurate',
+	'Mostly True': 'Mostly accurate',
+	'Mostly False': 'Mostly inaccurate',
+	False: 'Inaccurate',
+};
+
 // The review policy (`escalate`) from the node's Options, sending only what
 // the user set: an omitted key takes the API's own default.
 function reviewPolicy(
@@ -1777,7 +1858,9 @@ function reviewPolicy(
 		return n;
 	};
 	const verdicts = list(options.verdicts, 'Deep-Check Verdicts');
-	if (verdicts) policy.verdicts = verdicts;
+	if (verdicts) {
+		policy.verdicts = verdicts.map((v) => LEGACY_VERDICT_MAP[v] ?? v);
+	}
 	const confidence = list(options.confidence, 'Deep-Check Confidence');
 	if (confidence) policy.confidence = confidence;
 	const maxAssessments = count(options.maxAssessments, 'Max Quick Checks', 0, 50);
@@ -1811,7 +1894,7 @@ export class Lenz implements INodeType {
 		name: 'lenz',
 		icon: { light: 'file:lenz.svg', dark: 'file:lenz.dark.svg' },
 		group: ['transform'],
-		version: [1, 1.1, 1.2, 1.3, 1.4],
+		version: [1, 1.1, 1.2, 1.3, 1.4, 2],
 		subtitle: '={{$parameter["operation"]}}',
 		description: 'Check facts, figures, and citations in your workflows with sourced verdicts',
 		defaults: {
@@ -1862,11 +1945,11 @@ export class Lenz implements INodeType {
 				noDataExpression: true,
 				options: AUTHENTICATION_OPTIONS,
 				default: 'oAuth2',
-				displayOptions: { show: { '@version': [1.2, 1.3, 1.4] } },
+				displayOptions: { show: { '@version': [1.2, 1.3, 1.4, 2] } },
 			},
-			// Resource + Operation (node version 1.1 and later). Version 1 keeps the
-			// flat operation list it shipped with, so nodes already saved in a
-			// workflow are untouched — see the legacy Operation property below.
+			// Resource + Operation (node versions 1.1 to 1.4). Version 1 keeps the
+			// flat operation list it shipped with, and version 2 shows the unified
+			// Check / Extract / Review / Account resources.
 			// `resource` only organizes the UI: every operation value is unique
 			// across resources, so execute() still routes on `operation` alone.
 			{
@@ -1894,7 +1977,35 @@ export class Lenz implements INodeType {
 				],
 				default: 'claim',
 				displayOptions: {
-					show: { '@version': [{ _cnd: { gte: 1.1 } }] },
+					show: { '@version': [{ _cnd: { gte: 1.1, lt: 2 } }] },
+				},
+			},
+			{
+				displayName: 'Resource',
+				name: 'resource',
+				type: 'options',
+				noDataExpression: true,
+				options: [
+					{
+						name: 'Account',
+						value: 'account',
+					},
+					{
+						name: 'Check',
+						value: 'check',
+					},
+					{
+						name: 'Extract',
+						value: 'extract',
+					},
+					{
+						name: 'Review',
+						value: 'review',
+					},
+				],
+				default: 'review',
+				displayOptions: {
+					show: { '@version': [{ _cnd: { gte: 2 } }] },
 				},
 			},
 			{
@@ -1903,7 +2014,103 @@ export class Lenz implements INodeType {
 				type: 'options',
 				noDataExpression: true,
 				displayOptions: {
-					show: { resource: ['claim'], '@version': [{ _cnd: { gte: 1.1 } }] },
+					show: { resource: ['check'], '@version': [{ _cnd: { gte: 2 } }] },
+				},
+				options: [
+					{
+						name: 'Cancel Check',
+						value: 'cancelCheck',
+						description:
+							'Stop a running check. You pay only for the items it completed; the rest is refunded. A check that already finished is returned unchanged.',
+						action: 'Cancel a check',
+					},
+					{
+						name: 'Check Statements',
+						value: 'check',
+						description:
+							'Run the fact, citation, math, or logic verifier on up to 50 statements',
+						action: 'Check statements',
+					},
+					{
+						name: 'Get Check',
+						value: 'getCheck',
+						description: 'Retrieve a check by its ID',
+						action: 'Get a check',
+					},
+				],
+				default: 'check',
+			},
+			{
+				displayName: 'Operation',
+				name: 'operation',
+				type: 'options',
+				noDataExpression: true,
+				displayOptions: {
+					show: { resource: ['extract'], '@version': [{ _cnd: { gte: 2 } }] },
+				},
+				options: [
+					{
+						name: 'Extract Statements',
+						value: 'extract',
+						description:
+							'Pull verifiable statements out of text, an uploaded file (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm), or a public web page, Google Doc, PDF, YouTube video, image, or audio URL. Free, capped at 1000 calls per account per day, shared across your API keys (resets 00:00 UTC).',
+						action: 'Extract statements from text',
+					},
+				],
+				default: 'extract',
+			},
+			{
+				displayName: 'Operation',
+				name: 'operation',
+				type: 'options',
+				noDataExpression: true,
+				displayOptions: {
+					show: { resource: ['review'], '@version': [{ _cnd: { gte: 2 } }] },
+				},
+				options: [
+					{
+						name: 'Cancel Review',
+						value: 'cancelReview',
+						description:
+							'Stop a running review: its quick checks, deep checks and citation checks. You pay only for what it delivered; the rest is refunded. A review that already finished is returned unchanged.',
+						action: 'Cancel a review',
+					},
+					{
+						name: 'Export Review',
+						value: 'exportReview',
+						description:
+							'Download an annotated Word document (.docx) with inline verification comments for a completed text or file review',
+						action: 'Export a completed review as a word document',
+					},
+					{
+						name: 'Get Many Reviews',
+						value: 'listReviews',
+						description: 'Retrieve the reviews stored in your Lenz account',
+						action: 'Get many reviews',
+					},
+					{
+						name: 'Get Review',
+						value: 'getReview',
+						description: 'Retrieve a review by its ID',
+						action: 'Get a review',
+					},
+					{
+						name: 'Review Draft',
+						value: 'reviewDraft',
+						description:
+							'Review a whole draft, URL, or uploaded file (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm): find its statements, quick-check them, deep-check the doubtful ones and optionally check its citations',
+						action: 'Review a draft',
+					},
+				],
+				default: 'reviewDraft',
+			},
+			{
+				displayName: 'Operation',
+				name: 'operation',
+				type: 'options',
+				noDataExpression: true,
+				displayOptions: {
+					show: { resource: ['claim'], '@version': [{ _cnd: { gte: 1.1, lt: 2 } }] },
 				},
 				options: [
 					{
@@ -1934,7 +2141,7 @@ export class Lenz implements INodeType {
 				type: 'options',
 				noDataExpression: true,
 				displayOptions: {
-					show: { resource: ['review'], '@version': [{ _cnd: { gte: 1.1 } }] },
+					show: { resource: ['review'], '@version': [{ _cnd: { gte: 1.1, lt: 2 } }] },
 				},
 				options: [
 					{
@@ -1999,7 +2206,7 @@ export class Lenz implements INodeType {
 				type: 'options',
 				noDataExpression: true,
 				displayOptions: {
-					show: { resource: ['verification'], '@version': [{ _cnd: { gte: 1.1 } }] },
+					show: { resource: ['verification'], '@version': [{ _cnd: { gte: 1.1, lt: 2 } }] },
 				},
 				options: [
 					{
@@ -2147,15 +2354,160 @@ export class Lenz implements INodeType {
 				description: 'The claim to check. If it contains several claims, each is assessed separately.',
 			},
 			{
+				displayName: 'Verifier',
+				name: 'verifier',
+				type: 'options',
+				options: [
+					{
+						name: 'Citation',
+						value: 'citation',
+						description:
+							'Verify whether each cited URL, DOI, or legal citation supports its statement (1 credit per item)',
+					},
+					{
+						name: 'Fact',
+						value: 'fact',
+						description:
+							'Verify factual accuracy against live and authoritative sources (1 credit at Quick depth, 10 credits at Deep depth)',
+					},
+					{
+						name: 'Logic',
+						value: 'logic',
+						description: 'Check internal logical consistency and argument soundness (free)',
+					},
+					{
+						name: 'Math',
+						value: 'math',
+						description: 'Check arithmetic, percentages, totals, and unit conversions (free)',
+					},
+				],
+				default: 'fact',
+				displayOptions: {
+					show: { operation: ['check'] },
+				},
+				description: 'Which verifier to run on the submitted statements',
+			},
+			{
+				displayName: 'Depth',
+				name: 'depth',
+				type: 'options',
+				options: [
+					{
+						name: 'Deep',
+						value: 'deep',
+						description:
+							'Full multi-model research and debate pipeline with sourced citations (10 credits per statement)',
+					},
+					{
+						name: 'Quick',
+						value: 'quick',
+						description: 'Fast multi-model consensus triage (1 credit per statement)',
+					},
+				],
+				default: 'quick',
+				displayOptions: {
+					show: { operation: ['check'], verifier: ['fact'] },
+				},
+				description: 'How deeply to check factual statements',
+			},
+			{
+				displayName: 'Items',
+				name: 'items',
+				placeholder: 'Add Item',
+				type: 'fixedCollection',
+				typeOptions: { multipleValues: true, multipleValueButtonText: 'Add Item' },
+				default: {},
+				displayOptions: {
+					show: { operation: ['check'] },
+				},
+				description: 'The statements to check (up to 50 items; up to 20 for Fact at Deep depth or Citation)',
+				options: [
+					{
+						name: 'item',
+						displayName: 'Item',
+						values: [
+							{
+								displayName: 'Cite',
+								name: 'cite',
+								type: 'string',
+								default: '',
+								placeholder: '42 U.S.C. § 1983',
+								description: 'Cited legal or academic reference string (Citation verifier only)',
+							},
+							{
+								displayName: 'Context',
+								name: 'context',
+								type: 'string',
+								default: '',
+								description: 'Optional surrounding context or premises for the statement',
+							},
+							{
+								displayName: 'DOI',
+								name: 'doi',
+								type: 'string',
+								default: '',
+								placeholder: '10.1038/nature12373',
+								description: 'Cited DOI (Citation verifier only)',
+							},
+							{
+								displayName: 'Published Date',
+								name: 'published_date',
+								type: 'string',
+								default: '',
+								placeholder: 'YYYY-MM-DD',
+								description: 'Publication date of the cited source (YYYY-MM-DD, Citation verifier only)',
+							},
+							{
+								displayName: 'Source Text',
+								name: 'source_text',
+								type: 'string',
+								typeOptions: { rows: 4 },
+								default: '',
+								description:
+									'Full text of the cited source when not publicly fetchable (Citation verifier only)',
+							},
+							{
+								displayName: 'Statement',
+								name: 'statement',
+								type: 'string',
+								typeOptions: { rows: 2 },
+								default: '',
+								required: true,
+								description: 'The statement to check',
+							},
+							{
+								displayName: 'URL',
+								name: 'url',
+								type: 'string',
+								default: '',
+								placeholder: 'https://example.com/article',
+								description: 'Cited HTTP(S) URL (Citation verifier only)',
+							},
+						],
+					},
+				],
+			},
+			{
+				displayName: 'Check ID',
+				name: 'checkId',
+				type: 'string',
+				default: '',
+				required: true,
+				displayOptions: {
+					show: { operation: ['getCheck', 'cancelCheck'] },
+				},
+				description: 'The check_id Check Statements returned',
+			},
+			{
 				displayName: 'Suggest Rewrite',
 				name: 'suggestRewrite',
 				type: 'boolean',
 				default: false,
 				displayOptions: {
-					show: { operation: ['assess'] },
+					show: { operation: ['assess', 'check'] },
 				},
 				description:
-					"Whether to add a Suggested Rewrite to each row: the claim with its wrong part corrected, when the check found it False or Mostly False with high confidence (null otherwise). No extra credits. It comes from the quick check's reasoning and is not itself verified: review it, or run it through Verify, before using it.",
+					"Whether to add a Suggested Rewrite to each row: the statement with its wrong part corrected, when the check found it inaccurate with high confidence (null otherwise). No extra credits. It comes from the check's reasoning and is not itself verified: review it before using it.",
 			},
 			{
 				displayName: 'Input',
@@ -2539,7 +2891,7 @@ export class Lenz implements INodeType {
 				placeholder: 'Add Option',
 				default: {},
 				displayOptions: {
-					show: { operation: ['checkCitations'] },
+					show: { operation: ['checkCitations', 'check'] },
 				},
 				options: [
 					{
@@ -2596,7 +2948,7 @@ export class Lenz implements INodeType {
 					show: { operation: ['getReview'] },
 				},
 				description:
-					'Whether to leave out claims[] and citations[] and return only the issues, failures and summary',
+					'Whether to return only the findings where is_issue is true, plus failures and summary',
 			},
 			{
 				displayName: 'Citation Check ID',
@@ -2617,10 +2969,10 @@ export class Lenz implements INodeType {
 				type: 'boolean',
 				default: true,
 				displayOptions: {
-					show: { operation: ['reviewDraft', 'checkCitations'] },
+					show: { operation: ['reviewDraft', 'checkCitations', 'check'] },
 				},
 				description:
-					'Whether to poll until it finishes. Turn off to return the ID immediately and collect the result later with Get Review / Get Citation Check, or a webhook.',
+					'Whether to poll until it finishes. Turn off to return the ID immediately and collect the result later with Get Review / Get Check, or a webhook.',
 			},
 			{
 				displayName: 'Options',
@@ -2650,14 +3002,20 @@ export class Lenz implements INodeType {
 						name: 'verdicts',
 						type: 'multiOptions',
 						options: [
+							{ name: 'Accurate', value: 'Accurate' },
 							{ name: 'False', value: 'False' },
+							{ name: 'Inaccurate', value: 'Inaccurate' },
 							{ name: 'Mixed', value: 'Mixed' },
+							{ name: 'Mostly Accurate', value: 'Mostly accurate' },
 							{ name: 'Mostly False', value: 'Mostly False' },
+							{ name: 'Mostly Inaccurate', value: 'Mostly inaccurate' },
 							{ name: 'Mostly True', value: 'Mostly True' },
+							{ name: 'No Public Record', value: 'No Public Record' },
 							{ name: 'True', value: 'True' },
 						],
-						default: ['False', 'Mostly False', 'Mixed'],
-						description: 'Quick-check verdicts that get a deep check. Default: False, Mostly False, Mixed.',
+						default: ['Inaccurate', 'Mostly inaccurate', 'Mixed'],
+						description:
+							'Quick-check verdicts that get a deep check. Default: Inaccurate, Mostly inaccurate, Mixed.',
 					},
 					{
 						displayName: 'Depth',
@@ -2665,11 +3023,6 @@ export class Lenz implements INodeType {
 						type: 'options',
 						options: [
 							{ name: 'Standard', value: 'standard', description: '10 credits per deep check' },
-							{
-								name: 'Low',
-								value: 'low',
-								description: 'Fewer sources, no rebuttal round: 5 credits per deep check',
-							},
 						],
 						default: 'standard',
 						description: 'Depth of every deep check',
@@ -2811,7 +3164,7 @@ export class Lenz implements INodeType {
 				],
 				default: 'private',
 				displayOptions: {
-					show: { operation: ['verify', 'verifyBatch', 'reviewDraft'] },
+					show: { operation: ['verify', 'verifyBatch', 'reviewDraft', 'check'] },
 				},
 				description: 'Who can reach the verification once it completes',
 			},
@@ -2887,7 +3240,7 @@ export class Lenz implements INodeType {
 				description: 'Optional response language. Defaults to English. Auto answers in the language of the submitted text (for Extract, the language of the text, or of the page when the input is a URL, with English for a text too short to tell; for Review Draft, the language of the draft, one language for the whole review). With several claims in one Assess request, Auto picks one language for the whole request, the one most items agree on and otherwise English; pick a language to avoid that for a list in mixed languages.',
 				displayOptions: {
 					show: {
-						operation: ['assess', 'extract', 'verify', 'reviewDraft'],
+						operation: ['assess', 'extract', 'verify', 'reviewDraft', 'check'],
 						'@version': [{ _cnd: { gte: 1.4 } }],
 					},
 				},
@@ -2914,7 +3267,7 @@ export class Lenz implements INodeType {
 				default: {},
 				displayOptions: {
 					show: {
-						operation: ['verify', 'reviewDraft', 'checkCitations'],
+						operation: ['verify', 'reviewDraft', 'checkCitations', 'check'],
 					},
 				},
 				options: [
@@ -3426,11 +3779,11 @@ export class Lenz implements INodeType {
 		//    When the body names the job, that IS the accepted job; otherwise
 		//    retry shortly, a few times.
 		const submitJob = async (
-			path: '/review' | '/review/file' | '/citecheck',
+			path: '/review' | '/review/file' | '/citecheck' | '/check',
 			body: IDataObject,
 			operation: string,
 			itemIndex: number,
-			idKey: 'review_id' | 'citecheck_id',
+			idKey: 'review_id' | 'citecheck_id' | 'check_id',
 			multipart?: {
 				file: { filename: string; contentType: string; content: Buffer };
 				fields: Record<string, string>;
@@ -3463,7 +3816,10 @@ export class Lenz implements INodeType {
 							message: (submitError as Error).message,
 						});
 					}
-					const inFlight = errBody.code === 'review_in_flight' || errBody.code === 'citecheck_in_flight';
+					const inFlight =
+						errBody.code === 'review_in_flight' ||
+						errBody.code === 'citecheck_in_flight' ||
+						errBody.code === 'check_in_flight';
 					if (code === 429 && inFlight) {
 						const left = slotDeadline - Date.now();
 						if (left > 0) {
@@ -3485,19 +3841,27 @@ export class Lenz implements INodeType {
 		// The result of a submitted job the wait gave up on: never an error,
 		// since giving up cancels nothing.
 		const jobTimeout = (
-			idKey: 'review_id' | 'citecheck_id',
+			idKey: 'review_id' | 'citecheck_id' | 'check_id',
 			id: string,
 			getOperation: string,
 			polled: { lastStatus: string; lastError?: { message: string; status: number | null } },
-		): IDataObject => ({
-			status: 'timeout',
-			passed: null,
-			[idKey]: id,
-			last_status: polled.lastStatus || null,
-			last_error: polled.lastError?.message ?? null,
-			last_error_status: polled.lastError?.status ?? null,
-			message: `Still running when Max Wait ran out. The node did not cancel it: fetch it with ${getOperation} using this ${idKey}, stop it with ${idKey === 'review_id' ? 'Cancel Review' : 'Cancel Citation Check'}, or raise Max Wait (Seconds).`,
-		});
+		): IDataObject => {
+			const cancelOp =
+				idKey === 'review_id'
+					? 'Cancel Review'
+					: idKey === 'check_id'
+						? 'Cancel Check'
+						: 'Cancel Citation Check';
+			return {
+				status: 'timeout',
+				passed: null,
+				[idKey]: id,
+				last_status: polled.lastStatus || null,
+				last_error: polled.lastError?.message ?? null,
+				last_error_status: polled.lastError?.status ?? null,
+				message: `Still running when Max Wait ran out. The node did not cancel it: fetch it with ${getOperation} using this ${idKey}, stop it with ${cancelOp}, or raise Max Wait (Seconds).`,
+			};
+		};
 
 		for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
 			// The task_id of a verification this item has already PAID for, held
@@ -3508,9 +3872,9 @@ export class Lenz implements INodeType {
 			// only handle to a running, paid-for verification was gone. Reset
 			// per item so one item's id can never be reported on another's error.
 			let pendingTaskId = '';
-			// The same, for a review or a citation check: its id and the sentence
+			// The same, for a review, check or citation check: its id and the sentence
 			// that tells the caller how to fetch it.
-			let pendingJob: { key: 'review_id' | 'citecheck_id'; id: string; receipt: string } | undefined;
+			let pendingJob: { key: 'review_id' | 'citecheck_id' | 'check_id'; id: string; receipt: string } | undefined;
 			// The same, for a batch Lenz accepted (Submit Batch, Select Claims):
 			// its tasks may already be running and charged.
 			let pendingBatchId = '';
@@ -3885,7 +4249,7 @@ export class Lenz implements INodeType {
 									claim: c.claim ?? '',
 									verdict: c.verdict ?? (failed ? 'Error' : null),
 									confidence: c.confidence ?? (failed ? 'low' : null),
-									passed: isPassingVerdict(c.verdict as string | undefined),
+									passed: isPassingVerdict((c.verdict ?? null) as string | undefined),
 									language: c.language ?? '',
 									verification_url: c.verification_url ?? null,
 									// A reviewer's note, not a checked source. Null on Error rows, and
@@ -4001,6 +4365,7 @@ export class Lenz implements INodeType {
 					// its own it is indistinguishable from "nothing here", so name the
 					// cause and the way out.
 					const nothing = isNoCheckable(responseData.status);
+					shiftPositions(responseData.statements, leadingTrimmed);
 					shiftPositions(responseData.claims, leadingTrimmed);
 					fillExtractOutputKeys(responseData, locate);
 					responseData.not_a_claim = nothing;
@@ -4253,6 +4618,178 @@ export class Lenz implements INodeType {
 						page += 1;
 					}
 					continue;
+				} else if (operation === 'check') {
+					const verifier = (this.getNodeParameter('verifier', itemIndex, 'fact') as string) || 'fact';
+					const depth =
+						verifier === 'fact'
+							? (this.getNodeParameter('depth', itemIndex, 'quick') as string) || 'quick'
+							: undefined;
+					const rawItems = this.getNodeParameter('items', itemIndex, {}) as unknown;
+					const rawList: unknown[] = Array.isArray(rawItems)
+						? rawItems
+						: rawItems && typeof rawItems === 'object'
+							? (Array.isArray((rawItems as IDataObject).item)
+									? ((rawItems as IDataObject).item as unknown[])
+									: Array.isArray((rawItems as IDataObject).items)
+										? ((rawItems as IDataObject).items as unknown[])
+										: [])
+							: [];
+					const parsedItems: IDataObject[] = [];
+					for (const [n, entry] of rawList.entries()) {
+						if (typeof entry === 'string') {
+							const statement = entry.trim();
+							if (!statement) continue;
+							if (verifier === 'citation') {
+								throw new NodeOperationError(
+									this.getNode(),
+									`Item ${n + 1} needs a statement and at most one direct locator (URL, DOI, or citation), plus at least one source or source_text`,
+									{ itemIndex },
+								);
+							}
+							parsedItems.push({ statement });
+							continue;
+						}
+						if (!entry || typeof entry !== 'object') continue;
+						const row = entry as IDataObject;
+						const statement = textOf(row.statement ?? row.text) ?? '';
+						if (!statement) continue;
+						const context = textOf(row.context) ?? '';
+						const itemObj: IDataObject = { statement };
+						if (context) itemObj.context = context;
+						if (verifier === 'citation') {
+							const url = textOf(row.url) ?? '';
+							const doi = textOf(row.doi) ?? '';
+							const cite = textOf(row.cite) ?? '';
+							const sourceText = textOf(row.source_text) ?? '';
+							const publishedDate = textOf(row.published_date) ?? '';
+							const directCount = [url, doi, cite].filter(Boolean).length;
+							if ((directCount === 0 && !sourceText) || directCount > 1) {
+								throw new NodeOperationError(
+									this.getNode(),
+									`Item ${n + 1} needs a statement and at most one direct locator (URL, DOI, or citation), plus at least one source or source_text`,
+									{ itemIndex },
+								);
+							}
+							if (url) itemObj.url = url;
+							if (doi) itemObj.doi = doi;
+							if (cite) itemObj.cite = cite;
+							if (sourceText) itemObj.source_text = sourceText;
+							if (publishedDate) itemObj.published_date = publishedDate;
+						}
+						parsedItems.push(itemObj);
+					}
+					if (parsedItems.length === 0) {
+						returnData.push({
+							json: { skipped: true, reason: 'empty_input' },
+							pairedItem: { item: itemIndex },
+						});
+						continue;
+					}
+					const maxItems =
+						verifier === 'citation' || (verifier === 'fact' && depth === 'deep') ? 20 : 50;
+					if (parsedItems.length > maxItems) {
+						throw new NodeOperationError(
+							this.getNode(),
+							`A ${verifier}${depth ? ` (${depth})` : ''} check can hold at most ${maxItems} items, got ${parsedItems.length}`,
+							{ itemIndex },
+						);
+					}
+					const wait = this.getNodeParameter('waitForCompletion', itemIndex, true) as boolean;
+					const options = this.getNodeParameter('citationOptions', itemIndex, {}) as IDataObject;
+					const waitSeconds = wait ? readWaitSeconds(itemIndex, jobWait(options.maxWaitSeconds)) : 0;
+
+					const body: IDataObject = {
+						verifier,
+						items: parsedItems,
+					};
+					if (depth) {
+						body.depth = depth;
+					}
+					if (!wait) {
+						body.wait = false;
+					}
+					const suggestRewrite = this.getNodeParameter('suggestRewrite', itemIndex, false) as boolean;
+					if (suggestRewrite) {
+						body.suggest_rewrite = true;
+					}
+					if (language) {
+						body.language = language;
+					}
+					const visibility = this.getNodeParameter('visibility', itemIndex, '') as string;
+					if (visibility) {
+						body.visibility = visibility;
+					}
+					const webhookUrl = String(options.webhookUrl ?? '').trim();
+					if (webhookUrl) {
+						body.webhook_url = webhookUrl;
+					}
+					const additionalFields = this.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject;
+					const suppliedSources = parseSuppliedSources(
+						(additionalFields.supplied_sources as IDataObject | undefined)?.sources,
+					);
+					if (suppliedSources.length > 0) {
+						body.supplied_sources = suppliedSources;
+					}
+
+					const accepted = await submitJob('/check', body, operation, itemIndex, 'check_id');
+					const checkId = (accepted.check_id as string) ?? '';
+					if (!checkId) {
+						throw new NodeOperationError(
+							this.getNode(),
+							'Lenz accepted the statements but returned no check_id, so the check cannot be fetched',
+							{ itemIndex },
+						);
+					}
+					acceptedJobs.push(`check_id ${checkId}`);
+					pendingJob = {
+						key: 'check_id',
+						id: checkId,
+						receipt: `The check was accepted and is running: fetch it with Get Check using check_id ${checkId}.`,
+					};
+					const state = accepted.status as string | undefined;
+					if (!wait && state !== 'completed' && state !== 'failed' && state !== 'cancelled') {
+						responseData = {
+							status: state ?? 'queued',
+							check_id: checkId,
+							message:
+								'Submitted. Fetch it with Get Check using this check_id, or wait for the webhook.',
+						};
+					} else if (state === 'completed' || state === 'failed' || state === 'cancelled') {
+						responseData = withPassed(accepted);
+					} else {
+						const polled = await pollJob(
+							`/checks/${encodeURIComponent(checkId)}`,
+							itemIndex,
+							waitSeconds,
+						);
+						responseData = polled.terminal
+							? withPassed(polled.terminal)
+							: jobTimeout('check_id', checkId, 'Get Check', polled);
+					}
+				} else if (operation === 'getCheck') {
+					const checkId = readText('checkId', itemIndex);
+					if (!checkId) {
+						returnData.push({
+							json: { skipped: true, reason: 'empty_input' },
+							pairedItem: { item: itemIndex },
+						});
+						continue;
+					}
+					responseData = withPassed(
+						await lenzRequest('GET', `/checks/${encodeURIComponent(checkId)}`),
+					);
+				} else if (operation === 'cancelCheck') {
+					const checkId = readText('checkId', itemIndex);
+					if (!checkId) {
+						returnData.push({
+							json: { skipped: true, reason: 'empty_input' },
+							pairedItem: { item: itemIndex },
+						});
+						continue;
+					}
+					responseData = withPassed(
+						await lenzRequest('POST', `/checks/${encodeURIComponent(checkId)}/cancel`),
+					);
 				} else if (operation === 'checkCitations') {
 					const input = this.getNodeParameter('citationInput', itemIndex, 'text') as string;
 					const body: IDataObject = {};

@@ -96,9 +96,10 @@ describe('Review resource parameter keys (saved in 0.8.0 workflows)', () => {
 		return conditions.some((c) => {
 			if (typeof c === 'number') return c === version;
 			const cnd = (c as { _cnd: { lt?: number; gte?: number } })._cnd;
-			if (cnd.lt !== undefined) return version < cnd.lt;
-			if (cnd.gte !== undefined) return version >= cnd.gte;
-			throw new Error(`unhandled @version condition ${JSON.stringify(c)}`);
+			if (cnd.lt === undefined && cnd.gte === undefined) {
+				throw new Error(`unhandled @version condition ${JSON.stringify(c)}`);
+			}
+			return (cnd.lt === undefined || version < cnd.lt) && (cnd.gte === undefined || version >= cnd.gte);
 		});
 	};
 
@@ -121,11 +122,11 @@ describe('Review resource parameter keys (saved in 0.8.0 workflows)', () => {
 		}
 	});
 
-	it('supplied_sources is available under additionalFields on verify, reviewDraft, and checkCitations', () => {
+	it('supplied_sources is available under additionalFields on verify, reviewDraft, checkCitations, and check', () => {
 		const additional = props.find((p) => p.name === 'additionalFields');
 		expect(additional?.type).toBe('collection');
 		const ops = (additional?.displayOptions?.show?.operation as string[] | undefined) ?? [];
-		expect(ops.sort()).toEqual(['checkCitations', 'reviewDraft', 'verify']);
+		expect(ops.sort()).toEqual(['check', 'checkCitations', 'reviewDraft', 'verify']);
 
 		const options = additional?.options as INodeProperties[];
 		const supplied = options.find((o) => o.name === 'supplied_sources');

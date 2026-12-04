@@ -26,46 +26,36 @@ your assumptions in one line underneath.
 | Field | Value |
 |---|---|
 | Node type | `n8n-nodes-lenz.lenz` |
-| `typeVersion` | `1.4` |
+| `typeVersion` | `2` |
 | Credential type | `lenzOAuth2Api` — **omit the `credentials` block entirely** (see rules) |
 | `authentication` | Omit it: the node defaults to `oAuth2` (`lenzOAuth2Api`). Set `"apiKey"` only if asked to use `lenzApi` |
 | Inputs / outputs | 1 main in, 1 main out |
 
 Generated from `n8n-nodes-lenz`. Do not hand-edit.
 
-### `resource: "claim"` — Claim
+### `resource: "check"` — Check
 
 | `operation` | What it does | Parameters |
 |---|---|---|
-| `assess` | Fast 3-model panel verdict (~15s), one entry per claim found in the text | `text`**\***, `suggestRewrite`, `language` |
-| `extract` | Pull verifiable claims out of text, an uploaded file (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm), or a public web page, Google Doc, PDF, YouTube video, image, or audio URL. Free, capped at 1000 calls per account per day, shared across your API keys (resets 00:00 UTC). | `inputSource`, `binaryPropertyName`**\*** *(when `inputSource: "binary"`)*, `startPage` *(when `inputSource: "binary"`)*, `endPage` *(when `inputSource: "binary"`)*, `text`**\*** *(when `inputSource: "text"`)*, `focus`, `locate`, `language` |
-| `verify` | Multi-model pipeline with sourced citations (~90s). Reserve for high-stakes claims. | `claim`**\***, `waitForCompletion`, `maxWaitSeconds`, `includeAudit`, `sourceUrl`, `webhookUrl`, `visibility`, `depth`, `language`, `additionalFields` |
+| `cancelCheck` | Stop a running check. You pay only for the items it completed; the rest is refunded. A check that already finished is returned unchanged. | `checkId`**\*** |
+| `check` | Run the fact, citation, math, or logic verifier on up to 50 statements | `verifier`, `depth`, `items`, `suggestRewrite`, `citationOptions`, `waitForCompletion`, `visibility`, `language`, `additionalFields` |
+| `getCheck` | Retrieve a check by its ID | `checkId`**\*** |
+
+### `resource: "extract"` — Extract
+
+| `operation` | What it does | Parameters |
+|---|---|---|
+| `extract` | Pull verifiable statements out of text, an uploaded file (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm), or a public web page, Google Doc, PDF, YouTube video, image, or audio URL. Free, capped at 1000 calls per account per day, shared across your API keys (resets 00:00 UTC). | `inputSource`, `binaryPropertyName`**\*** *(when `inputSource: "binary"`)*, `startPage` *(when `inputSource: "binary"`)*, `endPage` *(when `inputSource: "binary"`)*, `text`**\*** *(when `inputSource: "text"`)*, `focus`, `locate`, `language` |
 
 ### `resource: "review"` — Review
 
 | `operation` | What it does | Parameters |
 |---|---|---|
-| `cancelCitationCheck` | Stop a running citation check. You pay only for the citations it checked; the rest is refunded. A check that already finished is returned unchanged. | `citecheckId`**\*** |
 | `cancelReview` | Stop a running review: its quick checks, deep checks and citation checks. You pay only for what it delivered; the rest is refunded. A review that already finished is returned unchanged. | `reviewId`**\*** |
-| `checkCitations` | Check whether each cited source says what the text says it does: the links and DOIs in a text, or statement-source pairs you list. 1 credit per citation checked. | `citationInput`, `citationText`**\***, `citationPairs`, `maxCitations`, `citationOptions`, `waitForCompletion`, `language`, `additionalFields` |
 | `exportReview` | Download an annotated Word document (.docx) with inline verification comments for a completed text or file review | `reviewId`**\***, `binaryPropertyName`**\*** |
-| `getCitationCheck` | Retrieve a citation check by its ID | `citecheckId`**\*** |
 | `listReviews` | Retrieve the reviews stored in your Lenz account | `returnAll`, `limit` |
 | `getReview` | Retrieve a review by its ID | `reviewId`**\***, `issuesOnly` |
-| `reviewDraft` | Review a whole draft, URL, or uploaded file (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm): find its claims, quick-check them, deep-check the doubtful ones and optionally check its citations | `inputSource`, `binaryPropertyName`**\*** *(when `inputSource: "binary"`)*, `startPage` *(when `inputSource: "binary"`)*, `endPage` *(when `inputSource: "binary"`)*, `draft`**\*** *(when `inputSource: "text"`)*, `waitForCompletion`, `reviewOptions`, `visibility`, `language`, `additionalFields` |
-
-### `resource: "verification"` — Verification
-
-| `operation` | What it does | Parameters |
-|---|---|---|
-| `cancelVerification` | Stop a submitted verification task that has not finished. A cancelled run is not charged; one that finished first is left as it is. | `taskId`**\*** |
-| `deleteVerification` | Permanently delete a stored verification | `verificationId`**\*** |
-| `getVerification` | Retrieve a stored verification report by its ID | `verificationId`**\***, `includeAudit` |
-| `listVerifications` | Retrieve the verifications stored in your Lenz account | `returnAll`, `limit` |
-| `verifyStatus` | Poll a submitted verification task by its task ID | `taskId`**\***, `includeAudit` |
-| `listRelated` | Retrieve public verifications semantically related to a given one | `verificationId`**\***, `relatedLimit` |
-| `select` | Resolve a needs-input interrupt by picking which offered claims to verify | `taskId`**\***, `selectedClaims`**\*** |
-| `verifyBatch` | Submit up to 20 claims for deep verification at once, without waiting | `batchClaims`, `webhookUrl`, `visibility`, `depth`, `language` |
+| `reviewDraft` | Review a whole draft, URL, or uploaded file (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm): find its statements, quick-check them, deep-check the doubtful ones and optionally check its citations | `inputSource`, `binaryPropertyName`**\*** *(when `inputSource: "binary"`)*, `startPage` *(when `inputSource: "binary"`)*, `endPage` *(when `inputSource: "binary"`)*, `draft`**\*** *(when `inputSource: "text"`)*, `waitForCompletion`, `reviewOptions`, `visibility`, `language`, `additionalFields` |
 
 ### `resource: "account"` — Account
 

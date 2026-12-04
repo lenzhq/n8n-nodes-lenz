@@ -1,6 +1,6 @@
 {
 	"node": "n8n-nodes-lenz.lenz",
-	"nodeVersion": "1.4",
+	"nodeVersion": "2",
 	"codexVersion": "1.0",
 	"categories": ["Development"],
 	"resources": {

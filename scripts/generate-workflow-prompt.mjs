@@ -65,9 +65,6 @@ const otherAuthentication = authCopy?.options?.find((o) => o.value !== defaultAu
 const show = (p) => p.displayOptions?.show ?? {};
 const isResourceScoped = (p) => Array.isArray(show(p).resource);
 
-const resourceProp = properties.find((p) => p.name === 'resource');
-const operationProps = properties.filter((p) => p.name === 'operation' && isResourceScoped(p));
-
 // Whether a parameter copy is shown on a node at `typeVersion`. Some keys have
 // one copy per version range (Language is free text before 1.4 and a dropdown
 // from 1.4), and the prompt describes only what a new node shows.
@@ -83,11 +80,17 @@ const shownAtTypeVersion = (p) => {
 	if (conditions === undefined) return true;
 	return conditions.some((c) => {
 		if (typeof c === 'number') return c === typeVersion;
-		const [op, target] = Object.entries(c._cnd)[0];
-		if (!CND[op]) throw new Error(`Unhandled @version condition on ${p.name}: ${JSON.stringify(c)}`);
-		return CND[op](typeVersion, target);
+		return Object.entries(c._cnd).every(([op, target]) => {
+			if (!CND[op]) throw new Error(`Unhandled @version condition on ${p.name}: ${JSON.stringify(c)}`);
+			return CND[op](typeVersion, target);
+		});
 	});
 };
+
+const resourceProp = properties.find((p) => p.name === 'resource' && shownAtTypeVersion(p));
+const operationProps = properties.filter(
+	(p) => p.name === 'operation' && isResourceScoped(p) && shownAtTypeVersion(p),
+);
 
 /** Parameters a given operation actually shows, in the order the node lists them. */
 function parametersFor(operationValue) {
