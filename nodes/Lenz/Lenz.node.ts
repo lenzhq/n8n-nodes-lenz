@@ -1273,7 +1273,21 @@ function statedPollAfterMs(progress: unknown): number | undefined {
 // null until there is an outcome, like Verify's.
 function withPassed(job: IDataObject): IDataObject {
 	const filled = fillReviewOutputKeys(job);
-	return { passed: filled.status === 'completed' ? filled.outcome === 'clean' : null, ...filled };
+	let passed: boolean | null = null;
+	if (filled.status === 'completed') {
+		if (typeof filled.outcome === 'string' && filled.outcome) {
+			passed = filled.outcome === 'clean';
+		} else if (Array.isArray(filled.findings)) {
+			passed = filled.findings.every(
+				(f) =>
+					f &&
+					typeof f === 'object' &&
+					!(f as IDataObject).is_issue &&
+					(f as IDataObject).status === 'completed',
+			);
+		}
+	}
+	return { passed, ...filled };
 }
 
 // This node's word, on reviews and citation checks, for the API's
@@ -1321,6 +1335,12 @@ export function fillReviewOutputKeys(body: IDataObject): IDataObject {
 				found !== undefined && limit !== undefined
 					? found >= limit
 					: (summary.claim_limit_exceeded as boolean | null);
+		} else if (
+			summary.verifiers &&
+			typeof summary.verifiers === 'object' &&
+			!('claim_limit_reached' in summary)
+		) {
+			summary.claim_limit_reached = Boolean(summary.unchecked_statements);
 		}
 		if ('citation_limit_exceeded' in summary) {
 			const found = count(summary.citations_found);
@@ -1329,6 +1349,12 @@ export function fillReviewOutputKeys(body: IDataObject): IDataObject {
 				found !== undefined && limit !== undefined
 					? found > limit
 					: (summary.citation_limit_exceeded as boolean | null);
+		} else if (
+			summary.verifiers &&
+			typeof summary.verifiers === 'object' &&
+			!('citation_limit_reached' in summary)
+		) {
+			summary.citation_limit_reached = Boolean(summary.unchecked_citations);
 		}
 	}
 
@@ -1413,6 +1439,12 @@ export function fillExtractOutputKeys(body: IDataObject, located = false): void 
 	if (body.status === 'no_checkable_claim') body.status = 'not_a_claim';
 	if (hasStatements) {
 		body.statement = texts[0] ?? '';
+		if (!Array.isArray(body.claims)) {
+			body.claims = items.map((s, i) => ({
+				claim: texts[i],
+				...(s.positions !== undefined ? { positions: s.positions } : {}),
+			}));
+		}
 	}
 	body.claim = texts[0] ?? '';
 	body.identified_claims = texts.length > 1 ? texts : [];
@@ -1774,6 +1806,13 @@ export function errorBodyAsNodeReads(
 	return out;
 }
 
+const LEGACY_VERDICT_MAP: Record<string, string> = {
+	True: 'Accurate',
+	'Mostly True': 'Mostly accurate',
+	'Mostly False': 'Mostly inaccurate',
+	False: 'Inaccurate',
+};
+
 // The review policy (`escalate`) from the node's Options, sending only what
 // the user set: an omitted key takes the API's own default.
 function reviewPolicy(
@@ -1819,7 +1858,9 @@ function reviewPolicy(
 		return n;
 	};
 	const verdicts = list(options.verdicts, 'Deep-Check Verdicts');
-	if (verdicts) policy.verdicts = verdicts;
+	if (verdicts) {
+		policy.verdicts = verdicts.map((v) => LEGACY_VERDICT_MAP[v] ?? v);
+	}
 	const confidence = list(options.confidence, 'Deep-Check Confidence');
 	if (confidence) policy.confidence = confidence;
 	const maxAssessments = count(options.maxAssessments, 'Max Quick Checks', 0, 50);
@@ -2972,7 +3013,7 @@ export class Lenz implements INodeType {
 							{ name: 'No Public Record', value: 'No Public Record' },
 							{ name: 'True', value: 'True' },
 						],
-						default: ['False', 'Mostly False', 'Mixed'],
+						default: ['Inaccurate', 'Mostly inaccurate', 'Mixed'],
 						description:
 							'Quick-check verdicts that get a deep check. Default: Inaccurate, Mostly inaccurate, Mixed.',
 					},
@@ -4579,6 +4620,10 @@ export class Lenz implements INodeType {
 					continue;
 				} else if (operation === 'check') {
 					const verifier = (this.getNodeParameter('verifier', itemIndex, 'fact') as string) || 'fact';
+					const depth =
+						verifier === 'fact'
+							? (this.getNodeParameter('depth', itemIndex, 'quick') as string) || 'quick'
+							: undefined;
 					const rawItems = this.getNodeParameter('items', itemIndex, {}) as unknown;
 					const rawList: unknown[] = Array.isArray(rawItems)
 						? rawItems
@@ -4593,7 +4638,15 @@ export class Lenz implements INodeType {
 					for (const [n, entry] of rawList.entries()) {
 						if (typeof entry === 'string') {
 							const statement = entry.trim();
-							if (statement) parsedItems.push({ statement });
+							if (!statement) continue;
+							if (verifier === 'citation') {
+								throw new NodeOperationError(
+									this.getNode(),
+									`Item ${n + 1} needs a statement and at most one direct locator (URL, DOI, or citation), plus at least one source or source_text`,
+									{ itemIndex },
+								);
+							}
+							parsedItems.push({ statement });
 							continue;
 						}
 						if (!entry || typeof entry !== 'object') continue;
@@ -4601,12 +4654,14 @@ export class Lenz implements INodeType {
 						const statement = textOf(row.statement ?? row.text) ?? '';
 						if (!statement) continue;
 						const context = textOf(row.context) ?? '';
-						const url = textOf(row.url) ?? '';
-						const doi = textOf(row.doi) ?? '';
-						const cite = textOf(row.cite) ?? '';
-						const sourceText = textOf(row.source_text) ?? '';
-						const publishedDate = textOf(row.published_date) ?? '';
+						const itemObj: IDataObject = { statement };
+						if (context) itemObj.context = context;
 						if (verifier === 'citation') {
+							const url = textOf(row.url) ?? '';
+							const doi = textOf(row.doi) ?? '';
+							const cite = textOf(row.cite) ?? '';
+							const sourceText = textOf(row.source_text) ?? '';
+							const publishedDate = textOf(row.published_date) ?? '';
 							const directCount = [url, doi, cite].filter(Boolean).length;
 							if ((directCount === 0 && !sourceText) || directCount > 1) {
 								throw new NodeOperationError(
@@ -4615,14 +4670,12 @@ export class Lenz implements INodeType {
 									{ itemIndex },
 								);
 							}
+							if (url) itemObj.url = url;
+							if (doi) itemObj.doi = doi;
+							if (cite) itemObj.cite = cite;
+							if (sourceText) itemObj.source_text = sourceText;
+							if (publishedDate) itemObj.published_date = publishedDate;
 						}
-						const itemObj: IDataObject = { statement };
-						if (context) itemObj.context = context;
-						if (url) itemObj.url = url;
-						if (doi) itemObj.doi = doi;
-						if (cite) itemObj.cite = cite;
-						if (sourceText) itemObj.source_text = sourceText;
-						if (publishedDate) itemObj.published_date = publishedDate;
 						parsedItems.push(itemObj);
 					}
 					if (parsedItems.length === 0) {
@@ -4632,23 +4685,30 @@ export class Lenz implements INodeType {
 						});
 						continue;
 					}
+					const maxItems =
+						verifier === 'citation' || (verifier === 'fact' && depth === 'deep') ? 20 : 50;
+					if (parsedItems.length > maxItems) {
+						throw new NodeOperationError(
+							this.getNode(),
+							`A ${verifier}${depth ? ` (${depth})` : ''} check can hold at most ${maxItems} items, got ${parsedItems.length}`,
+							{ itemIndex },
+						);
+					}
 					const wait = this.getNodeParameter('waitForCompletion', itemIndex, true) as boolean;
 					const options = this.getNodeParameter('citationOptions', itemIndex, {}) as IDataObject;
-					const rawMaxWait =
-						options.maxWaitSeconds ?? this.getNodeParameter('maxWaitSeconds', itemIndex, undefined);
-					const waitSeconds = wait ? readWaitSeconds(itemIndex, jobWait(rawMaxWait)) : 0;
+					const waitSeconds = wait ? readWaitSeconds(itemIndex, jobWait(options.maxWaitSeconds)) : 0;
 
 					const body: IDataObject = {
 						verifier,
 						items: parsedItems,
 					};
-					if (verifier === 'fact') {
-						const depth = (this.getNodeParameter('depth', itemIndex, 'quick') as string) || 'quick';
+					if (depth) {
 						body.depth = depth;
 					}
-					const suggestRewrite =
-						(this.getNodeParameter('suggestRewrite', itemIndex, false) as boolean) ||
-						(this.getNodeParameter('suggest_rewrite', itemIndex, false) as boolean);
+					if (!wait) {
+						body.wait = false;
+					}
+					const suggestRewrite = this.getNodeParameter('suggestRewrite', itemIndex, false) as boolean;
 					if (suggestRewrite) {
 						body.suggest_rewrite = true;
 					}
@@ -4659,17 +4719,14 @@ export class Lenz implements INodeType {
 					if (visibility) {
 						body.visibility = visibility;
 					}
-					const webhookUrl = String(
-						options.webhookUrl ?? this.getNodeParameter('webhookUrl', itemIndex, '') ?? '',
-					).trim();
+					const webhookUrl = String(options.webhookUrl ?? '').trim();
 					if (webhookUrl) {
 						body.webhook_url = webhookUrl;
 					}
 					const additionalFields = this.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject;
-					const rawSupplied =
-						(additionalFields.supplied_sources as IDataObject | undefined)?.sources ??
-						this.getNodeParameter('supplied_sources', itemIndex, undefined);
-					const suppliedSources = parseSuppliedSources(rawSupplied);
+					const suppliedSources = parseSuppliedSources(
+						(additionalFields.supplied_sources as IDataObject | undefined)?.sources,
+					);
 					if (suppliedSources.length > 0) {
 						body.supplied_sources = suppliedSources;
 					}

@@ -3986,12 +3986,12 @@ describe('Lenz node - Review hardening', () => {
 		expect((err as { description?: string }).description ?? '').toMatch(/Nothing was charged/);
 	});
 
-	it('reads Deep-Check Verdicts given as a comma-separated expression', async () => {
+	it('reads Deep-Check Verdicts given as a comma-separated expression and normalizes legacy verdict names', async () => {
 		const { calls } = await runNode(
 			{ operation: 'reviewDraft', draft: 'x', reviewOptions: { verdicts: 'False, Mixed' } },
 			(options) => (options.method === 'POST' ? { review_id: 'rev_1', status: 'queued' } : done),
 		);
-		expect((calls[0].body as IDataObject).escalate).toEqual({ verdicts: ['False', 'Mixed'] });
+		expect((calls[0].body as IDataObject).escalate).toEqual({ verdicts: ['Inaccurate', 'Mixed'] });
 	});
 
 	it.each([
@@ -5767,5 +5767,146 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 		expect(cancelRun.calls[0].method).toBe('POST');
 		expect(cancelRun.calls[0].url).toBe('/checks/chk_456/cancel');
 		expect(cancelRun.output[0].json.passed).toBeNull();
+	});
+
+	it('shows streamlined resources at @version 2 while keeping legacy resources at @version 1.4', () => {
+		const props = new Lenz().description.properties;
+		const v2Resources = props.find(
+			(p) =>
+				p.name === 'resource' &&
+				JSON.stringify(p.displayOptions?.show?.['@version']).includes('"gte":2'),
+		);
+		const v14Resources = props.find(
+			(p) =>
+				p.name === 'resource' &&
+				JSON.stringify(p.displayOptions?.show?.['@version']).includes('"lt":2'),
+		);
+		expect((v2Resources?.options as Array<{ value: string }>).map((o) => o.value)).toEqual([
+			'account',
+			'check',
+			'extract',
+			'review',
+		]);
+		expect((v14Resources?.options as Array<{ value: string }>).map((o) => o.value)).toEqual([
+			'account',
+			'claim',
+			'review',
+			'verification',
+		]);
+	});
+
+	it('check supports waitForCompletion: false, timeout, 429 check_in_flight retry, item caps, and math/logic/citation bodies', async () => {
+		const noWait = await runNode(
+			{
+				operation: 'check',
+				verifier: 'math',
+				items: { item: [{ statement: '10% of 200 is 20.' }] },
+				waitForCompletion: false,
+			},
+			() => ({ check_id: 'chk_mw', status: 'queued' }),
+			false,
+			1,
+			{ typeVersion: 2 },
+		);
+		expect(noWait.calls[0].body).toEqual({
+			verifier: 'math',
+			items: [{ statement: '10% of 200 is 20.' }],
+			wait: false,
+		});
+		expect(noWait.output[0].json).toMatchObject({
+			status: 'queued',
+			check_id: 'chk_mw',
+		});
+
+		let attempts = 0;
+		const inFlightAndTimeout = await runNode(
+			{
+				operation: 'check',
+				verifier: 'citation',
+				items: { item: [{ statement: 'According to [1].', url: 'https://example.com/1' }] },
+				waitForCompletion: true,
+				citationOptions: { maxWaitSeconds: 10 },
+			},
+			(opts) => {
+				if (opts.method === 'POST' && opts.url === '/check') {
+					attempts += 1;
+					if (attempts === 1) {
+						throw apiError(429, {
+							code: 'check_in_flight',
+							detail: '3 checks running',
+							retry_after: 5,
+						});
+					}
+					return { check_id: 'chk_to', status: 'queued' };
+				}
+				return { check_id: 'chk_to', status: 'running' };
+			},
+			false,
+			1,
+			{ typeVersion: 2 },
+		);
+		expect(attempts).toBe(2);
+		expect(inFlightAndTimeout.output[0].json).toMatchObject({
+			status: 'timeout',
+			passed: null,
+			check_id: 'chk_to',
+		});
+
+		await expect(
+			runNode(
+				{
+					operation: 'check',
+					verifier: 'citation',
+					items: {
+						item: Array.from({ length: 21 }, (_, i) => ({
+							statement: `Stmt ${i}`,
+							url: 'https://example.com',
+						})),
+					},
+				},
+				noCall,
+				false,
+				1,
+				{ typeVersion: 2 },
+			),
+		).rejects.toThrow(/at most 20 items/);
+	});
+
+	it('extract shifts statements[].positions by leading whitespace and populates backward-compatible claims[]', async () => {
+		const { output } = await runNode(
+			{
+				operation: 'extract',
+				inputSource: 'text',
+				text: '   Revenue grew 12%.',
+				locate: true,
+			},
+			() => ({
+				status: 'ok',
+				statements: [
+					{
+						statement: 'Revenue grew 12%.',
+						positions: [{ start: 0, end: 17, passage: 'Revenue grew 12%.' }],
+					},
+				],
+			}),
+			false,
+			1,
+			{ typeVersion: 2 },
+		);
+		expect(output[0].json.statement).toBe('Revenue grew 12%.');
+		expect(output[0].json.claim).toBe('Revenue grew 12%.');
+		expect(output[0].json.claims).toEqual([
+			{
+				claim: 'Revenue grew 12%.',
+				positions: [{ start: 3, end: 20, passage: 'Revenue grew 12%.' }],
+			},
+		]);
+		expect(output[0].json.locations).toEqual([
+			{
+				statement: 'Revenue grew 12%.',
+				claim: 'Revenue grew 12%.',
+				positions: [{ start: 3, end: 20, passage: 'Revenue grew 12%.' }],
+			},
+		]);
 	});
 });
