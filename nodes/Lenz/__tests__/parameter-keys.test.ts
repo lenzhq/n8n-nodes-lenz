@@ -143,4 +143,12 @@ describe('Review resource parameter keys (saved in 0.8.0 workflows)', () => {
 			expect.arrayContaining(['cite', 'doi', 'published_date', 'source_text', 'statement', 'url']),
 		);
 	});
+
+	it('check operation omits depth parameter and reviewOptions maxAssessments ceiling is 100', () => {
+		expect(forOperation('check').some((p) => p.name === 'depth')).toBe(false);
+		const reviewOpts = props.find((p) => p.name === 'reviewOptions')?.options as INodeProperties[];
+		const maxAssessments = reviewOpts.find((o) => o.name === 'maxAssessments');
+		expect(maxAssessments?.default).toBe(30);
+		expect(maxAssessments?.typeOptions).toEqual({ minValue: 0, maxValue: 100 });
+	});
 });
