@@ -5962,6 +5962,53 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 		).rejects.toThrow(/Review Index must be a non-negative whole number/);
 	});
 
+	it('getReview preserves unchecked overflow items alongside findings[]', async () => {
+		const { output } = await runNode(
+			{ operation: 'getReview', reviewId: 'rev_unchecked' },
+			() => ({
+				review_id: 'rev_unchecked',
+				status: 'completed',
+				outcome: 'clean',
+				findings: [],
+				unchecked: [
+					{
+						verifier: 'fact',
+						index: 3,
+						statement: 'Overflow statement.',
+						citation: null,
+						positions: [{ start: 100, end: 119 }],
+					},
+					{
+						verifier: 'citation',
+						index: 2,
+						statement: 'Overflow citation claim.',
+						citation: 'https://example.com/overflow',
+						positions: [{ start: 120, end: 144 }],
+					},
+				],
+			}),
+			false,
+			1,
+			{ typeVersion: 2 },
+		);
+		expect(output[0].json.unchecked).toEqual([
+			{
+				verifier: 'fact',
+				index: 3,
+				statement: 'Overflow statement.',
+				citation: null,
+				positions: [{ start: 100, end: 119 }],
+			},
+			{
+				verifier: 'citation',
+				index: 2,
+				statement: 'Overflow citation claim.',
+				citation: 'https://example.com/overflow',
+				positions: [{ start: 120, end: 144 }],
+			},
+		]);
+	});
+
 	it('extract shifts statements[].positions by leading whitespace and populates backward-compatible claims[]', async () => {
 		const { output } = await runNode(
 			{
