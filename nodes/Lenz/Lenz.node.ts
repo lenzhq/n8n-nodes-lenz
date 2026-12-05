@@ -2387,6 +2387,32 @@ export class Lenz implements INodeType {
 				description: 'Which verifier to run on the submitted statements',
 			},
 			{
+				displayName: 'Review ID',
+				name: 'reviewId',
+				type: 'string',
+				default: '',
+				displayOptions: {
+					show: { operation: ['check'] },
+				},
+				description:
+					'Optional review_id of an existing review to inherit its context, language, excluded sources, and supplied sources, and record findings on it',
+			},
+			{
+				displayName: 'Citation Indexes',
+				name: 'citationIndexes',
+				type: 'string',
+				default: '',
+				placeholder: '0, 1, 2',
+				displayOptions: {
+					show: {
+						operation: ['check'],
+						verifier: ['citation'],
+					},
+				},
+				description:
+					'Optional comma- or newline-separated 0-based citation indexes from the parent review to check instead of Items (requires Review ID, up to 20)',
+			},
+			{
 				displayName: 'Items',
 				name: 'items',
 				placeholder: 'Add Item',
@@ -2433,6 +2459,15 @@ export class Lenz implements INodeType {
 								default: '',
 								placeholder: 'YYYY-MM-DD',
 								description: 'Publication date of the cited source (YYYY-MM-DD, Citation verifier only)',
+							},
+							{
+								displayName: 'Review Index',
+								name: 'review_index',
+								type: 'string',
+								default: '',
+								placeholder: '0',
+								description:
+									'Optional 0-based statement index in the parent review (with Review ID for Fact, Math, or Logic)',
 							},
 							{
 								displayName: 'Source Text',
@@ -4626,6 +4661,41 @@ export class Lenz implements INodeType {
 					continue;
 				} else if (operation === 'check') {
 					const verifier = (this.getNodeParameter('verifier', itemIndex, 'fact') as string) || 'fact';
+					const reviewId = (readText('reviewId', itemIndex, '') ?? '').trim();
+					const rawCitationIndexes =
+						verifier === 'citation' ? (readText('citationIndexes', itemIndex, '') ?? '') : '';
+					const citationIndexes: number[] = [];
+					if (rawCitationIndexes) {
+						if (!reviewId) {
+							throw new NodeOperationError(
+								this.getNode(),
+								'Citation Indexes requires a Review ID',
+								{ itemIndex },
+							);
+						}
+						const parts = rawCitationIndexes
+							.split(/[\n,]+/)
+							.map((s) => s.trim())
+							.filter(Boolean);
+						if (parts.length > 20) {
+							throw new NodeOperationError(
+								this.getNode(),
+								`Citation Indexes can hold at most 20 entries, got ${parts.length}`,
+								{ itemIndex },
+							);
+						}
+						for (const p of parts) {
+							const idx = Number(p);
+							if (!/^\d+$/.test(p) || !Number.isSafeInteger(idx)) {
+								throw new NodeOperationError(
+									this.getNode(),
+									`Citation Indexes must contain non-negative whole numbers, got "${p}"`,
+									{ itemIndex },
+								);
+							}
+							citationIndexes.push(idx);
+						}
+					}
 					const rawItems = this.getNodeParameter('items', itemIndex, {}) as unknown;
 					const rawList: unknown[] = Array.isArray(rawItems)
 						? rawItems
@@ -4658,6 +4728,20 @@ export class Lenz implements INodeType {
 						const context = textOf(row.context) ?? '';
 						const itemObj: IDataObject = { statement };
 						if (context && verifier !== 'citation') itemObj.context = context;
+						if (verifier !== 'citation' && row.review_index !== undefined && row.review_index !== null) {
+							const rawReviewIdx = String(row.review_index).trim();
+							if (rawReviewIdx !== '') {
+								const reviewIdx = Number(rawReviewIdx);
+								if (!/^\d+$/.test(rawReviewIdx) || !Number.isSafeInteger(reviewIdx)) {
+									throw new NodeOperationError(
+										this.getNode(),
+										`Item ${n + 1} Review Index must be a non-negative whole number, got "${rawReviewIdx}"`,
+										{ itemIndex },
+									);
+								}
+								itemObj.review_index = reviewIdx;
+							}
+						}
 						if (verifier === 'citation') {
 							const url = textOf(row.url) ?? '';
 							const doi = textOf(row.doi) ?? '';
@@ -4680,7 +4764,14 @@ export class Lenz implements INodeType {
 						}
 						parsedItems.push(itemObj);
 					}
-					if (parsedItems.length === 0) {
+					if (citationIndexes.length > 0 && parsedItems.length > 0) {
+						throw new NodeOperationError(
+							this.getNode(),
+							'Provide either Citation Indexes or Items, not both',
+							{ itemIndex },
+						);
+					}
+					if (parsedItems.length === 0 && citationIndexes.length === 0) {
 						returnData.push({
 							json: { skipped: true, reason: 'empty_input' },
 							pairedItem: { item: itemIndex },
@@ -4701,8 +4792,15 @@ export class Lenz implements INodeType {
 
 					const body: IDataObject = {
 						verifier,
-						items: parsedItems,
 					};
+					if (reviewId) {
+						body.review_id = reviewId;
+					}
+					if (citationIndexes.length > 0) {
+						body.citation_indexes = citationIndexes;
+					} else {
+						body.items = parsedItems;
+					}
 					if (!wait) {
 						body.wait = false;
 					}

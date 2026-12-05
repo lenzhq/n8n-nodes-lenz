@@ -5890,6 +5890,109 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 		).rejects.toThrow(/at most 20 entries/);
 	});
 
+	it('check supports reviewId, items[].review_index, and citationIndexes with validation', async () => {
+		const factLinked = await runNode(
+			{
+				operation: 'check',
+				verifier: 'fact',
+				reviewId: '  rev_abc123  ',
+				items: { item: [{ statement: 'Claim A', review_index: '3' }] },
+				waitForCompletion: false,
+			},
+			() => ({ check_id: 'chk_rev_fact', status: 'queued' }),
+			false,
+			1,
+			{ typeVersion: 2 },
+		);
+		expect(factLinked.calls[0].body).toEqual({
+			verifier: 'fact',
+			review_id: 'rev_abc123',
+			items: [{ statement: 'Claim A', review_index: 3 }],
+			wait: false,
+		});
+
+		const citLinked = await runNode(
+			{
+				operation: 'check',
+				verifier: 'citation',
+				reviewId: 'rev_abc123',
+				citationIndexes: '0, 2\n5',
+				waitForCompletion: false,
+			},
+			() => ({ check_id: 'chk_rev_cit', status: 'queued' }),
+			false,
+			1,
+			{ typeVersion: 2 },
+		);
+		expect(citLinked.calls[0].body).toEqual({
+			verifier: 'citation',
+			review_id: 'rev_abc123',
+			citation_indexes: [0, 2, 5],
+			wait: false,
+		});
+		expect(citLinked.calls[0].body).not.toHaveProperty('items');
+
+		await expect(
+			runNode(
+				{
+					operation: 'check',
+					verifier: 'citation',
+					citationIndexes: '0, 1',
+				},
+				noCall,
+				false,
+				1,
+				{ typeVersion: 2 },
+			),
+		).rejects.toThrow(/Citation Indexes requires a Review ID/);
+
+		await expect(
+			runNode(
+				{
+					operation: 'check',
+					verifier: 'citation',
+					reviewId: 'rev_abc123',
+					citationIndexes: '0',
+					items: { item: [{ statement: 'Claim', url: 'https://example.com' }] },
+				},
+				noCall,
+				false,
+				1,
+				{ typeVersion: 2 },
+			),
+		).rejects.toThrow(/either Citation Indexes or Items/);
+
+		await expect(
+			runNode(
+				{
+					operation: 'check',
+					verifier: 'citation',
+					reviewId: 'rev_abc123',
+					citationIndexes: '-1',
+				},
+				noCall,
+				false,
+				1,
+				{ typeVersion: 2 },
+			),
+		).rejects.toThrow(/non-negative whole numbers/);
+
+		await expect(
+			runNode(
+				{
+					operation: 'check',
+					verifier: 'fact',
+					reviewId: 'rev_abc123',
+					items: { item: [{ statement: 'Claim A', review_index: '-2' }] },
+				},
+				noCall,
+				false,
+				1,
+				{ typeVersion: 2 },
+			),
+		).rejects.toThrow(/Review Index must be a non-negative whole number/);
+	});
+
 	it('extract shifts statements[].positions by leading whitespace and populates backward-compatible claims[]', async () => {
 		const { output } = await runNode(
 			{
