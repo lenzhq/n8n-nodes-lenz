@@ -38,7 +38,7 @@ Generated from `n8n-nodes-lenz`. Do not hand-edit.
 | `operation` | What it does | Parameters |
 |---|---|---|
 | `cancelCheck` | Stop a running check. You pay only for the items it completed; the rest is refunded. A check that already finished is returned unchanged. | `checkId`**\*** |
-| `check` | Run the fact, citation, math, or logic verifier on up to 20 statements | `verifier`, `depth`, `items`, `context`, `excludeSources`, `suggestRewrite`, `citationOptions`, `waitForCompletion`, `visibility`, `language`, `additionalFields` |
+| `check` | Run the fact, citation, math, or logic verifier on up to 20 statements | `verifier`, `items`, `context`, `excludeSources`, `suggestRewrite`, `citationOptions`, `waitForCompletion`, `visibility`, `language`, `additionalFields` |
 | `getCheck` | Retrieve a check by its ID | `checkId`**\*** |
 
 ### `resource: "extract"` — Extract
