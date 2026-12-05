@@ -144,8 +144,17 @@ describe('Review resource parameter keys (saved in 0.8.0 workflows)', () => {
 		);
 	});
 
-	it('check operation omits depth parameter and reviewOptions maxAssessments ceiling is 100', () => {
-		expect(forOperation('check').some((p) => p.name === 'depth')).toBe(false);
+	it('check operation omits depth parameter, exposes reviewId/citationIndexes/review_index, and reviewOptions maxAssessments ceiling is 100', () => {
+		const checkProps = forOperation('check');
+		expect(checkProps.some((p) => p.name === 'depth')).toBe(false);
+		expect(checkProps.map((p) => p.name)).toEqual(
+			expect.arrayContaining(['reviewId', 'citationIndexes']),
+		);
+		const itemsProp = checkProps.find((p) => p.name === 'items');
+		const itemFieldNames = ((itemsProp?.options as INodePropertyCollection[])[0]?.values ?? []).map(
+			(v) => v.name,
+		);
+		expect(itemFieldNames).toContain('review_index');
 		const reviewOpts = props.find((p) => p.name === 'reviewOptions')?.options as INodeProperties[];
 		const maxAssessments = reviewOpts.find((o) => o.name === 'maxAssessments');
 		expect(maxAssessments?.default).toBe(30);
