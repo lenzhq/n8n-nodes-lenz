@@ -1863,7 +1863,7 @@ function reviewPolicy(
 	}
 	const confidence = list(options.confidence, 'Deep-Check Confidence');
 	if (confidence) policy.confidence = confidence;
-	const maxAssessments = count(options.maxAssessments, 'Max Quick Checks', 0, 50);
+	const maxAssessments = count(options.maxAssessments, 'Max Quick Checks', 0, 100);
 	if (maxAssessments !== undefined) policy.max_assessments = maxAssessments;
 	const maxVerifications = count(options.maxVerifications, 'Max Deep Checks', 0, 20);
 	if (maxVerifications !== undefined) policy.max_verifications = maxVerifications;
@@ -2367,8 +2367,7 @@ export class Lenz implements INodeType {
 					{
 						name: 'Fact',
 						value: 'fact',
-						description:
-							'Verify factual accuracy against live and authoritative sources (1 credit at Quick depth, 10 credits at Deep depth)',
+						description: 'Fact — check factual accuracy across sources',
 					},
 					{
 						name: 'Logic',
@@ -2386,29 +2385,6 @@ export class Lenz implements INodeType {
 					show: { operation: ['check'] },
 				},
 				description: 'Which verifier to run on the submitted statements',
-			},
-			{
-				displayName: 'Depth',
-				name: 'depth',
-				type: 'options',
-				options: [
-					{
-						name: 'Deep',
-						value: 'deep',
-						description:
-							'Full multi-model research and debate pipeline with sourced citations (10 credits per statement)',
-					},
-					{
-						name: 'Quick',
-						value: 'quick',
-						description: 'Fast multi-model consensus triage (1 credit per statement)',
-					},
-				],
-				default: 'quick',
-				displayOptions: {
-					show: { operation: ['check'], verifier: ['fact'] },
-				},
-				description: 'How deeply to check factual statements',
 			},
 			{
 				displayName: 'Items',
@@ -3078,10 +3054,10 @@ export class Lenz implements INodeType {
 						displayName: 'Max Quick Checks',
 						name: 'maxAssessments',
 						type: 'number',
-						default: 20,
-						typeOptions: { minValue: 0, maxValue: 50 },
+						default: 30,
+						typeOptions: { minValue: 0, maxValue: 100 },
 						description:
-							"How many of the draft's claims, most check-worthy first, get a quick verdict (1 credit each). 0 checks only the citations.",
+							'Maximum number of checks to run across the draft (0 to 100, default 30)',
 					},
 					{
 						// Inside Options, not top level, and 600 by default: a review takes two
@@ -4650,10 +4626,6 @@ export class Lenz implements INodeType {
 					continue;
 				} else if (operation === 'check') {
 					const verifier = (this.getNodeParameter('verifier', itemIndex, 'fact') as string) || 'fact';
-					const depth =
-						verifier === 'fact'
-							? (this.getNodeParameter('depth', itemIndex, 'quick') as string) || 'quick'
-							: undefined;
 					const rawItems = this.getNodeParameter('items', itemIndex, {}) as unknown;
 					const rawList: unknown[] = Array.isArray(rawItems)
 						? rawItems
@@ -4719,7 +4691,7 @@ export class Lenz implements INodeType {
 					if (parsedItems.length > maxItems) {
 						throw new NodeOperationError(
 							this.getNode(),
-							`A ${verifier}${depth ? ` (${depth})` : ''} check can hold at most ${maxItems} items, got ${parsedItems.length}`,
+							`A ${verifier} check can hold at most ${maxItems} items, got ${parsedItems.length}`,
 							{ itemIndex },
 						);
 					}
@@ -4731,9 +4703,6 @@ export class Lenz implements INodeType {
 						verifier,
 						items: parsedItems,
 					};
-					if (depth) {
-						body.depth = depth;
-					}
 					if (!wait) {
 						body.wait = false;
 					}

@@ -3997,7 +3997,7 @@ describe('Lenz node - Review hardening', () => {
 	it.each([
 		[{ maxVerifications: '' }, /Max Deep Checks/],
 		[{ maxVerifications: 'five' }, /Max Deep Checks/],
-		[{ maxAssessments: 51 }, /Max Quick Checks/],
+		[{ maxAssessments: 101 }, /Max Quick Checks/],
 		[{ maxCitations: 2.5 }, /Max Citations/],
 	])('refuses option %j before anything is charged', async (options, message) => {
 		const ctx = createContext({ operation: 'reviewDraft', draft: 'x', reviewOptions: options }, noCall);
@@ -5683,7 +5683,6 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			{
 				operation: 'check',
 				verifier: 'fact',
-				depth: 'quick',
 				items: {
 					item: [{ statement: 'The Eiffel Tower is 330 metres tall.', context: 'Paris landmarks' }],
 				},
@@ -5733,7 +5732,6 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 		expect(calls[0].url).toBe('/check');
 		expect(calls[0].body).toEqual({
 			verifier: 'fact',
-			depth: 'quick',
 			items: [{ statement: 'The Eiffel Tower is 330 metres tall.', context: 'Paris landmarks' }],
 			context: 'Shared disambiguation',
 			exclude_sources: ['acme.com', 'https://example.com/self', '10.1038/nature12373'],
@@ -5741,6 +5739,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			language: 'en',
 			visibility: 'private',
 		});
+		expect(calls[0].body).not.toHaveProperty('depth');
 		expect(output[0].json).toMatchObject({
 			passed: true,
 			check_id: 'chk_123',
