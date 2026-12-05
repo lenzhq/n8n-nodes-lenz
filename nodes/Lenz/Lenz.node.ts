@@ -3057,7 +3057,7 @@ export class Lenz implements INodeType {
 						default: 30,
 						typeOptions: { minValue: 0, maxValue: 100 },
 						description:
-							'Maximum number of checks to run across the draft (0 to 100, default 30).',
+							'Maximum number of checks to run across the draft (0 to 100, default 30)',
 					},
 					{
 						// Inside Options, not top level, and 600 by default: a review takes two
