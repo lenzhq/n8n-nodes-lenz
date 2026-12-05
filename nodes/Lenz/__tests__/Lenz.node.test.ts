@@ -5687,6 +5687,8 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				items: {
 					item: [{ statement: 'The Eiffel Tower is 330 metres tall.', context: 'Paris landmarks' }],
 				},
+				context: 'Shared disambiguation',
+				excludeSources: 'acme.com, https://example.com/self\n10.1038/nature12373',
 				suggestRewrite: true,
 				language: 'en',
 				visibility: 'private',
@@ -5733,6 +5735,8 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			verifier: 'fact',
 			depth: 'quick',
 			items: [{ statement: 'The Eiffel Tower is 330 metres tall.', context: 'Paris landmarks' }],
+			context: 'Shared disambiguation',
+			exclude_sources: ['acme.com', 'https://example.com/self', '10.1038/nature12373'],
 			suggest_rewrite: true,
 			language: 'en',
 			visibility: 'private',
@@ -5870,6 +5874,21 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				{ typeVersion: 2 },
 			),
 		).rejects.toThrow(/at most 20 items/);
+
+		await expect(
+			runNode(
+				{
+					operation: 'check',
+					verifier: 'fact',
+					items: { item: [{ statement: 'Stmt 1' }] },
+					excludeSources: Array.from({ length: 21 }, (_, i) => `ex${i}.com`).join(', '),
+				},
+				noCall,
+				false,
+				1,
+				{ typeVersion: 2 },
+			),
+		).rejects.toThrow(/at most 20 entries/);
 	});
 
 	it('extract shifts statements[].positions by leading whitespace and populates backward-compatible claims[]', async () => {

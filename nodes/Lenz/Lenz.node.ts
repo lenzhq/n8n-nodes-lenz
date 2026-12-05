@@ -2028,7 +2028,7 @@ export class Lenz implements INodeType {
 						name: 'Check Statements',
 						value: 'check',
 						description:
-							'Run the fact, citation, math, or logic verifier on up to 50 statements',
+							'Run the fact, citation, math, or logic verifier on up to 20 statements',
 						action: 'Check statements',
 					},
 					{
@@ -2420,7 +2420,7 @@ export class Lenz implements INodeType {
 				displayOptions: {
 					show: { operation: ['check'] },
 				},
-				description: 'The statements to check (up to 50 items; up to 20 for Fact at Deep depth or Citation)',
+				description: 'The statements to check (up to 20 items)',
 				options: [
 					{
 						name: 'item',
@@ -2439,7 +2439,8 @@ export class Lenz implements INodeType {
 								name: 'context',
 								type: 'string',
 								default: '',
-								description: 'Optional surrounding context or premises for the statement',
+								description:
+									'Optional context for this statement: brief entity or scope disambiguation (up to 1,000 characters, not evidence) for Fact, or surrounding text/table context (up to 10,000 characters) for Math and Logic',
 							},
 							{
 								displayName: 'DOI',
@@ -2486,6 +2487,35 @@ export class Lenz implements INodeType {
 						],
 					},
 				],
+			},
+			{
+				displayName: 'Context',
+				name: 'context',
+				type: 'string',
+				default: '',
+				displayOptions: {
+					show: {
+						operation: ['check'],
+						verifier: ['fact', 'math', 'logic'],
+					},
+				},
+				description:
+					'Optional shared context applied to any item without its own Context: brief entity or scope disambiguation (up to 1,000 characters, not evidence) for Fact, or surrounding text/table context (up to 10,000 characters) for Math and Logic',
+			},
+			{
+				displayName: 'Exclude Sources',
+				name: 'excludeSources',
+				type: 'string',
+				default: '',
+				placeholder: 'example.com, https://example.com/article',
+				displayOptions: {
+					show: {
+						operation: ['check'],
+						verifier: ['fact'],
+					},
+				},
+				description:
+					'Optional comma- or newline-separated HTTP(S) URLs, DOIs, or bare domains (up to 20) to exclude from search evidence',
 			},
 			{
 				displayName: 'Check ID',
@@ -4655,7 +4685,7 @@ export class Lenz implements INodeType {
 						if (!statement) continue;
 						const context = textOf(row.context) ?? '';
 						const itemObj: IDataObject = { statement };
-						if (context) itemObj.context = context;
+						if (context && verifier !== 'citation') itemObj.context = context;
 						if (verifier === 'citation') {
 							const url = textOf(row.url) ?? '';
 							const doi = textOf(row.doi) ?? '';
@@ -4685,8 +4715,7 @@ export class Lenz implements INodeType {
 						});
 						continue;
 					}
-					const maxItems =
-						verifier === 'citation' || (verifier === 'fact' && depth === 'deep') ? 20 : 50;
+					const maxItems = 20;
 					if (parsedItems.length > maxItems) {
 						throw new NodeOperationError(
 							this.getNode(),
@@ -4711,6 +4740,31 @@ export class Lenz implements INodeType {
 					const suggestRewrite = this.getNodeParameter('suggestRewrite', itemIndex, false) as boolean;
 					if (suggestRewrite) {
 						body.suggest_rewrite = true;
+					}
+					if (verifier !== 'citation') {
+						const sharedContext = readText('context', itemIndex, '') ?? '';
+						if (sharedContext) {
+							body.context = sharedContext;
+						}
+					}
+					if (verifier === 'fact') {
+						const rawExclude = readText('excludeSources', itemIndex, '') ?? '';
+						if (rawExclude) {
+							const excludeList = rawExclude
+								.split(/[\n,]+/)
+								.map((s) => s.trim())
+								.filter(Boolean);
+							if (excludeList.length > 20) {
+								throw new NodeOperationError(
+									this.getNode(),
+									`Exclude Sources can hold at most 20 entries, got ${excludeList.length}`,
+									{ itemIndex },
+								);
+							}
+							if (excludeList.length > 0) {
+								body.exclude_sources = excludeList;
+							}
+						}
 					}
 					if (language) {
 						body.language = language;
