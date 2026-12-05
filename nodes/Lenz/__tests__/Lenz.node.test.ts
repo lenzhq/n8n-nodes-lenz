@@ -5890,13 +5890,13 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 		).rejects.toThrow(/at most 20 entries/);
 	});
 
-	it('check supports reviewId, items[].review_index, and citationIndexes with validation', async () => {
+	it('check supports reviewId and items[].review_index uniformly across verifiers (including optional statement)', async () => {
 		const factLinked = await runNode(
 			{
 				operation: 'check',
 				verifier: 'fact',
 				reviewId: '  rev_abc123  ',
-				items: { item: [{ statement: 'Claim A', review_index: '3' }] },
+				items: { item: [{ statement: 'Claim A', review_index: '3' }, { review_index: '7' }] },
 				waitForCompletion: false,
 			},
 			() => ({ check_id: 'chk_rev_fact', status: 'queued' }),
@@ -5907,7 +5907,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 		expect(factLinked.calls[0].body).toEqual({
 			verifier: 'fact',
 			review_id: 'rev_abc123',
-			items: [{ statement: 'Claim A', review_index: 3 }],
+			items: [{ statement: 'Claim A', review_index: 3 }, { review_index: 7 }],
 			wait: false,
 		});
 
@@ -5916,7 +5916,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				operation: 'check',
 				verifier: 'citation',
 				reviewId: 'rev_abc123',
-				citationIndexes: '0, 2\n5',
+				items: { item: [{ review_index: '0' }, { review_index: '2' }] },
 				waitForCompletion: false,
 			},
 			() => ({ check_id: 'chk_rev_cit', status: 'queued' }),
@@ -5927,55 +5927,24 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 		expect(citLinked.calls[0].body).toEqual({
 			verifier: 'citation',
 			review_id: 'rev_abc123',
-			citation_indexes: [0, 2, 5],
+			items: [{ review_index: 0 }, { review_index: 2 }],
 			wait: false,
 		});
-		expect(citLinked.calls[0].body).not.toHaveProperty('items');
+		expect(citLinked.calls[0].body).not.toHaveProperty('citation_indexes');
 
 		await expect(
 			runNode(
 				{
 					operation: 'check',
-					verifier: 'citation',
-					citationIndexes: '0, 1',
+					verifier: 'fact',
+					items: { item: [{ review_index: '0' }] },
 				},
 				noCall,
 				false,
 				1,
 				{ typeVersion: 2 },
 			),
-		).rejects.toThrow(/Citation Indexes requires a Review ID/);
-
-		await expect(
-			runNode(
-				{
-					operation: 'check',
-					verifier: 'citation',
-					reviewId: 'rev_abc123',
-					citationIndexes: '0',
-					items: { item: [{ statement: 'Claim', url: 'https://example.com' }] },
-				},
-				noCall,
-				false,
-				1,
-				{ typeVersion: 2 },
-			),
-		).rejects.toThrow(/either Citation Indexes or Items/);
-
-		await expect(
-			runNode(
-				{
-					operation: 'check',
-					verifier: 'citation',
-					reviewId: 'rev_abc123',
-					citationIndexes: '-1',
-				},
-				noCall,
-				false,
-				1,
-				{ typeVersion: 2 },
-			),
-		).rejects.toThrow(/non-negative whole numbers/);
+		).rejects.toThrow(/Review Index requires a Review ID/);
 
 		await expect(
 			runNode(

@@ -144,12 +144,11 @@ describe('Review resource parameter keys (saved in 0.8.0 workflows)', () => {
 		);
 	});
 
-	it('check operation omits depth parameter, exposes reviewId/citationIndexes/review_index, and reviewOptions maxAssessments ceiling is 100', () => {
+	it('check operation omits depth and citationIndexes, exposes reviewId/review_index, and reviewOptions maxAssessments ceiling is 100', () => {
 		const checkProps = forOperation('check');
 		expect(checkProps.some((p) => p.name === 'depth')).toBe(false);
-		expect(checkProps.map((p) => p.name)).toEqual(
-			expect.arrayContaining(['reviewId', 'citationIndexes']),
-		);
+		expect(checkProps.some((p) => p.name === 'citationIndexes')).toBe(false);
+		expect(checkProps.map((p) => p.name)).toContain('reviewId');
 		const itemsProp = checkProps.find((p) => p.name === 'items');
 		const itemFieldNames = ((itemsProp?.options as INodePropertyCollection[])[0]?.values ?? []).map(
 			(v) => v.name,
