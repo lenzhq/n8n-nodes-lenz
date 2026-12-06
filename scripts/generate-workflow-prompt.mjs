@@ -10,9 +10,9 @@
  * Hand-maintaining that list is how docs rot; this reads it from the built node
  * description instead.
  *
- * Judgment (when to use Verify vs Assess, where the check belongs, how to wire
- * the branches) stays hand-written in the template — it is the part that does
- * not change when a parameter is renamed.
+ * Judgment (when to use Review vs Extract + Check, where the check belongs, how
+ * to wire the branches) stays hand-written in the template — it is the part that
+ * does not change when a parameter is renamed.
  *
  *   node scripts/generate-workflow-prompt.mjs           # write the prompt
  *   node scripts/generate-workflow-prompt.mjs --check   # fail if stale (CI)

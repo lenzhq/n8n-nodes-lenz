@@ -2856,7 +2856,7 @@ describe('Lenz node - Verify poll resilience', () => {
 		}
 	});
 
-	// lenzhq/Lenz#889. A real run: the node returned `timeout` at 120s, the
+	// A real run: the node returned `timeout` at 120s, the
 	// verification finished in Lenz with a verdict, the credits were taken, and
 	// the workflow never got the result. Lenz measures a standard-depth run —
 	// this node's default depth — at about 90s median with the tail past 120s.
@@ -6045,5 +6045,201 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				positions: [{ start: 3, end: 20, passage: 'Revenue grew 12%.' }],
 			},
 		]);
+	});
+
+	it('reviewDraft on @version 2 sends top-level max_checks (default 30) and suggest_edits instead of escalate', async () => {
+		const defaultRun = await runNode(
+			{
+				operation: 'reviewDraft',
+				draft: '  The Eiffel Tower is 330 metres tall.  ',
+				waitForCompletion: false,
+			},
+			() => ({ review_id: 'rev_v2_default', status: 'queued' }),
+			false,
+			1,
+			{ typeVersion: 2 },
+		);
+		expect(defaultRun.calls[0].body).toEqual({
+			text: 'The Eiffel Tower is 330 metres tall.',
+			max_checks: 30,
+		});
+		expect(defaultRun.calls[0].body).not.toHaveProperty('escalate');
+
+		const customRun = await runNode(
+			{
+				operation: 'reviewDraft',
+				draft: 'A custom budget draft.',
+				waitForCompletion: false,
+				reviewOptions: { maxChecks: 50, suggestEdits: true },
+			},
+			() => ({ review_id: 'rev_v2_custom', status: 'queued' }),
+			false,
+			1,
+			{ typeVersion: 2 },
+		);
+		expect(customRun.calls[0].body).toEqual({
+			text: 'A custom budget draft.',
+			max_checks: 50,
+			suggest_edits: true,
+		});
+
+		const zeroRun = await runNode(
+			{
+				operation: 'reviewDraft',
+				draft: 'Zero budget draft.',
+				waitForCompletion: false,
+				reviewOptions: { maxChecks: 0 },
+			},
+			() => ({ review_id: 'rev_v2_zero', status: 'queued' }),
+			false,
+			1,
+			{ typeVersion: 2 },
+		);
+		expect(zeroRun.calls[0].body).toEqual({
+			text: 'Zero budget draft.',
+			max_checks: 0,
+		});
+
+		for (const bad of ['', 'five', -1, 101, 2.5]) {
+			await expect(
+				runNode(
+					{
+						operation: 'reviewDraft',
+						draft: 'Invalid budget.',
+						reviewOptions: { maxChecks: bad },
+					},
+					noCall,
+					false,
+					1,
+					{ typeVersion: 2 },
+				),
+			).rejects.toThrow(/Max Checks must be a whole number from 0 to 100/);
+		}
+	});
+
+	it('reviewDraft binary upload on @version 2 sends max_checks and suggest_edits form fields without escalate', async () => {
+		const dummyDocx = Buffer.from('PK\x03\x04v2-review-binary');
+		let capturedOptions: IHttpRequestOptions | undefined;
+
+		await runNode(
+			{
+				operation: 'reviewDraft',
+				inputSource: 'binary',
+				binaryPropertyName: 'file',
+				waitForCompletion: false,
+				reviewOptions: { maxChecks: 40, suggestEdits: true },
+			},
+			(options) => {
+				capturedOptions = options;
+				return { review_id: 'rev_v2_multipart', status: 'queued' };
+			},
+			false,
+			1,
+			{ typeVersion: 2 },
+			[
+				{
+					file: {
+						buffer: dummyDocx,
+						fileName: 'brief.docx',
+						mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+					},
+				},
+			],
+		);
+
+		expect(capturedOptions).toBeDefined();
+		expect(capturedOptions!.url).toBe('/review/file');
+		const bodyString = (capturedOptions!.body as Buffer).toString('utf8');
+		expect(bodyString).toContain('name="max_checks"\r\n\r\n40');
+		expect(bodyString).toContain('name="suggest_edits"\r\n\r\ntrue');
+		expect(bodyString).not.toContain('name="escalate"');
+	});
+
+	it('usage on @version 2 drops retired ask block and defaults verify/assess fallback cost to 1', async () => {
+		const usageBody = {
+			plan: 'pro',
+			credits: { total: 1200, remaining: 900, extra: 60, resets_at: '2026-12-31T00:00:00Z' },
+			costs: {},
+			extract: { limit: 1000, remaining: 995, resets_at: '2026-12-07T00:00:00Z' },
+		};
+		const v2Usage = await runNode(
+			{ operation: 'usage' },
+			() => ({ ...usageBody }),
+			false,
+			1,
+			{ typeVersion: 2 },
+		);
+		expect(v2Usage.output[0].json).not.toHaveProperty('ask');
+		expect(v2Usage.output[0].json.verify).toMatchObject({
+			quota_total: 1200,
+			quota_remaining: 900,
+			remaining: 900,
+		});
+		expect(v2Usage.output[0].json.assess).toMatchObject({
+			quota_total: 1200,
+			quota_remaining: 900,
+			remaining: 900,
+		});
+
+		const v14Usage = await runNode(
+			{ operation: 'usage' },
+			() => ({ ...usageBody }),
+			false,
+			1,
+			{ typeVersion: 1.4 },
+		);
+		expect(v14Usage.output[0].json).toHaveProperty('ask');
+		expect((v14Usage.output[0].json.verify as IDataObject).remaining).toBe(900);
+	});
+
+	it('quota 402 error wording on @version 2 uses "check"/"checks" while preserving wire keys', async () => {
+		const { output: errOut } = await runNode(
+			{
+				operation: 'check',
+				verifier: 'fact',
+				items: { item: [{ statement: 'Test statement' }] },
+			},
+			() => {
+				throw apiError(402, {
+					detail: '',
+					code: 'no_credits',
+					cost: 1,
+					credits_remaining: 0,
+					upgrade_url: 'https://lenz.io/plans',
+					resets_at: '2026-12-31T00:00:00Z',
+				});
+			},
+			true,
+			1,
+			{ typeVersion: 2 },
+		);
+		expect(errOut[0].json).toMatchObject({
+			status_code: 402,
+			code: 'no_credits',
+			cost: 1,
+			credits_remaining: 0,
+			error_message: 'Lenz: No remaining Lenz checks.',
+			error_description:
+				'This call costs 1 check and you have 0 left. Retrying will not help — this clears when you top up or your monthly checks reset. See https://lenz.io/plans (checks reset 2026-12-31T00:00:00Z).',
+		});
+
+		const { output: pluralOut } = await runNode(
+			{
+				operation: 'reviewDraft',
+				draft: 'Draft text',
+			},
+			() => {
+				throw apiError(402, {
+					detail: 'Insufficient checks.',
+					code: 'no_credits',
+					cost: 5,
+					credits_remaining: 2,
+				});
+			},
+			true,
+			1,
+			{ typeVersion: 2 },
+		);
+		expect(pluralOut[0].json.error_description).toContain('This call costs 5 checks and you have 2 left.');
 	});
 });

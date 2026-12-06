@@ -2,16 +2,17 @@
 
 This is an n8n community node. It lets you use **Lenz** in your n8n workflows.
 
-**Lenz** checks the facts, figures, and citations in your work so you can sign off or publish with confidence. Whether it's AI-generated content, a client deliverable, or a research report, Lenz verifies factual statements against primary and authoritative sources or your own reference documents, and checks that the references you cite exist and support what's written.
+**Lenz** checks the facts, figures, and citations in your work so you can sign off or publish with confidence. Whether it's AI-generated content, a client deliverable, or a research report, Lenz verifies factual statements against primary and authoritative sources or your own reference documents, and checks that the references you cite exist and support what's written. Every flagged issue comes with evidence and reasoning, and when a statement runs through the full four-stage pipeline (**Framing → Research → Panel Review → Conclusion**), the output ships the sourced record of how that verdict was reached.
 
 [n8n](https://n8n.io/) is a [fair-code licensed](https://docs.n8n.io/sustainable-use-license/) workflow automation platform.
 
 [Installation](#installation)
 [Operations](#operations)
+[Findings and verdicts](#findings-and-verdicts)
 [Credentials](#credentials)
 [Compatibility](#compatibility)
 [Usage](#usage)
-[Example workflow](#example-workflow)
+[Example workflows](#example-workflows)
 [Resources](#resources)
 [Version history](#version-history)
 
@@ -21,90 +22,107 @@ Follow the [installation guide](https://docs.n8n.io/integrations/community-nodes
 
 ### Updating
 
-**An installed copy does not update itself.** A fix only reaches your workflows once you update the node: **Settings → Community Nodes**, then **Update** on `n8n-nodes-lenz`. Worth doing if you installed it a while ago — an instance still on an early release keeps behaviour that has since been fixed. Before 0.1.10 in particular, a slow Verify gives up at 120 seconds with no way to collect the result afterwards: Get Verify Status arrived in 0.1.10, and Max Wait in 0.5.0.
+**An installed copy does not update itself.** Updates reach your workflows once you update the package under **Settings → Community Nodes**, then **Update** on `n8n-nodes-lenz`.
 
-Updating keeps your existing Lenz nodes on the node version they were added with, so saved workflows keep working unchanged. Two things do change underneath them, both deliberately:
+Updating keeps existing Lenz nodes on the node version they were added with, so saved workflows continue running unchanged:
 
-- **Max Wait (Seconds) defaults to 300 from 0.6.0** (it was 120). A Verify node that never set Max Wait picks this up, because n8n does not save a parameter left at its default. It only ever makes a slow verification *finish* rather than time out; a fast one returns exactly as before. The limit is **per item**, and items are verified one after another, so the worst case for a run is the number of items times Max Wait — ten items can now block for up to fifty minutes where they used to give up after twenty. If a workflow must not block that long, or runs under a short execution timeout, set Max Wait explicitly.
-- A node added on an old release keeps that release's layout. A node added **before 0.1.10 uses node version 1**, the original flat operation list, and stays on it after updating. Workflows built on it keep working. For anything new — templates especially — add a fresh Lenz node after updating so it uses the current layout.
-
-From 0.10.0 every Lenz node, on every node version, asks Lenz for API version `2026-10-11`. Each node version keeps its own output keys, with the same meaning, so a saved workflow keeps reading the fields it reads today; a few new keys appear beside them, and a **Webhook URL** set on any Lenz node receives the `2026-10-11` webhook shape (see the 0.10.0 notes below).
+- **New Lenz nodes start on node version 2**, exposing four resources: **Review**, **Extract**, **Check**, and **Account**. Add a fresh Lenz node after updating whenever you build a new workflow or template.
+- **Nodes already saved in a workflow (`1` to `1.4`) stay on their saved version.** Their parameters, resource pickers, and backward-compatible output keys remain intact (see [Legacy node versions](#legacy-node-versions-1-to-14)).
+- **Every Lenz node requests API version `2026-10-11`.** Any **Webhook URL** configured on a Lenz node receives `2026-10-11` webhook payloads.
 
 ## Operations
 
-Operations are grouped under a **Resource** picker. (Nodes added before v0.1.10 stay on node version 1, which shows the original flat operation list — existing workflows are unaffected.)
+New nodes (node version 2) organize operations under four resources in canonical workflow order: **Review** for a whole document, **Extract** + **Check** as composable pipeline steps, and **Account** for usage and OAuth webhook secrets.
 
-### Claim — check something
-
-| Operation | What it does |
-|---|---|
-| **Verify (Deep)** *(default)* | Full multi-model pipeline (research → debate → adjudication), ~90 seconds. Returns a verdict, confidence, `lenz_score` (1-10), `key_finding`, sourced citations, an executive summary, and a `suggested_rewrite` when the claim needs correcting. Reserve for high-stakes claims that need a thorough, cited answer. **Depth** trades work for price: *Low* searches fewer sources, skips the recovery fetch tiers and stops the debate after the opening arguments, for **5 credits instead of 10**. |
-| **Assess (Fast)** | A quick 3-model panel verdict, ~15 seconds, one entry per claim identified in the input text. Good default for lower-stakes checks. Each entry carries a `verification_url`, **which is usually empty, and that is expected**: it is set only when the claim was already deep-checked with **Verify (Deep)** and that result is one you can read. A fresh panel verdict creates no stored verification, so there is no page to link to. If you need a link and sources for a claim, run Verify (Deep) on it. Each entry also carries `rationale`: the reasoning of a reviewer who agrees with the panel's verdict. It is a reviewer's note, not a checked source; for sourced evidence, run Verify (Deep). It is `null` on an `Error` row. Each entry also carries `searched_pages`: the pages the reviewers looked at, as `[{ title, url }]` (empty when there are none, and on an `Error` row). They are pages to look at, not checked sources that confirm the verdict. Turn on **Suggest Rewrite** (no extra cost) and each entry also carries `suggested_rewrite`: the claim with its wrong part corrected, when the panel found it False or Mostly False with high confidence, and `null` otherwise. It comes from the panel's reasoning and **is not verified itself**: review it, or run it through Verify (Deep), before using it. Each entry also carries `error_code` (`no_claim`, `upstream_unavailable` or `internal` on an `Error` row, and `null` on a verdict row), `identified_claims` (any additional claims found in a compound item that were not assessed, `[]` otherwise), and `hint` (a one-sentence explanation of what to send instead on an `Error` row, and `null` on a verdict row). |
-| **Extract Claims** | Free — pulls the verifiable factual claims out of a block of text, an uploaded document, image, or audio file, or a public URL, without checking them. Useful as a first step before running Assess or Verify on each claim individually. Set **Input** to *Binary File* to upload a `.docx`, `.pdf` (up to 300 pages), image (`.png`, `.jpg`, `.webp`), or audio file (`.mp3`, `.m4a`, `.wav`, `.ogg`, `.webm`) up to 10 MB. **Focus** narrows the result to the claims you describe (300 characters, no extra cost); when none of them match, `status` comes back as `no_match` with an empty list rather than the unfocused claims. **Locate Claims** (no extra cost, a few seconds more, at most 20) returns only the claims traced back to the text, and `locations` lists each with up to 10 `positions`: `start` and `end` in Unicode code points of the **Text** field as you wrote it (leading blank lines included; the same offsets appear on each entry of `claims` as `positions`), and the passage in `text` (for a URL or a file, `start` and `end` are `null` and the passage is given). Code points are not JavaScript string indexes: in a Code node use `Array.from(text).slice(start, end).join('')`, since `text.slice(start, end)` drifts after an emoji. A claim found nowhere in the text, or with a different figure, is left out; `locations` is `[]` when no claim is left (none found in the text, or none to check), stays `null` on a Focus's `no_match`, and is `null` if Lenz could not locate the claims, in which case the list comes back unfiltered. When using *Text or URL*, **Text** can also be a single public web page, Google Doc, PDF, YouTube video, image, or audio URL: Lenz reads the page, a Google Doc, a PDF (`.pdf`), a YouTube video's transcript, an image (`.png`, `.jpg`, `.jpeg`, `.webp`), or an audio recording (`.mp3`, `.m4a`, `.wav`, `.ogg`, `.webm`), and extracts the claims from its first 50,000 characters. Pages behind a login (Facebook, Instagram, Threads, LinkedIn) can't be read, and a URL call typically takes 5-40 seconds. |
-
-### Verification — manage submitted and stored work
+### Review — check a whole document
 
 | Operation | What it does |
 |---|---|
-| **Get Status** | Polls a submitted verification by `task_id`. Pairs with Verify's **Wait for Completion** toggle and with webhook delivery. |
-| **Select Claims** | Resolves a paused verification (see [Multi-claim input](#multi-claim-input)). Returns one `status: "queued"` item per spawned task. If no tasks were spawned, a node on version 1.4 returns a single `{ batch_id, status: "empty", partial }` receipt (check `status` before reading `task_id`); older versions return no items. |
-| **Submit Batch** | Submits up to 20 claims at once without waiting. Returns one `status: "queued"` item per spawned task. If no tasks were spawned, a node on version 1.4 returns a single `{ batch_id, status: "empty", partial }` receipt (check `status` before reading `task_id`); older versions return no items. Each claim can override the batch **Depth**, so one batch can mix 5- and 10-credit checks. |
-| **Get** | Retrieves a stored verification report by `verification_id`. |
-| **Get Many** | Lists the verifications stored in your Lenz account, with **Return All** / **Limit**. |
-| **List Related** | Public verifications semantically related to a given one — useful for "see also" surfaces. |
-| **Delete** | Permanently deletes one of your stored verifications. |
-| **Cancel** | Stops a submitted verification by `task_id` before it finishes; a cancelled run is not charged. Returns `task_id`, `cancelled` and `status`: `cancelled: true` with `status: "cancelled"` once stopped, or `cancelled: false` with how it ended if it got there first (`completed`: saved and charged as usual; `failed`: it had already failed). Safe to repeat. **Get Status** then answers `status: "cancelled"` on node version 1.4; a node on version 1 to 1.3 reports it as `status: "failed"` with `failure_class: "cancelled"`, as it always has. A deep check started by a review can only be stopped with **Cancel Review**. |
+| **Review Draft** *(default)* | Reviews a whole document in one call across up to five verifiers: **Fact check** (`fact`), **Citation check** (`citation`), **Math check** (`math`), **Visual check** (`visual`, on `.pdf` and `.docx` uploads), and **Logic check** (`logic`). Accepts plain text up to **150,000 characters** (longer text is cut and flagged as `input_truncated`), one public `http(s)` URL (web page, Google Doc, PDF, YouTube video, image, or audio recording, read up to **50,000 characters**), or an uploaded file via **Input → Binary File** (`.docx`, `.pdf` up to 300 pages with optional 1-indexed inclusive **Start Page** and **End Page**, `.png`, `.jpg`, `.webp`, `.mp3`, `.m4a`, `.wav`, `.ogg`, `.webm`, up to 10 MB). **Options → Max Checks** (`0` to `100`, default `30`) caps total checks across the draft, most check-worthy statements first; remaining statements and citations come back in `unchecked[]`. **Options → Suggest Edits** (`0` extra checks) adds character-offset inline replacements (`suggestion.edits`) alongside `suggestion.rewrite`. |
+| **Get Review** | Retrieves a review by `review_id`. **Issues Only** returns only findings where `is_issue` is `true`, plus failures and `summary`. |
+| **Get Many Reviews** | Lists the reviews stored in your Lenz account, with **Return All** and **Limit**. |
+| **Export Review** | Downloads an annotated Word document (`.docx`) with inline verification comments and tracked changes for a completed review, stored in the configured binary property (default `data`). |
+| **Cancel Review** | Stops a running review and every check inside it by `review_id`. You pay only for completed checks; the rest is refunded. Safe to repeat; a finished review is returned unchanged. |
 
-### Review — check a whole draft, or its citations
+### Extract — pull statements out of a document
 
 | Operation | What it does |
 |---|---|
-| **Review Draft** | Checks a whole draft (up to 50,000 characters, one public web page, Google Doc, PDF, YouTube video, image, or audio URL, or an uploaded .docx/.pdf/.png/.jpg/.webp/.mp3/.m4a/.wav/.ogg/.webm file via **Input → Binary File**) in one call: finds its claims, quick-checks them (1 credit each, up to **Max Quick Checks**, default 20), deep-checks the doubtful ones (10 credits each, 5 at Low **Depth**, up to **Max Deep Checks**, default 5) and, with **Max Citations** above 0, checks whether each cited source says what the draft attributes to it (1 credit per citation). **Suggest Edits** adds the smallest edits that make the draft say what each correction says, at no extra cost. A review usually takes two to four minutes. |
-| **Export Review** | Downloads an annotated Word document (`.docx`) containing inline margin comments and tracked changes for each finding of a completed review. Saves the `.docx` file into the designated binary property (default `data`). |
-| **Get Review** | Fetches a review by `review_id`, for one that outlasted the wait. **Issues Only** leaves out the full claim and citation lists. |
-| **Get Many Reviews** | Lists the reviews stored in your Lenz account, with **Return All** / **Limit**. |
-| **Check Citations** | Checks only the citations: either a **Text** with its links, DOIs or `[n]` markers and a reference list (**Max Citations**, default 20), or up to 20 **Statement-Source Pairs** you list, each with a URL, a DOI or a citation (a US case, a statute, a regulation or an EU act). 1 credit per citation checked; a source that could not be read is refunded. |
-| **Get Citation Check** | Fetches a citation check by `citecheck_id`. |
-| **Cancel Review** | Stops a running review by `review_id`, with its quick checks, deep checks and citation checks. You pay only for what it delivered. Returns the review as Get Review does; one that already finished comes back unchanged. Safe to repeat. |
-| **Cancel Citation Check** | Stops a running citation check by `citecheck_id`. You pay only for the citations it checked. Returns the check as Get Citation Check does; one that already finished comes back unchanged. Safe to repeat. |
+| **Extract Statements** | Pulls atomic, self-contained verifiable statements out of plain text, a single public URL (read up to **50,000 characters**; login-gated pages on Facebook, Instagram, Threads, and LinkedIn cannot be read), or an uploaded binary file (`.docx`, `.pdf` up to 300 pages with optional **Start Page** and **End Page**, `.png`, `.jpg`, `.webp`, `.mp3`, `.m4a`, `.wav`, `.ogg`, `.webm`, up to 10 MB), without checking them. Returns `statements[]` (`[{ statement, positions }]`), `statement` (the first statement when present), and backward-compatible `claims[]` and `identified_claims`. Costs **1 check** per uncached call returning at least one statement (**0 checks** when no statements are found or on a cache hit), capped at **1,000 calls per account per day** (resets `00:00 UTC`, shared across your API keys). Extraction inside **Review Draft** carries no separate extraction charge. **Focus** (up to 300 characters, `0` extra checks) narrows results to matching statements (`status: "no_match"` with an empty list when none match — unfocused statements are never substituted). **Locate Claims** (`locate`, `0` extra checks) keeps only statements anchored in the input text and populates `locations` and each statement's `positions` (`start` and `end` in Unicode code points of the **Text** field — slice in a Code node with `Array.from(text).slice(start, end).join('')`, not `text.slice(start, end)`; on URLs and files `start` and `end` are `null` and the passage is returned). |
 
-Both hand on Lenz's result as it comes, plus `passed`: `true` only when `outcome` is `clean`, `false` for `issues_found`, `incomplete` or `unchecked`, and `null` until there is an outcome. A draft claim with no public record is listed under `issues[]` with the verdict `No Public Record`, so the review reads `issues_found` (`passed` is `false`); read the verdict on each issue to tell them from claims found wrong. **Branch on `outcome`** for anything finer: `issues[]` (claims Lenz found wrong, each with `verdict`, `key_finding` and `suggested_rewrite`) and `citation_issues[]` (citations whose source does not say what the text says, worst first) are the arrays to loop over, and `credits.charged` is what it cost.
+### Check — run one verifier on up to 20 statements
 
-**Waiting.** With **Wait for Completion** on, the node polls until the job finishes, for up to **Options → Max Wait (Seconds)**, default **600**. If that runs out you get `status: "timeout"` with the `review_id` or `citecheck_id`; nothing is cancelled or lost, so fetch it later with **Get Review** / **Get Citation Check**, or stop it with **Cancel Review** / **Cancel Citation Check**. For long drafts, turn Wait for Completion off and use a **Webhook URL** (also under Options) or fetch it later.
+| Operation | What it does |
+|---|---|
+| **Check Statements** *(default)* | Runs one **Verifier** (`fact`, `citation`, `math`, or `logic`) on `1` to `20` `items[]` and returns `findings[]` plus top-level `passed`. Supports **Context**, **Exclude Sources**, **Review ID** + per-item **Review Index**, **Suggest Rewrite** (`0` extra checks), **Visibility** (`private` or `unlisted`), **Language**, and **Additional Fields → Supplied Sources**. |
+| **Get Check** | Retrieves a check by `check_id`. |
+| **Cancel Check** | Stops a running check by `check_id`. You pay only for the items already completed; the rest is refunded. Safe to repeat; a finished check is returned unchanged. |
 
-**Three at a time.** Lenz runs at most **3 reviews, and separately 3 citation checks, at once per account**. A fourth waits: the node holds it for up to five minutes until a slot opens, then submits it. Nothing is charged for the wait. If one item in a run fails for good, the error names the jobs earlier items already started, so a paid review is never lost with the run.
+#### Verifiers and check pricing (`1 action = 1 check`)
+
+Lenz bills from one shared account pool denominated in **checks** (for backwards compatibility, JSON wire keys retain the legacy `credits` name — `credits.charged`, `credits.remaining`, `credits_remaining`). Cache hits across all capabilities are near-instant and cost **0 checks** (except warranted fact checks that mint a fresh certificate).
+
+- **Fact** (`verifier: "fact"`): Adaptive multi-model verification against primary and authoritative sources (**1 check** per statement). When a statement escalates to the full four-stage pipeline (**Framing → Research → Panel Review → Conclusion**, where three independent reviewers on models from different vendors score source quality, evidence fit, and claim precision), that escalation is prepaid at **0 extra checks**. There is no `depth` parameter on **Check Statements**.
+- **Citation** (`verifier: "citation"`): Verifies whether each cited URL, DOI, statute, regulation, or case exists and supports what the statement attributes to it (**1 check** per checked citation; unreadable or cached sources cost **0 checks**). Each item takes `statement` plus one locator (`url`, `doi`, or `cite`) and optional `source_text` and `published_date`.
+- **Math** (`verifier: "math"`): Closed-book check of arithmetic, percentages, table sums, rates, and unit conversions (**0 checks** when clean — clean checks pass silently without emitting a finding; **1 check** per surfaced issue).
+- **Logic** (`verifier: "logic"`): Closed-book check of internal logical consistency across the text (**0 checks** when clean; **1 check** per surfaced issue).
+- *(Inside **Review Draft** on `.pdf` and `.docx` uploads, **Visual** — `verifier: "visual"` — also checks document figures, charts, and tables against the text on the same rule: **0 checks** when clean, **1 check** per surfaced issue.)*
+
+#### Context, source exclusions, supplied sources, and `review_id` follow-ups
+
+- **Context** (`context`, shared across the request or per item via `items[].context`): Background text up to **1,000 characters** on `fact` (used to disambiguate pronouns, acronyms, or implicit entities — never treated as evidence for the statement) and up to **10,000 characters** on `math` and `logic`. Not accepted on `citation`.
+- **Exclude Sources** (`excludeSources`, `fact` only): Up to `20` URLs, DOIs, or bare domains (comma- or newline-separated) excluded from retrieval so your own site or prior drafts cannot be cited to verify a new draft.
+- **Review ID and Review Index** (`reviewId` + `items[].review_index`): Links a **Check Statements** call to an existing review so it inherits the review's context, language, excluded sources, and supplied sources and records the resulting findings onto that review. Filter overflow entries in `review.unchecked[]` (`{ verifier, index, statement, citation, positions }`) by `verifier` (`"fact"` or `"citation"`) and pass up to `20` matching items into **Check Statements** with `verifier` set to match, `reviewId` set to `review.review_id`, and each item's `review_index` set to `unchecked[i].index` (when `review_index` is set, `statement` is optional).
+- **Supplied Sources** (**Additional Fields → Supplied Sources**, on **Review Draft** and **Check Statements**): Your own reference documents or excerpts (`text`, plus optional `title`, `url`, `doi`, `cite`, `published_date`) checked alongside public sources or for paywalled material. Using supplied sources forces `private` visibility, bypasses the verdict cache, and makes the run ineligible for warranty cover.
 
 ### Account
 
 | Operation | What it does |
 |---|---|
-| **Get Usage** | Returns your credit balance and the per-endpoint price list (`costs`), plus the same balance projected into each capability (`assess` / `verify` / `ask`), the `extract` daily cap, your current plan, and when credits reset. Prices that depend on a request parameter are under `cost_options` instead, nested capability → parameter → value — today `cost_options.verify.depth.low` is 5 against a default of 10. That is the only place it appears: it is a price rather than a capability, so it has no balance block of its own, and `costs` carries just the four capability keys (`verify`, `assess`, `ask`, `extract`). To size how many low-depth checks you can afford, divide `credits.remaining` by `cost_options.verify.depth.low`. If that block is missing, `costs.verify` is a safe fallback but it is the *standard* price, so it understates the answer by half. |
-| **Get Webhook Secret** | OAuth connections only. Returns `webhook_secret`, the secret Lenz signs this connection's webhook deliveries with — verify each delivery's signature with it. Lenz creates it on this first call and refuses a **Webhook URL** until it exists; a reconnected connection starts with no secret until you run this again. An API key's secret is set and shown on [lenz.io/api-credentials](https://lenz.io/api-credentials) instead. |
+| **Get Usage** | Returns your account's check balance and reset date (`credits.remaining`, `credits.total`, `credits.extra`, `credits.resets_at`), the per-capability check prices (`costs`: `verify: 1`, `assess: 1`, `citation: 1`, `extract: 1`), the daily `extract` call counter, and `plan`. Checks are per account, shared across your API keys and OAuth connections. On node version 2, the retired `ask` block is omitted (`cost_options` is also absent on API version `2026-10-11`); `verify` and `assess` projection blocks remain for backwards compatibility, though new workflows should read `credits.remaining` directly. |
+| **Get Webhook Secret** | OAuth connections only. Returns `webhook_secret`, the secret Lenz uses to sign webhook deliveries for this connection. Run it once before passing a **Webhook URL** on OAuth; reconnecting creates a fresh connection without a secret until you run this again. API-key webhook secrets are managed at [lenz.io/api-credentials](https://lenz.io/api-credentials). |
 
-The per-capability blocks (`verify` / `ask` / `assess`) and each block's `credits` alias are **deprecated, and kept for existing callers**. They are projections of the one balance, not separate allowances, so derive them instead and branch on the balance itself: `Math.floor(credits.remaining / costs[capability])`. Note the single slash — in an n8n expression `//` starts a comment, so the older form silently returned the raw balance. Only divide for a capability that costs credits: `costs.extract` is `0`. An **IF** node reading `{{ $json.verify.remaining }}` keeps resolving; new workflows should read the balance and `costs` instead.
+## Findings and verdicts
 
-Every claim-checking operation returns a branch-ready `passed` boolean (derived from the verdict) alongside the raw verdict/confidence/citations, so you can wire an **IF** node directly off the result — e.g. route failed claims to human review.
+**Review Draft** / **Get Review** and **Check Statements** / **Get Check** share one output model: `findings[]` plus a top-level `passed` boolean (`true` when `outcome` is `clean` or every completed finding has `is_issue: false`, `false` when issues or incomplete items exist, and `null` while running or after `timeout`, `failed`, or `cancelled`).
 
-| Verdict | `passed` |
-|---|---|
-| `True`, `Mostly True` | `true` |
-| `Mostly False`, `False`, `Mixed` | `false` |
-| `No Public Record` | `null` |
-| no verdict yet or none (timeout, `failed`, `needs_input`, `cancelled`) | `null` |
+Each entry in `findings[]` carries `index`, `verifier` (`fact`, `citation`, `math`, `visual`, `logic`), `status` (`completed` or `failed`), `is_issue` (`boolean`), `statement`, `positions`, `verdict`, `confidence` (`high`, `medium`, or `low`), `rationale` (1–2 sentences leading with the specific fact, figure, date, or entity), `suggestion` (`{ rewrite, edits }`), and verifier detail (`fact` or `citation`). For internal verifiers (`math`, `visual`, `logic`), only surfaced issues (`is_issue: true`) appear in `findings[]`; clean checks pass silently.
 
-`No Public Record` means Lenz found no public record of the claim. It is neither passed nor failed, and its `lenz_score` is `null`. Route it on its own: branch on `{{ $json.verdict }}` or check `{{ $json.passed }}` **is null** after the `status` check. An Assess row can carry it too (with a `confidence` that is never `high`), and a quick check that finds no record is an issue in a review.
+Verdicts are directional, not absolute. **Confidence** (`high`, `medium`, `low`) reflects how much the reviewers agreed and how certain each reviewer was — it is separate from the 1–10 `score` shown on full report pages, and is never a probability that a verdict is right. Proposed rewrites (`suggestion.rewrite`) and inline span replacements (`suggestion.edits`) are derived from the check's reasoning and are not independently re-verified; have a reviewer inspect them before applying them automatically.
 
-Verify and Get also expose an **Include Audit Trail** toggle, which adds the adjudication reasoning, debate transcript, per-panelist assessments, and panel agreement under `audit`. It's off by default because it's a lot of data per item. At Low depth the debate transcript carries no rebuttals, because that round does not run.
+### Canonical `findings[].verdict` labels
 
-A completed verification — from **Verify (Deep)**, **Get Verify Status** or **Get** — also carries `suggested_rewrite`: a rewrite of the claim that the verification's findings support, for a person to review before using it. **It has not been verified itself**, so do not paste it over the original sentence without reading it. It is an empty string for a true claim, when no correction is established, and on verifications made before the field existed, so an **IF** node checking `{{ $json.suggested_rewrite }}` **is not empty** finds the claims that have one.
+On node version 2, top-level `passed` summarizes the whole review or check (`true` when `status === "completed"` and `outcome === "clean"`, `false` on `"issues_found"`, `"incomplete"`, or `"unchecked"`, and `null` only while running or after `timeout`, `failed`, or `cancelled`). Individual entries in `findings[]` expose `is_issue` (`boolean`) and `verdict` rather than a per-finding `passed` field:
 
-### Retry safety
+| Verifier | `findings[].verdict` values | `finding.is_issue` |
+|---|---|---|
+| Accuracy (`fact`, `math`, `visual`, `logic`) | `Accurate`, `Mostly accurate` | `false` |
+| Accuracy (`fact`, `math`, `visual`, `logic`) | `Mixed`, `Mostly inaccurate`, `Inaccurate` | `true` |
+| Accuracy (`fact`) | `No Public Record` | `true` |
+| Citation (`citation`) | `Supported` | `false` |
+| Citation (`citation`) | `Partly supported` | `false` (`true` when reference details differ) |
+| Citation (`citation`) | `Contradicted`, `Unsupported` | `true` |
+| Citation (`citation`) | `Not checked` | `false` (job `outcome` is `"incomplete"` or `"unchecked"`, so top-level `passed` is `false`) |
 
-Billable calls (Verify, Assess, Extract, Submit Batch, Select Claims) send an `Idempotency-Key` derived from the execution ID, a hash of the node's identity, the item index, and a fingerprint of the request — its path as well as its body. If n8n retries the node — via **Retry On Fail**, or after a dropped response — the input is identical, so Lenz replays the original response instead of charging you a second time. A fresh run of the workflow is a new execution, so it bills normally.
+*(In the Workbench UI, `Unsupported` expands into specific labels: `Quote not found`, `Not in source`, `Details differ`, `Page not found`, and `DOI not found`.)*
 
-Including the request in the key is what makes repeated runs safe: **Loop Over Items** and **AI Agent** tool calls both execute the node several times within a single execution, each time restarting the item index at 0, so a position-only key would send one key with different inputs and the API would reject it. The path is part of it because **Select Claims** names what it acts on in the URL rather than in the body — selecting claims across different paused tasks is otherwise indistinguishable from a retry of the first.
+`No Public Record` means no public record in the evidence settles the statement — it is a completed answer, not an error and not a verdict of `Inaccurate`. On both **Review Draft** and **Check Statements**, a `No Public Record` finding sets `is_issue: true` (`outcome: "issues_found"`, top-level `passed: false`) so uncorroborated assertions do not slip past sign-off; inspect `finding.verdict === "No Public Record"` when looping over `findings[]` to route uncorroborated statements separately from inaccurate ones. *(Only legacy v1–1.4 `Verify (Deep)` and `Assess (Fast)` attach a per-claim `passed` where `No Public Record` maps to `null`.)*
 
-Note that **Assess bills per claim found in the text**, not per request: a paragraph containing five claims spends five assess units. `Error` rows are free.
+### `finding.fact`: Sources, full report link, and warranty coverage
+
+Completed `fact` findings include `finding.fact`:
+
+- **`fact.sources`**: **Sources** examined for the statement, as `[{ title, url }]`.
+- **`fact.url`**: Direct link to the full trace in the Workbench (`https://lenz.io/workbench/<id>`) when a full four-stage report was generated, or `null` otherwise.
+- **`fact.coverage`**: Owner-only warranty status and signed certificate metadata on completed `fact` findings (`null` or absent for non-owners, and never present on `citation`, `math`, `visual`, or `logic`). On paid **Pro** and **Scale** plans, qualifying high-confidence `Accurate` and `Inaccurate` fact checks carry warranty cover up to EUR 10,000 per claim and EUR 500,000 in aggregate when the checked work is published or sent to a client, a court or regulator contradicts the verdict, and damages are awarded on that basis (fines, penalties, and settlements excluded; see [lenz.io/warranty](https://lenz.io/warranty) for the full terms and eligibility rules). You can check a certificate's cryptographic timestamped record offline, and trigger downstream archiving on the `certificate.timestamped` webhook.
+
+### Verdict cache TTL
+
+Verdict caching is strictly scoped per account (never shared across customers): **24 hours** by default, and **1 hour** for time-sensitive statements. Within that window, repeating the same statement returns a near-instant cached result for **0 checks** (unless a fresh warranted certificate is minted, or `supplied_sources` are attached).
+
+### Legacy node versions (1 to 1.4)
+
+Workflows saved on node versions `1` through `1.4` continue to show and run their original resources — **Claim** (`Verify (Deep)`, `Assess (Fast)`, `Extract Claims`), **Verification** (`Get Status`, `Select Claims`, `Submit Batch`, `Get`, `Get Many`, `List Related`, `Delete`, `Cancel`), **Review** (`Review Draft` with legacy `escalate` options, `Check Citations`, `Get Citation Check`, `Cancel Citation Check`), and **Account**. Legacy claim and citation endpoints retain the legacy verdict wire enum (`True`, `Mostly True`, `Mixed`, `Mostly False`, `False`, `No Public Record`), and every legacy check draws from the same unified check pool at **1 check** per checked claim or citation.
 
 ## Credentials
 
@@ -113,127 +131,75 @@ Connect with your Lenz account (**OAuth**, the default on a new node) or with an
 **OAuth (Lenz OAuth2 API)** — nothing to copy or paste:
 
 1. On a Lenz node, open **Credential to connect with → Create new credential** and keep **OAuth** selected.
-2. Click **Connect my account**, sign in to Lenz and click **Allow**.
+2. Click **Connect my account**, sign in to Lenz, and click **Allow**.
 
-n8n registers itself with Lenz the first time you connect, so there is no client ID, secret or redirect URL to set up, and any number of n8n instances and credentials can connect to the same Lenz account. It needs n8n 2.12.0 or later (see [Compatibility](#compatibility)). The OAuth Redirect URL n8n shows must be a public `https://` address, or `http://localhost` for an n8n on your own computer; if it shows an internal address, set `WEBHOOK_URL` to your instance's real address and restart n8n. Disconnect it any time under **Connected apps** in your Lenz account. To use a **Webhook URL** over OAuth, run **Account → Get Webhook Secret** once first: Lenz signs that connection's deliveries with it, and refuses a webhook URL until it has been fetched. A reconnected connection starts with no secret, so run **Get Webhook Secret** again before using a Webhook URL.
+n8n registers itself with Lenz on first connection (RFC 7591 Dynamic Client Registration), so there is no client ID, client secret, or redirect URL to configure, and multiple n8n instances can connect to the same Lenz account side by side. OAuth requires **n8n 2.12.0 or later**, and n8n's OAuth Redirect URL must be a public `https://` address or `http://localhost` (set `WEBHOOK_URL` on self-hosted instances behind an internal hostname). Manage or revoke connections under **Connected apps** in your Lenz account. Before passing a **Webhook URL** over OAuth, run **Account → Get Webhook Secret** once so Lenz generates the connection's signing secret.
 
 **API key (Lenz API):**
 
-1. Get a free key at [lenz.io/api-credentials](https://lenz.io/api-credentials) (it starts with `lenz_`).
-2. Create a credential, pick **API Key**, paste the key and click **Save**; n8n tests it straight away.
-
-Nodes you added before OAuth existed keep using their API key: nothing changes for them unless you switch.
+1. Create a key at [lenz.io/api-credentials](https://lenz.io/api-credentials) (keys start with `lenz_`).
+2. Create a credential, select **API Key**, paste the key, and click **Save**.
 
 ## Compatibility
 
-Built against `n8n-workflow` (n8n API version 1) and tested against n8n v2.30.4; the OAuth credential against v2.41.6. **OAuth needs n8n 2.12.0 or later**, the first release that finds Lenz's OAuth metadata. On an older n8n, use an API key: a new Lenz node starts on OAuth, so pick **API Key** in the credential window.
+Built against `n8n-workflow` (n8n nodes API version 1) with zero runtime dependencies. **OAuth requires n8n 2.12.0 or later**; on older n8n releases, switch **Authentication** to **API Key**.
 
 ## Usage
 
-- **Verify (Deep) takes ~90 seconds** — it's the full multi-model pipeline, not an instant call. The node blocks/polls until the result is ready, so no separate polling setup is needed on your end.
-- **If it outlasts Max Wait (Seconds)**, the node returns `status: "timeout"` with the `task_id` and `passed: null` instead of a verdict. Nothing is lost — giving up does not cancel anything, the verification keeps running server-side, and the credits were spent at submit either way. Collect it later with **Get Verify Status**, or raise **Max Wait (Seconds)** (default 300 — it was 120 before 0.6.0, which a standard-depth run can outlast; see [Updating](#updating)). Max Wait is a ceiling, not a delay: a verification that finishes sooner returns as soon as it does. A poll that fails with a 5xx, a 429 or a 408/425 is retried for as long as the window lasts rather than failing the item; a 429 waits the reopening time the API states instead of returning on the node's own cadence. A failure carrying no HTTP status at all — a DNS or TLS problem, say — is different: it could equally be a bug or a bad credential, so it gets two retries and is then surfaced as the error it is. If the window ends on a failed poll, the `timeout` result names it in `last_error` and `last_error_status`.
-- **Low depth drops a debate round, not just sources.** As well as searching fewer sources and skipping the recovery fetch tiers, *Low* stops the debate after the opening arguments — so with **Include Audit Trail** on, `audit.debate_pro.rebuttal` and `audit.debate_con.rebuttal` come back as empty strings. Every step that does run uses the same models, so Low is a volume lever rather than a model downgrade — but it is one round of argument fewer, not merely a narrower search.
-- **You are charged for the Depth you asked for, not the one you got.** A *Low* request that Lenz can answer from an existing *standard* verdict still costs 5 — and the `depth` field on the result reads `standard`, because it describes the evidence behind the verdict rather than the request. Seeing `standard` come back from a *Low* request is correct, not a bug.
-- **Language.** The optional **Language** field defaults to English. On node version 1.4, which a Lenz node added from 0.11.0 on starts on, it is a dropdown of all 39 supported ISO 639-1 output languages (`en`, `es`, `de`, …); switch it to **Expression** to map a language code dynamically. A node already in a workflow (node version 1 to 1.3) keeps the free-text field it was saved with, so a value typed there keeps working. **Assess, Verify, Extract and Review Draft also accept `auto`**, which answers in the language of the submitted text; on Extract it means the language of the text (of the page when the input is a URL), with English for a text too short to tell; on Review Draft the review comes back in the language of the draft, one language for the whole review. With several claims in one Assess request, `auto` picks a single language for the whole request (the one most items agree on, otherwise English), so pick a language code for a list in mixed languages. Verify Batch and Check Citations need a code, not `auto`. A code you pick or map always wins, and the field is sent as given.
-- To feed data from a previous node instead of a fixed value, toggle a field to **Expression** and reference it, e.g. `{{ $json.output }}`.
-- The node is `usableAsTool`, so it can also be called directly by an n8n **AI Agent** as a tool, not just as a manual workflow step.
+- **Waiting and `Max Wait (Seconds)`.** With **Wait for Completion** enabled (the default on **Review Draft** and **Check Statements**), the node polls until the job finishes, up to **Options → Max Wait (Seconds)** (default **600** seconds). `Max Wait` is a ceiling per input item, not a fixed delay: jobs return as soon as they settle. If the ceiling is reached first, the node emits `status: "timeout"` with `review_id` or `check_id` and `passed: null`. Nothing is cancelled server-side — fetch the completed result later with **Get Review** or **Get Check**, stop it with **Cancel Review** or **Cancel Check**, or disable **Wait for Completion** and pass a **Webhook URL** (`review.completed`, `review.failed`, `check.completed`, `check.failed`, `check.cancelled`, `certificate.timestamped`). Transient poll errors (`5xx`, `429`, `408`, `425`) are retried until `Max Wait` expires; if the window ends on a failed poll, `last_error` and `last_error_status` name it.
+- **In-flight concurrency.** Lenz runs at most **3 reviews** and, separately, **3 checks** concurrently per account. When all 3 slots are busy, a fourth submission waits inside the node for up to five minutes until a slot opens before submitting, at no charge. If a multi-item run fails mid-way on a later item, the error lists the `review_id` / `check_id` values already accepted for earlier items so paid work is never lost.
+- **Retry safety (`Idempotency-Key`).** Billable submissions (**Review Draft**, **Extract Statements**, **Check Statements**) send an `Idempotency-Key` derived from the execution ID, hashed node identity, item index, request path, and normalized body. If n8n retries a dropped request inside the same execution (**Retry On Fail**, **Loop Over Items**, or repeated **AI Agent** tool calls), Lenz replays the original receipt instead of charging twice.
+- **Language.** Defaults to English. On node versions `1.4` and `2`, **Language** is a dropdown of all 39 supported ISO 639-1 languages plus **Auto (Detect From Input)** (`"auto"`) on **Review Draft**, **Extract Statements**, and **Check Statements** (answering in the language of the draft, extracted source, or submitted statements; switch the field to **Expression** to map a dynamic code).
+- **AI Agent tool support.** The node sets `usableAsTool: true`, so an n8n **AI Agent** node can invoke Lenz directly as a tool.
 
-New to n8n? See the [Try it out](https://docs.n8n.io/try-it-out/) documentation to get started with the basics first.
+New to n8n? See the [Try it out](https://docs.n8n.io/try-it-out/) guide in the n8n docs.
 
-## Example workflow
+## Example workflows
 
-A simple "verification gate" pattern — verify an LLM's output before acting on it:
+### 1. Whole-draft accuracy gate (`Review → Review Draft`)
 
-```
-[LLM node]  ──▶  [Lenz node]  ──▶  [IF node]  ──┬─▶ (true)  continue normally
- generates          Operation:        checks         └─▶ (false) route to human review
- an answer          Verify (Deep)     {{ $json.passed }}
-                     Claim: {{ $json.text }}
-```
-
-1. Add an **LLM node** (or any node producing text) upstream.
-2. Add the **Lenz node**, set Operation to **Verify (Deep)**, and set the Claim field to an expression referencing the upstream output, e.g. `{{ $json.text }}`.
-3. Add an **IF node** after Lenz with the condition `{{ $json.status }}` **equals** `completed`. Send the false branch wherever unfinished work should go — a timeout, a `failed` pipeline, a `needs_input` interrupt or a `cancelled` task is not a verdict, and its `passed` is `null`.
-4. After that, add a second **IF node** with the condition `{{ $json.passed }}` **is true**.
-5. Wire its true branch to continue the workflow normally, and its false branch to whatever your "needs review" path is (Slack alert, email, a manual-approval step, etc.).
-
-> **Check `status` before `passed`.** `passed` only means something once a verdict exists. A timeout, a `failed` pipeline, a `needs_input` interrupt or a `cancelled` task has no verdict, and `passed` is `null` or absent — which an IF reads as false. Branching straight on `passed` therefore reports "this claim did not pass" for a claim nobody ever checked, and a provider outage becomes a debunking.
-
-For a lighter check on lower-stakes content, swap the Lenz operation to **Assess (Fast)** instead — same wiring, ~15s instead of ~90s.
-
-### Multi-claim input
-
-Verify pauses rather than guessing when the text contains several distinct claims. The result comes back with `status: "needs_input"` and a `reason`:
-
-| `reason` | What the node returns | How to continue |
-|---|---|---|
-| `multi_claim` | `claims` — the distinct claims found in your text | Feed the ones you want into **Select Claims** with the same `task_id` |
-
-**Select Claims** spawns one independent verification per selected claim and returns one item each, so you can poll them with **Get Status** or collect them via webhook. On node version 1.4, a selection that spawns no tasks returns one `{ batch_id, status: "empty", partial }` item instead, so check `status` before reading `task_id`:
+Check an AI-generated article, report, or client deliverable before publishing or sending it out:
 
 ```
-[Lenz node]  ──▶  [IF node]  ──▶  [Lenz node]  ──▶  [Lenz node]
- Verify (Deep)     status ==        Select Claims     Get Status
-                   needs_input      Task ID:          Task ID:
-                                    {{ $json.task_id }}  {{ $json.task_id }}
-                                    Selected Claims:
-                                    {{ $json.claims[0].text }}
+[Upstream draft] ──▶ [Lenz: Review Draft] ──▶ [IF: status == "completed"] ──▶ [IF: passed is true]
+                      Draft: {{ $json.body }}   ├─ false ──▶ timeout / failed     ├─ true  ──▶ publish
+                      Max Checks: 30            └─ true  ──────────────────────▶  └─ false ──▶ route findings to reviewer
 ```
 
-A paused task stays open for **24 hours from submission** (not 10 minutes, as earlier versions of this README said — resubmitting inside that window pays again for a check Select Claims would still have completed), and Select Claims only accepts text that was actually offered — so copy the claim text verbatim rather than retyping it.
+1. Add a **Lenz** node (`Resource`: **Review**, `Operation`: **Review Draft**), set **Draft** to `{{ $json.body }}`, and adjust **Options → Max Checks** (default `30`) or **Suggest Edits** if needed.
+2. Add an **IF** node checking `{{ $json.status }}` **equals** `completed` first. Non-terminal or failed runs (`timeout`, `failed`, `cancelled`) carry `passed: null`, which a bare boolean check would misread as a failed draft.
+3. On the `true` branch, check `{{ $json.passed }}` **is true**. When `false`, loop over `{{ $json.findings }}` filtered to `finding.is_issue === true` to send each flagged statement, its `verdict`, `rationale`, `fact.sources`, `fact.url`, and `suggestion.rewrite` to your team.
+4. If `{{ $json.unchecked.length }}` is above `0` and you want overflow items checked too, filter `unchecked[]` by `verifier` (`"fact"` vs `"citation"`) and pass each group (up to `20` items per call) to **Check → Check Statements** with the matching **Verifier**, **Review ID** set to `{{ $json.review_id }}`, and each item's `review_index` set to `unchecked[i].index`.
 
-### When a verification fails
+### 2. Targeted statement verification (`Check → Check Statements`)
 
-A verification that stops before reaching a verdict comes back with `status: "failed"` (or, on node version 1.4, `status: "cancelled"` when it was stopped with **Cancel**, carrying `failure_reason` and `failure_class` `cancelled` and `retryable: false`) and three fields a downstream **IF** node can branch on:
+When your pipeline extracts or constructs individual assertions — or filters statements between **Extract → Extract Statements** and verification — run **Check → Check Statements** with the appropriate **Verifier** (`fact`, `citation`, `math`, or `logic`), gate on `{{ $json.status }}` **equals** `completed`, and branch on `{{ $json.passed }}` or split out `findings[]`.
+
+### Handling capacity (HTTP 503), quota (HTTP 402), and rate limits (HTTP 429)
+
+When a submission is refused with **HTTP 503** (`capacity` or `upstream_unavailable`), nothing is charged and Lenz states a jittered wait (typically 90–120 seconds). Built-in **Retry On Fail** fires too quickly for that window; instead, set **On Error** to *Continue (using error output)*, wire the error branch into a **Wait** node with **Wait Amount** `{{ $json.retry_after }}` and **Wait Unit** set to **Seconds** (n8n defaults Wait Unit to Hours), and loop back into the Lenz node.
+
+With *Continue (using error output)* enabled, structured error fields are attached alongside `error`:
 
 | Field | What it says |
 |---|---|
-| `failure_reason` | *Where* the pipeline stopped, or on the newer API shape one of `not_a_claim` (nothing to check), `upstream_unavailable`, `internal`, `cancelled` |
-| `failure_class` | *Why*, from a closed set: `upstream_unavailable`, `invalid_input`, `cancelled`, `internal` (a response from before the newer shape may also say `insufficient_evidence`) |
-| `retryable` | `true` only for `upstream_unavailable` — resubmitting the same claim later can succeed. For every other class, retrying the same input will not help. |
-
-Both `failure_class` and `retryable` are empty/`null` on verifications older than 2026-08. **Get** reports a stored verification that failed the same way, rather than as a completed one with no verdict.
-
-Separately, a *submit* can be refused outright with **HTTP 503** and a typed body code — `capacity` (Lenz is at its concurrency ceiling) or `upstream_unavailable` (model providers down). The node reports these as transient and names the stated wait (typically 90-120s, jittered so callers return spread out). Nothing is charged for a refused submit.
-
-The wait is longer than **Retry On Fail** can cover: that setting allows 2-5 tries spaced a few seconds apart, so it would spend every try inside the window and fail anyway — while re-sending the submit each time, which is the pile-on the jitter exists to prevent. Handle it in the workflow instead: set the node's **On Error** to *Continue (using error output)*, feed that output into a **Wait** node set to the stated seconds, and loop it back into the Lenz node. **Set the Wait node's Wait Unit to Seconds** — it defaults to Hours, so a 90 left on the default waits 90 hours. Re-running the workflow later works just as well.
-
-So the Wait node has a number to read, the error output carries the refusal as fields rather than only as prose:
-
-| Field | What it says |
-|---|---|
-| `retry_after` | Seconds to wait before submitting again — safe to point a Wait node's duration at, **with its Wait Unit set to Seconds** (the default is Hours). Emitted only when the wait is short enough to be worth waiting (a 503, or a short rate limit); a long cap reset comes back as `resets_in_seconds` instead, and a 402 has nothing to wait for |
-| `code` | The typed reason, e.g. `capacity`, `upstream_unavailable`, `rate_limited`, `no_credits` |
-| `status_code` | The HTTP status, e.g. `429`, `503` |
-| `cost` | Credits the refused call needed, present only on an out-of-credits refusal |
-| `credits_remaining` | Credits the account holds — `0` is a real value and is reported, not dropped |
-| `error_message` / `error_description` | The same wording the node would have thrown, present only for a recognised billing, capacity, rate-limit or idempotency-conflict refusal (`code: "idempotency_conflict"`: an earlier attempt of the same request is still holding it, for up to 15 minutes, and nothing new was charged; Review Draft and Check Citations retry it for ~30 seconds first) |
-| `resets_in_seconds` | Seconds until a rate limit clears, when that is too long to sit in a Wait node — see [Rate limits](#rate-limits-http-429) |
-| `limit` | The limit the API stated, on a Lenz rate-limit refusal |
-| `upgrade_url` | Where that limit or plan is raised — on a Lenz rate-limit refusal, and on an out-of-credits refusal |
-
-Each of these is emitted when the API's response carries it, so treat the "when" column as what today's API does rather than as a guarantee.
-
-`cost` and `credits_remaining` let an **IF** node tell a shortfall from an empty balance without reading the prose: `{{ $json.credits_remaining }}` above zero is one top-up away, zero is a plan decision.
-
-`error` keeps the raw message it always carried, so existing workflows reading it are unaffected.
-
-### Rate limits (HTTP 429)
-
-**Extract Claims** is free and capped per account per day (resetting 00:00 UTC), so a 429 is the refusal a busy workflow is most likely to meet. Nothing is charged for a refused call. The body states `reset_in_seconds`, which the node reports under one of two names depending on how long it is — `retry_after` for a wait worth sitting through, `resets_in_seconds` for one that is not. The node's message says which you have:
-
-- **A short reset** (roughly five minutes or less) arrives as `retry_after`, and is the Wait-node loop described above — error output into a **Wait** node with Wait Amount `{{ $json.retry_after }}` and **Wait Unit Seconds** (the default is Hours), looped back.
-- **A longer reset** — anything over about five minutes — arrives as **`resets_in_seconds`**, and deliberately *not* as `retry_after`: waiting it out inside a workflow leaves the execution pending that long, where an execution timeout or a Cloud duration limit can cancel it before the limit clears. The daily cap is the common case: it resets at midnight UTC, so the wait can be tens of thousands of seconds. Re-run the workflow after the reset, schedule it for then, or raise the cap.
-
-Splitting the two keys is what keeps `retry_after` meaning what this table says it means — a duration you can hand to a Wait node. A workflow already built on the documented pattern therefore keeps failing fast on a daily cap instead of silently parking for the rest of the day. To handle the long case, read `resets_in_seconds` explicitly.
-
-Note that the wait is read from the response body, not from the `Retry-After` header. The API sends the header, but n8n wraps every failed request in a `NodeApiError` that keeps the parsed body and discards the response object, so by the time the node sees the error the header is gone.
+| `retry_after` | Seconds to wait before retrying (`503` capacity/outage or short `429` rate limit). Always set the **Wait** node's unit to **Seconds**. |
+| `resets_in_seconds` | Seconds until a long rate-limit window clears (over ~5 minutes, such as the `Extract Statements` 1,000/day cap resetting at `00:00 UTC`). Deliberately separate from `retry_after` so a Wait loop fails fast rather than parking an execution for hours. |
+| `code` | Typed error code (`capacity`, `upstream_unavailable`, `rate_limited`, `no_credits`, `idempotency_conflict`). |
+| `status_code` | HTTP status code (`402`, `409`, `429`, `503`). |
+| `cost` | Checks required for the refused call (on HTTP `402`). |
+| `credits_remaining` | Checks remaining on the account (`0` is preserved; wire key retains the legacy `credits_remaining` name). |
+| `limit` | Stated rate limit on a Lenz `429` response. |
+| `upgrade_url` | Plan or top-up URL (`https://lenz.io/plans`) on `402` and rate-limit `429` responses. |
+| `error_message` / `error_description` | Formatted error summary and recovery guidance. |
 
 ## Resources
 
 * [n8n community nodes documentation](https://docs.n8n.io/integrations/#community-nodes)
-* [Lenz API documentation](https://lenz.io/developers)
-* [lenz-io Node SDK](https://github.com/lenzhq/lenz-io-node) (a standalone SDK for the same Lenz API, if you're building outside n8n)
+* [Lenz developer documentation](https://lenz.io/developers)
+* [Lenz n8n integration guide](https://lenz.io/integrations/n8n)
+* [Lenz warranty terms](https://lenz.io/warranty)
+* [lenz-io Node SDK](https://github.com/lenzhq/lenz-io-node) (standalone TypeScript/JavaScript SDK for the Lenz API)
 
 ## Version history
 
