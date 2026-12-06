@@ -39,7 +39,7 @@ export const API_VERSION = '2026-10-11';
 // Lenz API's recommended 2s/4s/8s cadence, capped by the overall deadline.
 //
 // The default wait is 300s. It was 120s, which a real run proved too short
-// (lenzhq/Lenz#889): a verification finished in Lenz with a verdict, the credits
+// A verification finished in Lenz with a verdict, the credits
 // were taken, and the node had already given up and returned `timeout`. Lenz's
 // own measurements put a standard-depth run at about 90s median — standard
 // being this node's default depth — with the tail past 120s, and a split panel
@@ -319,7 +319,7 @@ function rateLimitMessageFor(error: unknown): { message: string; description: st
 
 // Reviews (and, separately, citation checks) one account may have running at
 // once; a fourth submit is refused 429 review_in_flight / citecheck_in_flight
-// with retry_after_seconds (lenz/review/service.py REVIEW_MAX_IN_FLIGHT).
+// with retry_after_seconds.
 const IN_FLIGHT_CAP = 3;
 // How long a submit refused for the in-flight cap may wait for a slot before
 // the item fails. A review takes two to four minutes, so this covers one
@@ -336,6 +336,11 @@ const CONFLICT_MAX_RETRIES = 10;
 // what every saved review node reads. The property defaults and the execute
 // fallback both read it, so they cannot drift apart.
 const JOB_MAX_WAIT_DEFAULT_SECONDS = 600;
+// Review Draft on node version 2 always sends `max_checks`, this when the
+// option is not added. Sent explicitly, not left to the API: on API version
+// 2026-10-11 an absent `max_checks` also skips the citation check, and the
+// node's Max Checks promises one budget across every verifier.
+const REVIEW_MAX_CHECKS_DEFAULT = 30;
 // How many earlier accepted IDs a hard failure names (see earlierJobsNote).
 const EARLIER_JOBS_SHOWN = 100;
 
@@ -460,33 +465,39 @@ function responseBodyOf(error: unknown): IDataObject {
  * is required — a 402 alone is unambiguous, so a server that omits them still
  * produces the generic text rather than "costs undefined credits".
  */
-function quotaMessageFor(error: unknown): { message: string; description: string } | undefined {
+function quotaMessageFor(
+	error: unknown,
+	typeVersion: number,
+): { message: string; description: string } | undefined {
 	if (statusCodeOf(error) !== 402) return undefined;
+	// Node version 2 names the unit "checks", as Lenz now does. Versions 1 to
+	// 1.4 keep the "credits" wording their error output has always carried.
+	const unit = typeVersion >= 2 ? 'check' : 'credit';
 
 	const body = responseBodyOf(error);
 	// Truthiness on the trimmed value, not typeof: `typeof '' === 'string'`, so
 	// an empty detail passed straight through and produced a headline of
 	// "Lenz: ".
 	const detail =
-		(typeof body.detail === 'string' ? body.detail.trim() : '') || 'No remaining Lenz credits.';
+		(typeof body.detail === 'string' ? body.detail.trim() : '') || `No remaining Lenz ${unit}s.`;
 	const upgradeUrl = typeof body.upgrade_url === 'string' ? body.upgrade_url : PLANS_URL;
 
-	// `cost` and `credits_remaining` are in CREDITS; `remaining` is in the
-	// capability's own unit. Quoting both is what separates "you have 4 credits
-	// and this costs 10" from "you have nothing" — the first is one top-up away,
-	// the second is a plan decision.
+	// `cost` and `credits_remaining` are in checks (the wire keys keep the old
+	// `credits` name); `remaining` is in the capability's own unit. Quoting both
+	// is what separates "you have 4 checks and this costs 10" from "you have
+	// nothing" — the first is one top-up away, the second is a plan decision.
 	const cost = typeof body.cost === 'number' ? body.cost : undefined;
 	const creditsRemaining =
 		typeof body.credits_remaining === 'number' ? body.credits_remaining : undefined;
 
 	let description = '';
 	if (cost !== undefined && creditsRemaining !== undefined) {
-		description = `This call costs ${cost} credit${cost === 1 ? '' : 's'} and you have ${creditsRemaining} left. `;
+		description = `This call costs ${cost} ${unit}${cost === 1 ? '' : 's'} and you have ${creditsRemaining} left. `;
 	}
-	description += `Retrying will not help — this clears when you top up or your monthly credits reset. See ${upgradeUrl}`;
+	description += `Retrying will not help — this clears when you top up or your monthly ${unit}s reset. See ${upgradeUrl}`;
 	const resetsAt = typeof body.resets_at === 'string' ? body.resets_at : '';
 	if (resetsAt) {
-		description += ` (credits reset ${resetsAt}).`;
+		description += ` (${unit}s reset ${resetsAt}).`;
 	}
 
 	return { message: `Lenz: ${detail}`, description };
@@ -568,7 +579,7 @@ function conflictMessageFor(error: unknown): { message: string; description: str
 			description:
 				'HTTP 409 (use_review_cancel). Nothing was cancelled. Use Cancel Review (Review resource) with ' +
 				(reviewId ? `review_id ${reviewId}` : "the review's ID") +
-				" instead: it stops the review's quick checks, deep checks and citation checks, and you pay " +
+				" instead: it stops every check the review is running, and you pay " +
 				'only for what it delivered.',
 		};
 	}
@@ -636,7 +647,7 @@ function describeApiError(
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MiB
 
 // The 39 ISO 639-1 response languages accepted by the Lenz API
-// (lenz/languages.py SUPPORTED_LANGUAGES), alphabetised by display name for
+// All 39 supported ISO 639-1 response languages, alphabetised by display name for
 // n8n's options lists.
 const SUPPORTED_LANGUAGE_OPTIONS: INodePropertyOptions[] = [
 	{ name: 'Albanian', value: 'sq' },
@@ -1463,28 +1474,32 @@ export function fillExtractOutputKeys(body: IDataObject, located = false): void 
 	}
 }
 
-// The per-capability blocks this node has always output for /me/usage, in
-// that order: each capability's share of the credit pool at that capability's
-// price. `used` is derived as total - remaining, as Lenz derives it.
-const USAGE_BLOCKS = ['verify', 'ask', 'assess'] as const;
-const DEFAULT_COSTS: Record<(typeof USAGE_BLOCKS)[number], number> = { verify: 10, ask: 1, assess: 1 };
+// The per-capability blocks this node outputs for /me/usage, in that order:
+// each capability's share of the check pool at that capability's price.
+// `used` is derived as total - remaining, as Lenz derives it. Node versions
+// 1 to 1.4 keep the `ask` block they always output (Ask is retired, so it is
+// priced like any other single check); version 2 drops it.
+const USAGE_BLOCKS = ['verify', 'assess'] as const;
+const LEGACY_USAGE_BLOCKS = ['verify', 'ask', 'assess'] as const;
+const DEFAULT_COSTS: Record<(typeof USAGE_BLOCKS)[number], number> = { verify: 1, assess: 1 };
 
 /**
  * A /me/usage answer (the credit pool, `credits`, and the prices, `costs`),
  * given the keys this node has always output: `quota_resets_at`
  * (= `credits.resets_at`), `credits.bonus` (= `credits.extra`) and the
- * `verify`, `ask` and `assess` blocks. Returned as a new object in this
- * node's key order.
+ * `verify` and `assess` blocks (plus `ask` before node version 2). Returned
+ * as a new object in this node's key order.
  */
-function fillUsageOutputKeys(body: IDataObject): IDataObject {
+function fillUsageOutputKeys(body: IDataObject, typeVersion: number): IDataObject {
+	const blocks: readonly string[] = typeVersion >= 2 ? USAGE_BLOCKS : LEGACY_USAGE_BLOCKS;
 	const pool = body.credits;
 	if (!pool || typeof pool !== 'object' || Array.isArray(pool)) return body;
 	const credits = pool as IDataObject;
 	const whole = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
 	const costs = asObject(body.costs);
-	const block = (capability: (typeof USAGE_BLOCKS)[number]): IDataObject => {
+	const block = (capability: string): IDataObject => {
 		const priced = whole(costs[capability]);
-		const cost = priced > 0 ? priced : DEFAULT_COSTS[capability];
+		const cost = priced > 0 ? priced : (DEFAULT_COSTS[capability as (typeof USAGE_BLOCKS)[number]] ?? 1);
 		const total = Math.floor(whole(credits.total) / cost);
 		const remaining = Math.floor(whole(credits.remaining) / cost);
 		const extra = Math.floor(whole(credits.extra) / cost);
@@ -1509,13 +1524,13 @@ function fillUsageOutputKeys(body: IDataObject): IDataObject {
 			if (!('bonus' in outCredits)) outCredits.bonus = credits.extra ?? 0;
 			out.credits = outCredits;
 		} else if (key === 'extract') {
-			for (const capability of USAGE_BLOCKS) out[capability] = block(capability);
+			for (const capability of blocks) out[capability] = block(capability);
 			out[key] = value;
 		} else {
 			out[key] = value;
 		}
 	}
-	for (const capability of USAGE_BLOCKS) {
+	for (const capability of blocks) {
 		if (!(capability in out)) out[capability] = block(capability);
 	}
 	return out;
@@ -1874,6 +1889,27 @@ function reviewPolicy(
 	return Object.keys(policy).length ? policy : undefined;
 }
 
+// The review budget on node version 2: top-level `max_checks` (always sent,
+// see REVIEW_MAX_CHECKS_DEFAULT) and `suggest_edits` when set. No `escalate`:
+// the API deprecates it and decides escalation itself.
+function reviewBudget(options: IDataObject, fail: (message: string) => never): IDataObject {
+	const raw = options.maxChecks;
+	const budget: IDataObject = {};
+	if (raw === undefined) {
+		budget.max_checks = REVIEW_MAX_CHECKS_DEFAULT;
+	} else {
+		// An empty or non-numeric expression is refused, never defaulted: the
+		// user may have meant 0.
+		const n = Number(raw);
+		if (raw === '' || raw === null || !Number.isInteger(n) || n < 0 || n > 100) {
+			fail('Max Checks must be a whole number from 0 to 100');
+		}
+		budget.max_checks = n;
+	}
+	if (options.suggestEdits !== undefined) budget.suggest_edits = Boolean(options.suggestEdits);
+	return budget;
+}
+
 const AUTHENTICATION_OPTIONS = [
 	{
 		name: 'OAuth',
@@ -2053,7 +2089,7 @@ export class Lenz implements INodeType {
 						name: 'Extract Statements',
 						value: 'extract',
 						description:
-							'Pull verifiable statements out of text, an uploaded file (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm), or a public web page, Google Doc, PDF, YouTube video, image, or audio URL. Free, capped at 1000 calls per account per day, shared across your API keys (resets 00:00 UTC).',
+							'Pull verifiable statements out of text, an uploaded file (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm), or a public web page, Google Doc, PDF, YouTube video, image, or audio URL. 1 check per call that returns at least one statement (a call that finds none, or is answered from the cache, costs nothing), capped at 1,000 calls per account per day, shared across your API keys (resets 00:00 UTC).',
 						action: 'Extract statements from text',
 					},
 				],
@@ -2072,7 +2108,7 @@ export class Lenz implements INodeType {
 						name: 'Cancel Review',
 						value: 'cancelReview',
 						description:
-							'Stop a running review: its quick checks, deep checks and citation checks. You pay only for what it delivered; the rest is refunded. A review that already finished is returned unchanged.',
+							'Stop a running review and every check it is running. You pay only for what it delivered; the rest is refunded. A review that already finished is returned unchanged.',
 						action: 'Cancel a review',
 					},
 					{
@@ -2098,7 +2134,7 @@ export class Lenz implements INodeType {
 						name: 'Review Draft',
 						value: 'reviewDraft',
 						description:
-							'Review a whole draft, URL, or uploaded file (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm): find its statements, quick-check them, deep-check the doubtful ones and optionally check its citations',
+							'Review a whole draft, URL, or uploaded file (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm): find its statements and run the fact, citation, math, and logic checks on them (plus visual checks on .pdf and .docx files)',
 						action: 'Review a draft',
 					},
 				],
@@ -2116,14 +2152,14 @@ export class Lenz implements INodeType {
 					{
 						name: 'Assess (Fast)',
 						value: 'assess',
-						description: 'Fast 3-model panel verdict (~15s), one entry per claim found in the text',
+						description: 'Fast multi-model verdict (~15s), one entry per claim found in the text',
 						action: 'Quickly assess text for factual claims',
 					},
 					{
 						name: 'Extract Claims',
 						value: 'extract',
 						description:
-							'Pull verifiable claims out of text, an uploaded file (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm), or a public web page, Google Doc, PDF, YouTube video, image, or audio URL. Free, capped at 1000 calls per account per day, shared across your API keys (resets 00:00 UTC).',
+							'Pull verifiable claims out of text, an uploaded file (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm), or a public web page, Google Doc, PDF, YouTube video, image, or audio URL. 1 check per call that returns at least one statement (a call that finds none, or is answered from the cache, costs nothing), capped at 1,000 calls per account per day, shared across your API keys (resets 00:00 UTC).',
 						action: 'Extract claims from text',
 					},
 					{
@@ -2155,14 +2191,14 @@ export class Lenz implements INodeType {
 						name: 'Cancel Review',
 						value: 'cancelReview',
 						description:
-							'Stop a running review: its quick checks, deep checks and citation checks. You pay only for what it delivered; the rest is refunded. A review that already finished is returned unchanged.',
+							'Stop a running review and every check it is running. You pay only for what it delivered; the rest is refunded. A review that already finished is returned unchanged.',
 						action: 'Cancel a review',
 					},
 					{
 						name: 'Check Citations',
 						value: 'checkCitations',
 						description:
-							'Check whether each cited source says what the text says it does: the links and DOIs in a text, or statement-source pairs you list. 1 credit per citation checked.',
+							'Check whether each cited source says what the text says it does: the links and DOIs in a text, or statement-source pairs you list. 1 check per citation checked.',
 						action: 'Check citations',
 					},
 					{
@@ -2194,7 +2230,7 @@ export class Lenz implements INodeType {
 						name: 'Review Draft',
 						value: 'reviewDraft',
 						description:
-							'Review a whole draft, URL, or uploaded file (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm): find its claims, quick-check them, deep-check the doubtful ones and optionally check its citations',
+							'Review a whole draft, URL, or uploaded file (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm): find its statements and run the fact, citation, math, and logic checks on them (plus visual checks on .pdf and .docx files)',
 						action: 'Review a draft',
 					},
 				],
@@ -2273,8 +2309,8 @@ export class Lenz implements INodeType {
 					{
 						name: 'Get Usage',
 						value: 'usage',
-						description: 'Check your account credit balance, what each operation costs, and when credits reset. Credits are per account, shared across your API keys.',
-						action: 'Check usage and credits',
+						description: 'Check your account balance of checks, what each operation costs, and when checks reset. Checks are per account, shared across your API keys.',
+						action: 'Check usage and remaining checks',
 					},
 					{
 						name: 'Get Webhook Secret',
@@ -2301,20 +2337,20 @@ export class Lenz implements INodeType {
 					{
 						name: 'Assess (Fast)',
 						value: 'assess',
-						description: 'Fast 3-model panel verdict (~15s), one entry per claim found in the text',
+						description: 'Fast multi-model verdict (~15s), one entry per claim found in the text',
 						action: 'Quickly assess text for factual claims',
 					},
 					{
 						name: 'Check Usage',
 						value: 'usage',
-						description: 'Check your account credit balance, what each operation costs, and when credits reset. Credits are per account, shared across your API keys.',
-						action: 'Check usage and credits',
+						description: 'Check your account balance of checks, what each operation costs, and when checks reset. Checks are per account, shared across your API keys.',
+						action: 'Check usage and remaining checks',
 					},
 					{
 						name: 'Extract Claims',
 						value: 'extract',
 						description:
-							'Pull verifiable claims out of text, an uploaded file (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm), or a public web page, Google Doc, PDF, YouTube video, image, or audio URL. Free, capped at 1000 calls per account per day, shared across your API keys (resets 00:00 UTC).',
+							'Pull verifiable claims out of text, an uploaded file (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm), or a public web page, Google Doc, PDF, YouTube video, image, or audio URL. 1 check per call that returns at least one statement (a call that finds none, or is answered from the cache, costs nothing), capped at 1,000 calls per account per day, shared across your API keys (resets 00:00 UTC).',
 						action: 'Extract claims from text',
 					},
 					{
@@ -2362,22 +2398,22 @@ export class Lenz implements INodeType {
 						name: 'Citation',
 						value: 'citation',
 						description:
-							'Verify whether each cited URL, DOI, or legal citation supports its statement (1 credit per item)',
+							'Verify whether each cited URL, DOI, or legal citation supports its statement (1 check per citation checked)',
 					},
 					{
 						name: 'Fact',
 						value: 'fact',
-						description: 'Fact — check factual accuracy across sources',
+						description: 'Check factual accuracy against primary and authoritative sources (1 check per statement)',
 					},
 					{
 						name: 'Logic',
 						value: 'logic',
-						description: 'Check internal logical consistency and argument soundness (free)',
+						description: 'Check internal logical consistency and argument soundness (0 checks when clean, 1 check per issue found)',
 					},
 					{
 						name: 'Math',
 						value: 'math',
-						description: 'Check arithmetic, percentages, totals, and unit conversions (free)',
+						description: 'Check arithmetic, percentages, totals, and unit conversions (0 checks when clean, 1 check per issue found)',
 					},
 				],
 				default: 'fact',
@@ -2533,7 +2569,7 @@ export class Lenz implements INodeType {
 					show: { operation: ['assess', 'check'] },
 				},
 				description:
-					"Whether to add a Suggested Rewrite to each row: the statement with its wrong part corrected, when the check found it inaccurate with high confidence (null otherwise). No extra credits. It comes from the check's reasoning and is not itself verified: review it before using it.",
+					"Whether to add a Suggested Rewrite to each row: the statement with its wrong part corrected, when the check found it inaccurate with high confidence (null otherwise). No extra checks. It comes from the check's reasoning and is not itself verified: review it before using it.",
 			},
 			{
 				displayName: 'Input',
@@ -2646,16 +2682,16 @@ export class Lenz implements INodeType {
 									{
 										name: 'Low',
 										value: 'low',
-										description: 'Half the credits — fewer sources, no recovery fetch tiers, and the debate stops after the opening arguments',
+										description: 'Fewer sources and no recovery fetch tiers, so it answers sooner with less evidence behind the verdict',
 									},
 									{
 										name: 'Standard',
 										value: 'standard',
-										description: 'The full pipeline, at the full price',
+										description: 'The full pipeline',
 									},
 								],
 								default: '',
-								description: 'How much work this claim gets. Each claim is priced on its own depth, so one batch can mix the two and pay 5 for some claims and 10 for others.',
+								description: 'How much work this claim gets. Each claim takes its own depth, so one batch can mix the two. Both depths cost 1 check.',
 							},
 							{
 								displayName: 'Language',
@@ -2777,7 +2813,7 @@ export class Lenz implements INodeType {
 					show: { operation: ['verify'], waitForCompletion: [true] },
 				},
 				description:
-					'The longest to keep polling before giving up and returning Status "timeout" with the task ID. It is a ceiling, not a delay: a verification that finishes sooner returns as soon as it does. A standard-depth run is about 90s but can run past two minutes, which is why this defaults to 300. Giving up never cancels anything: the task keeps running server-side and stays fetchable with Get Verify Status, so the credits are not lost; to stop it instead, use Cancel (Verification resource). Lower it only if the workflow cannot afford to block this long.',
+					'The longest to keep polling before giving up and returning Status "timeout" with the task ID. It is a ceiling, not a delay: a verification that finishes sooner returns as soon as it does. A standard-depth run is about 90s but can run past two minutes, which is why this defaults to 300. Giving up never cancels anything: the task keeps running server-side and stays fetchable with Get Verify Status, so the checks are not lost; to stop it instead, use Cancel (Verification resource). Lower it only if the workflow cannot afford to block this long.',
 			},
 			// ── Review / Check Citations ─────────────────────────────────────
 			{
@@ -2792,7 +2828,7 @@ export class Lenz implements INodeType {
 					hide: { inputSource: ['binary'] },
 				},
 				description:
-					'The draft to review, up to 50,000 characters (longer text is cut and reported as input_truncated), or one public http(s) URL to a web page, Google Doc, PDF (.pdf), YouTube video, image (.png, .jpg, .jpeg, .webp), or audio recording (.mp3, .m4a, .wav, .ogg, .webm) to read it from',
+					'The draft to review, up to 150,000 characters (longer text is cut and reported as input_truncated), or one public http(s) URL to a web page, Google Doc, PDF (.pdf), YouTube video, image (.png, .jpg, .jpeg, .webp), or audio recording (.mp3, .m4a, .wav, .ogg, .webm) to read it from (up to 50,000 characters)',
 			},
 			{
 				displayName: 'Input',
@@ -2908,7 +2944,7 @@ export class Lenz implements INodeType {
 					show: { operation: ['checkCitations'], citationInput: ['text'] },
 				},
 				description:
-					"How many of the text's citations to check, in the order they appear. 1 credit each; the rest are listed in more_citations.",
+					"How many of the text's citations to check, in the order they appear. 1 check each; the rest are listed in more_citations.",
 			},
 			{
 				displayName: 'Options',
@@ -3001,13 +3037,16 @@ export class Lenz implements INodeType {
 					'Whether to poll until it finishes. Turn off to return the ID immediately and collect the result later with Get Review / Get Check, or a webhook.',
 			},
 			{
+				// Node versions 1 to 1.4: the deprecated `escalate` policy, kept so a
+				// saved workflow sends exactly what it always sent. Version 2 has its
+				// own copy below, on the top-level `max_checks` / `suggest_edits`.
 				displayName: 'Options',
 				name: 'reviewOptions',
 				type: 'collection',
 				placeholder: 'Add Option',
 				default: {},
 				displayOptions: {
-					show: { operation: ['reviewDraft'] },
+					show: { operation: ['reviewDraft'], '@version': [{ _cnd: { lt: 2 } }] },
 				},
 				options: [
 					{
@@ -3048,7 +3087,7 @@ export class Lenz implements INodeType {
 						name: 'depth',
 						type: 'options',
 						options: [
-							{ name: 'Standard', value: 'standard', description: '10 credits per deep check' },
+							{ name: 'Standard', value: 'standard', description: 'Every deep check runs at standard depth' },
 						],
 						default: 'standard',
 						description: 'Depth of every deep check',
@@ -3060,7 +3099,7 @@ export class Lenz implements INodeType {
 						default: 0,
 						typeOptions: { minValue: 0, maxValue: 20 },
 						description:
-							"How many of the draft's citations to check, in order: does each source say what the draft attributes to it? 1 credit each. 0 (the default) skips the citation check.",
+							"How many of the draft's citations to check, in order: does each source say what the draft attributes to it? 1 check each. 0 (the default) skips the citation check.",
 					},
 					{
 						displayName: 'Max Deep Checks',
@@ -3068,7 +3107,7 @@ export class Lenz implements INodeType {
 						type: 'number',
 						default: 5,
 						typeOptions: { minValue: 0, maxValue: 20 },
-						description: 'At most this many claims get a deep check (10 credits each at standard depth)',
+						description: 'At most this many claims get a deep check (no extra checks)',
 					},
 					{
 						displayName: 'Max Quick Checks',
@@ -3098,7 +3137,58 @@ export class Lenz implements INodeType {
 						type: 'boolean',
 						default: false,
 						description:
-							'Whether to add, for each claim with a suggested rewrite, the smallest edits to the draft that make it say what the rewrite says. No extra credits, but the review takes longer. Not verified themselves.',
+							'Whether to add, for each claim with a suggested rewrite, the smallest edits to the draft that make it say what the rewrite says. No extra checks, but the review takes longer. Not verified themselves.',
+					},
+					{
+						displayName: 'Webhook URL',
+						name: 'webhookUrl',
+						type: 'string',
+						default: '',
+						description:
+							'URL Lenz POSTs the signed result to when it finishes. It needs a signing secret: with an API key, set one on lenz.io/api-credentials; with OAuth, run Account → Get Webhook Secret first.',
+					},
+				],
+			},
+			{
+				// Node version 2: the canonical review budget. `max_checks` caps every
+				// check the review runs (fact, citation, math, logic, visual); the API
+				// decides which statements get a fuller fact check on its own.
+				displayName: 'Options',
+				name: 'reviewOptions',
+				type: 'collection',
+				placeholder: 'Add Option',
+				default: {},
+				displayOptions: {
+					show: { operation: ['reviewDraft'], '@version': [{ _cnd: { gte: 2 } }] },
+				},
+				options: [
+					{
+						displayName: 'Max Checks',
+						name: 'maxChecks',
+						type: 'number',
+						default: REVIEW_MAX_CHECKS_DEFAULT,
+						typeOptions: { minValue: 0, maxValue: 100 },
+						description:
+							'The most checks the review runs across the draft, most check-worthy statements first: fact and citation checks, plus math, logic and visual issues found (0 to 100, default 30). Clean math, logic and visual checks cost nothing. Statements past the cap are listed in unchecked.',
+					},
+					{
+						// Inside Options, not top level, and 600 by default: a review takes two
+						// to four minutes before citations or suggested edits.
+						displayName: 'Max Wait (Seconds)',
+						name: 'maxWaitSeconds',
+						type: 'number',
+						default: JOB_MAX_WAIT_DEFAULT_SECONDS,
+						typeOptions: { minValue: 10, maxValue: 900 },
+						description:
+							'With Wait for Completion on: the longest to keep polling before returning Status "timeout" with the ID. A ceiling, not a delay. Giving up never cancels the job; fetch it later with its Get operation.',
+					},
+					{
+						displayName: 'Suggest Edits',
+						name: 'suggestEdits',
+						type: 'boolean',
+						default: false,
+						description:
+							'Whether to add, for each finding with a suggested rewrite, the smallest edits to the draft that make it say what the rewrite says (suggestion.edits). No extra checks, but the review takes longer. The edits are not verified themselves.',
 					},
 					{
 						displayName: 'Webhook URL',
@@ -3118,7 +3208,7 @@ export class Lenz implements INodeType {
 				displayOptions: {
 					show: { operation: ['getVerification', 'verify', 'verifyStatus'] },
 				},
-				description: 'Whether to include the panel reasoning, debate transcript, and per-panelist assessments. Adds a lot of data to each item. At Low depth the transcript carries no rebuttals, because that round does not run.',
+				description: 'Whether to include the panel reasoning and per-panelist assessments. Adds a lot of data to each item.',
 			},
 			{
 				displayName: 'Return All',
@@ -3202,7 +3292,7 @@ export class Lenz implements INodeType {
 					{
 						name: 'Low',
 						value: 'low',
-						description: 'Half the credits. Searches fewer sources, skips the recovery fetch tiers and stops the debate after the opening arguments, so it answers sooner with less evidence behind the verdict.',
+						description: 'Searches fewer sources and skips the recovery fetch tiers, so it answers sooner with less evidence behind the verdict',
 					},
 					{
 						name: 'Standard',
@@ -3214,7 +3304,7 @@ export class Lenz implements INodeType {
 				displayOptions: {
 					show: { operation: ['verify', 'verifyBatch'] },
 				},
-				description: 'How much work the check does. Low costs half the credits — 5 against 10 — and runs the same models at every step it runs: it searches fewer sources, skips the recovery fetch tiers and stops the debate after the opening arguments. You are charged for the depth you request, so a Low request served from an existing standard verdict still costs 5 and returns Depth "standard".',
+				description: 'How much work the check does. Low runs the same models at every step it runs, but searches fewer sources and skips the recovery fetch tiers. Both depths cost 1 check. A Low request served from an existing standard verdict returns Depth "standard".',
 			},
 			{
 				displayName: 'Focus',
@@ -3225,7 +3315,7 @@ export class Lenz implements INodeType {
 				displayOptions: {
 					show: { operation: ['extract'] },
 				},
-				description: 'Optional hint that narrows the result to the claims it describes, at most 300 characters. It only selects from the claims the extractor already found — it cannot add one, reword one, or change what counts as a claim. When nothing matches, Status comes back as no_match with an empty list; the unfocused claims are never substituted. Costs no extra credits.',
+				description: 'Optional hint that narrows the result to the claims it describes, at most 300 characters. It only selects from the claims the extractor already found — it cannot add one, reword one, or change what counts as a claim. When nothing matches, Status comes back as no_match with an empty list; the unfocused claims are never substituted. Costs no extra checks.',
 			},
 			{
 				displayName: 'Locate Claims',
@@ -3236,7 +3326,7 @@ export class Lenz implements INodeType {
 					show: { operation: ['extract'] },
 				},
 				description:
-					'Whether to return only the claims traced back to the text, with where each is made in Locations: up to 10 positions per claim, each with Start and End (in Unicode code points of the Text field, so in a Code node use Array.from(text).slice(start, end), not text.slice) and the passage. A claim found nowhere in the text, or with a different figure, is left out; Locations is an empty list when no claim is left, and null on a Focus no_match. Adds a few seconds, at most 20. If Lenz cannot locate the claims, Locations is null and the list is returned unfiltered. For a URL or a file, Start and End are null and the passage is given. No extra credits.',
+					'Whether to return only the claims traced back to the text, with where each is made in Locations: up to 10 positions per claim, each with Start and End (in Unicode code points of the Text field, so in a Code node use Array.from(text).slice(start, end), not text.slice) and the passage. A claim found nowhere in the text, or with a different figure, is left out; Locations is an empty list when no claim is left, and null on a Focus no_match. Adds a few seconds, at most 20. If Lenz cannot locate the claims, Locations is null and the list is returned unfiltered. For a URL or a file, Start and End are null and the passage is given. No extra checks.',
 			},
 			// Language. Versions 1 to 1.3 keep the free-text field they shipped
 			// with: a saved value such as `Es`, `es-ES` or a code outside the list
@@ -3263,7 +3353,7 @@ export class Lenz implements INodeType {
 				type: 'options',
 				options: LANGUAGE_OPTIONS_WITH_AUTO,
 				default: '',
-				description: 'Optional response language. Defaults to English. Auto answers in the language of the submitted text (for Extract, the language of the text, or of the page when the input is a URL, with English for a text too short to tell; for Review Draft, the language of the draft, one language for the whole review). With several claims in one Assess request, Auto picks one language for the whole request, the one most items agree on and otherwise English; pick a language to avoid that for a list in mixed languages.',
+				description: 'Optional response language. Defaults to English. Auto answers in the language of the submitted text (for Extract, the language of the text, or of the page when the input is a URL, with English for a text too short to tell; for Review Draft, the language of the draft, one language for the whole review; for Check Statements, the language of the submitted statements). With several claims in one Assess request, Auto picks one language for the whole request, the one most items agree on and otherwise English; pick a language to avoid that for a list in mixed languages.',
 				displayOptions: {
 					show: {
 						operation: ['assess', 'extract', 'verify', 'reviewDraft', 'check'],
@@ -4094,7 +4184,7 @@ export class Lenz implements INodeType {
 											lastPollError.message +
 											'. The task itself may be unaffected — '
 										: 'It may still be running server-side — ') +
-									'the credits were spent at submit either way, so fetch the result later with Get Verify Status rather than resubmitting, or stop it with Cancel (Verification resource).',
+									'the checks were spent at submit either way, so fetch the result later with Get Verify Status rather than resubmitting, or stop it with Cancel (Verification resource).',
 							};
 						} else {
 							responseData = mapVerifyStatus(terminal, taskId, includeAudit, this.getNode().typeVersion ?? 1);
@@ -4522,9 +4612,13 @@ export class Lenz implements INodeType {
 					const waitSeconds = wait ? readWaitSeconds(itemIndex, jobWait(options.maxWaitSeconds)) : 0;
 					const visibility = this.getNodeParameter('visibility', itemIndex, '') as string;
 					const webhookUrl = String(options.webhookUrl ?? '').trim();
-					const policy = reviewPolicy(options, (message) => {
+					const failOption = (message: string): never => {
 						throw new NodeOperationError(this.getNode(), message, { itemIndex });
-					});
+					};
+					// Version 2 sends the top-level budget; 1 to 1.4 keep `escalate`.
+					const isV2 = (this.getNode().typeVersion ?? 1) >= 2;
+					const budget = isV2 ? reviewBudget(options, failOption) : undefined;
+					const policy = isV2 ? undefined : reviewPolicy(options, failOption);
 					const additionalFields = this.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject;
 					const suppliedSources = parseSuppliedSources(
 						(additionalFields.supplied_sources as IDataObject | undefined)?.sources,
@@ -4539,6 +4633,10 @@ export class Lenz implements INodeType {
 						if (visibility) fields.visibility = visibility;
 						if (webhookUrl) fields.webhook_url = webhookUrl;
 						if (policy) fields.escalate = JSON.stringify(policy);
+						if (budget) {
+							fields.max_checks = String(budget.max_checks);
+							if (budget.suggest_edits !== undefined) fields.suggest_edits = String(budget.suggest_edits);
+						}
 						if (suppliedSources.length > 0) fields.supplied_sources = JSON.stringify(suppliedSources);
 						if (pageRange.start_page) fields.start_page = pageRange.start_page;
 						if (pageRange.end_page) fields.end_page = pageRange.end_page;
@@ -4559,6 +4657,7 @@ export class Lenz implements INodeType {
 						if (visibility) body.visibility = visibility;
 						if (webhookUrl) body.webhook_url = webhookUrl;
 						if (policy) body.escalate = policy;
+						if (budget) Object.assign(body, budget);
 						if (suppliedSources.length > 0) {
 							body.supplied_sources = suppliedSources;
 						}
@@ -5075,7 +5174,10 @@ export class Lenz implements INodeType {
 					});
 					continue;
 				} else if (operation === 'usage') {
-					responseData = fillUsageOutputKeys(await lenzRequest('GET', '/me/usage'));
+					responseData = fillUsageOutputKeys(
+						await lenzRequest('GET', '/me/usage'),
+						this.getNode().typeVersion ?? 1,
+					);
 				} else if (operation === 'webhookSecret') {
 					// Lenz mints an OAuth connection's signing secret on this first
 					// read and refuses a webhook_url until then; an API key's secret
@@ -5241,7 +5343,7 @@ export class Lenz implements INodeType {
 						json.upgrade_url = body.upgrade_url;
 					}
 					const typed =
-						quotaMessageFor(error) ??
+						quotaMessageFor(error, this.getNode().typeVersion ?? 1) ??
 						capacityMessageFor(error) ??
 						rateLimitMessageFor(error) ??
 						conflictMessageFor(error);
@@ -5306,7 +5408,7 @@ export class Lenz implements INodeType {
 				const earlier = earlierJobsNote(currentJob);
 				const withEarlier = (text: { message: string; description: string }) =>
 					earlier ? { ...text, description: `${text.description} ${earlier}` } : text;
-				const quota = quotaMessageFor(error);
+				const quota = quotaMessageFor(error, this.getNode().typeVersion ?? 1);
 				if (quota) {
 					throw describeApiError(this.getNode(), error, itemIndex, withEarlier(quota), '402');
 				}

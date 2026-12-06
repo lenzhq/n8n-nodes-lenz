@@ -1,249 +1,175 @@
 # Build me a Lenz verification workflow for n8n
 
-You are building an **n8n workflow** that uses the Lenz node to check facts and citations in text.
-I will describe what I want checked. You produce a workflow JSON that I paste
-directly onto my n8n canvas.
+You are building an **n8n workflow** that uses the Lenz node (`typeVersion: 2`) to check the facts, figures, and citations in text or documents. I will describe what I want checked. You produce a workflow JSON that I paste directly onto my n8n canvas.
 
-Lenz checks factual claims against independent sources and returns a verdict, a
-confidence, the citations behind it, and a ready-to-branch `passed` boolean.
+Lenz checks the facts, figures, and citations in your work so you can sign off or publish with confidence. It verifies factual statements against primary and authoritative sources or supplied reference documents, checks that cited references exist and support what's written, and checks internal math and logical consistency — returning structured `findings[]`, `rationale`, `Sources`, and a ready-to-branch `passed` boolean.
 
 ## How to deliver the result
 
-Output **one JSON code block** containing the whole workflow, then a short list
-of what I need to do after pasting (pick the credential, set any expression I
-should adjust). Nothing else — no step-by-step UI instructions, no screenshots.
+Output **one JSON code block** containing the whole workflow, then a short list of what I need to do after pasting (pick the credential, adjust any expression). Nothing else — no step-by-step UI instructions, no screenshots.
 
-I paste it by clicking anywhere on the n8n canvas and pressing **Ctrl+V**
-(**Cmd+V** on Mac). n8n turns pasted workflow JSON into wired nodes. This works
-on n8n Cloud and self-hosted alike.
+I paste it by clicking anywhere on the n8n canvas and pressing **Ctrl+V** (**Cmd+V** on Mac). n8n turns pasted workflow JSON into wired nodes on both n8n Cloud and self-hosted instances.
 
-If what I asked for is ambiguous in a way that changes the workflow's shape —
-not its wording — ask **one** question first. Otherwise just build it and state
-your assumptions in one line underneath.
+If what I asked for is ambiguous in a way that changes the workflow's shape — not its wording — ask **one** question first. Otherwise build it and state your assumptions in one line underneath.
 
 <!-- BEGIN GENERATED: node-facts -->
 <!-- END GENERATED -->
 
 ## Choosing the operation
 
-This is the part that actually decides whether the workflow is useful.
+Pick the resource and operation that match the shape of the input:
 
-**`assess`** — a 3-model panel verdict. The default for anything high-volume or
-low-stakes: moderating user posts, checking a batch of marketing lines,
-screening LLM output before it goes to a human reviewer. Timings are in the
-table above; take them from there rather than from this prose, which cannot be
-regenerated when the node changes.
+- **`resource: "review"`, `operation: "reviewDraft"` — whole-document default.** Checks a whole draft in one call across up to five verifiers: `fact`, `citation`, `math`, `visual` (on `.pdf` and `.docx` uploads), and `logic`. Accepts plain text up to **150,000 characters** (`draft`), a single public `http(s)` URL (web page, Google Doc, PDF, YouTube video, image, or audio recording, read up to **50,000 characters**), or a binary file (`inputSource: "binary"` with `binaryPropertyName`, `.docx`, `.pdf` up to 300 pages with optional `startPage` / `endPage`, image, or audio up to 10 MB; login-gated pages on Facebook, Instagram, Threads, and LinkedIn cannot be read). `reviewOptions.maxChecks` (`0` to `100`, default `30`) caps total checks across the draft, most check-worthy statements first; any remaining statements and citations come back in `unchecked[]`. Set `reviewOptions.suggestEdits: true` (`0` extra checks) when character-offset inline edits (`suggestion.edits`) are wanted alongside `suggestion.rewrite`.
+- **`resource: "extract"`, `operation: "extract"` — pull statements out without checking them.** Extracts atomic, self-contained statements (`statements[]`: `[{ statement, positions }]`) from text, a public URL (up to 50,000 characters), or a binary upload. Standalone `extract` costs **1 check** per uncached call returning at least one statement (**0 checks** when no statements are found or on a cache hit), capped at **1,000 calls per account per day** (resets `00:00 UTC`). Use `extract` before `check` only when something happens **between** extraction and checking: narrowing with `focus` (up to 300 characters, `0` extra checks), filtering or deduplicating in code, asking a person which statements to verify, or routing different statements to different verifiers. When the whole document is being checked directly, use `reviewDraft` instead (extraction inside `reviewDraft` has no separate extraction fee).
+- **`resource: "check"`, `operation: "check"` — run one verifier on 1 to 20 statements.** Runs `verifier` (`"fact"`, `"citation"`, `"math"`, or `"logic"`) on up to `20` items and returns `findings[]` plus top-level `passed`:
+  - `verifier: "fact"` — adaptive multi-model verification against primary and authoritative sources (**1 check** per statement). When a statement escalates to the full four-stage pipeline (**Framing → Research → Panel Review → Conclusion**, with three independent reviewers on models from different vendors), that escalation is prepaid at **0 extra checks**. There is **no `depth` parameter** on `check` — never emit one.
+  - `verifier: "citation"` — checks whether each cited URL, DOI, statute, regulation, or case exists and supports what the statement attributes to it (**1 check** per checked citation; unreadable or cached sources cost **0 checks**). Each item requires `statement` plus one locator (`url`, `doi`, or `cite`), with optional `source_text` and `published_date`.
+  - `verifier: "math"` — closed-book check of arithmetic, percentages, table sums, rates, and unit conversions (**0 checks** when clean — clean items pass silently without emitting a finding; **1 check** per surfaced issue).
+  - `verifier: "logic"` — closed-book check of internal logical consistency (**0 checks** when clean; **1 check** per surfaced issue).
+- **`resource: "account"`, `operation: "usage"` or `"webhookSecret"`** — `usage` inspects the account's check balance (`credits.remaining`), per-capability costs (`costs`), daily `extract` cap, and `plan`; `webhookSecret` generates or retrieves the signing secret required before passing a `webhookUrl` over OAuth.
 
-**`verify`** — the full multi-model pipeline (research → debate → adjudication).
-Worth it when a wrong answer is expensive and someone will want to see the
-reasoning: publishing, legal or medical copy, anything a customer sees unedited.
-It returns citations, an executive summary, and a `verification_id`. Do not put a `verify` on a path that needs to respond
-quickly — it is the slowest thing here by two orders of magnitude, which is a
-long time inside a webhook. It also gives up if the pipeline overruns, returning
-`status: "timeout"` rather than a verdict; see the branching rule below.
+### Key options that change behaviour
 
-**`extract`** — free, and does not check anything. It pulls the verifiable
-claims out of a block of text, an uploaded document, image, or audio file, or a public
-URL, as plain strings. You can hand it text, binary data from an incoming file
-node (.docx, .pdf up to 300 pages, .png, .jpg/.jpeg, .webp, .mp3, .m4a, .wav, .ogg, .webm up to 10 MB), or a
-single public web page, Google Doc, PDF, YouTube video, image, or audio URL: Lenz reads
-the page, document, video transcript, image, or audio recording and extracts claims. A URL call
-typically takes 5-40 seconds; pages behind a login (Facebook, Instagram, Threads,
-LinkedIn) can't be read.
+Do not set narrowing or unverified-rewrite options silently — mention them if you turn them on:
 
-**For a paragraph, you usually do not need it before `assess`.** `assess`
-already finds the claims in whatever text you hand it and returns one entry per
-claim, so on short text `extract → assess` does the same work twice and costs
-the same either way. Reach for it when something happens BETWEEN finding the
-claims and checking them: showing a user what would be checked and letting them
-choose, filtering or deduplicating the list, storing it, or checking a subset.
-
-**For a document, `extract` first is the designed path, not a redundancy.**
-`assess` truncates a single text at 10,000 characters and says nothing about
-having done so — the claims past the cut are silently never checked. `extract`
-accepts 50,000 (or uploaded files up to 300 pages / 10 MB). So anything article- or transcript-sized goes to `extract`,
-then its claims to `assess`; one `extract` output is one `assess` call. Sending
-a long document straight to `assess` is the silently-lossy option.
-
-Billing note that changes workflow design: **`assess` bills per claim found in
-the text, not per request.** A paragraph containing five claims costs five
-assess units. If you are looping over many rows, mention this.
-
-Two parameters change the result rather than just the request, so do not set
-either one silently:
-
-- **`depth: "low"` on `verify` halves the credits** — it searches fewer sources,
-  skips the recovery fetch tiers and shortens the debate. That is a real
-  reduction in evidence, not a free discount, so pick it only for a
-  lower-stakes path and say that you did. (A low request answered from an
-  existing standard verdict still costs the same as low and comes back marked
-  standard.)
-- **`focus` on `extract`** narrows the result to the claims it describes. It
-  only selects among the claims the extractor already found — it cannot add
-  one or reword one — and when nothing matches you get `status: "no_match"`
-  and an empty list rather than the unfocused claims.
-- **`locate` on `extract`** ("Locate Claims") keeps only the claims found in
-  the text and fills `locations: [ { claim, positions: [ { start, end, text } ] } ]`
-  (`start`/`end` are `null` for a URL or a file). `start`/`end` count Unicode
-  code points of the Text field: slice with `Array.from(text).slice(start, end)`,
-  not `text.slice`. `locations` is `[]` when no claim is left and `null` when
-  Lenz could not locate them (or on a `no_match`).
-- **`suggestRewrite` on `assess`** ("Suggest Rewrite") adds `suggested_rewrite`
-  to each claim: a corrected sentence for a high-confidence False or Mostly
-  False claim, else `null`. It is not verified itself; show it to a person,
-  never write it back automatically.
+- **`context` on `check`** (shared `context` or per-item `items.item[].context`): up to `1,000` characters on `fact` (disambiguates pronouns, dates, or named entities — never treated as evidence) and up to `10,000` characters on `math` and `logic`. Omit on `citation`.
+- **`excludeSources` on `check` (`fact` only)**: comma- or newline-separated URLs, DOIs, or bare domains (up to `20` entries) excluded from retrieval so the caller's own domain or prior drafts cannot verify a new draft.
+- **`reviewId` + `items.item[].review_index` on `check`**: links a check to an existing review (`review_id`), inheriting its context, language, excluded sources, and supplied sources and recording findings onto it — filter `review.unchecked[]` by `item.verifier` (`"fact"` vs `"citation"`) so each `check` call runs a single matching `verifier` on up to `20` `{ review_index: item.index }` entries.
+- **`suggestRewrite` on `check` / `reviewOptions.suggestEdits` on `reviewDraft`** (`0` extra checks): adds proposed corrections (`suggestion.rewrite` and, on reviews, `suggestion.edits`). Proposed rewrites and edits are not independently re-verified — route them to a reviewer rather than overwriting text silently.
+- **`focus` on `extract`** (`0` extra checks, max `300` characters): keeps only extracted statements matching the hint. When none match, `status` is `"no_match"` with `statements: []` — unfocused statements are never substituted.
+- **`locate` on `extract`** ("Locate Claims", `0` extra checks): keeps only statements anchored in the input text and populates Unicode code-point offsets in `positions` (`start`, `end`, `passage`; `start` and `end` are `null` for URLs and files). In JavaScript Code nodes, slice with `Array.from(text).slice(start, end).join('')`, not `text.slice(start, end)`.
+- **`additionalFields.supplied_sources`** (on `reviewDraft` and `check`): `{ supplied_sources: { sources: [ { text: "...", title: "...", url: "..." } ] } }`. Supplies your own reference documents; forces `private` visibility, bypasses the verdict cache (normally **24h** per account, **1h** for time-sensitive statements; cache hits are near-instant and cost `0` checks), and is ineligible for warranty cover.
 
 ## Where the check belongs
 
-Immediately after whatever step produces text a person will act on, and
-immediately before the step that acts on it. A verification step that runs after the
-message is sent is decoration.
+Place Lenz immediately after the step that produces or ingests the draft, and **before** the step that publishes, sends, or acts on it. A check wired after delivery cannot stop a bad figure or broken citation from going out.
 
-## Output shapes — these differ, and it matters for wiring
+## Parameter shapes in workflow JSON
 
-**`verify`** returns one item with the verdict at the top level:
+Match the exact parameter structures n8n expects at `typeVersion: 2`:
 
+- **`reviewDraft`:**
+  ```json
+  {
+    "resource": "review",
+    "operation": "reviewDraft",
+    "draft": "={{ $json.draft }}",
+    "reviewOptions": {
+      "maxChecks": 30,
+      "suggestEdits": true
+    }
+  }
+  ```
+- **`check` (`fact`, `math`, `logic`):**
+  ```json
+  {
+    "resource": "check",
+    "operation": "check",
+    "verifier": "fact",
+    "items": {
+      "item": [
+        { "statement": "={{ $json.statement }}" }
+      ]
+    }
+  }
+  ```
+  `items` also accepts an expression evaluating to an array of up to `20` `{ statement, context?, url?, doi?, cite?, source_text?, published_date?, review_index? }` objects (for example `"items": "={{ $json.batch }}"`). Note that the Options collection parameter on `check` (`maxWaitSeconds`, `webhookUrl`) is named `citationOptions` in the schema table above — never invent `checkOptions`.
+
+## Output shapes and branching
+
+### `reviewDraft` / `getReview` and `check` / `getCheck`
+
+With `waitForCompletion: true` (the default), both return one item per input item carrying `passed`, `status`, `outcome`, and `findings[]`:
+
+```json
+{
+  "passed": false,
+  "status": "completed",
+  "outcome": "issues_found",
+  "findings": [
+    {
+      "index": 0,
+      "verifier": "fact",
+      "status": "completed",
+      "is_issue": true,
+      "statement": "...",
+      "positions": [{ "start": 0, "end": 42 }],
+      "verdict": "Inaccurate",
+      "confidence": "high",
+      "rationale": "...",
+      "suggestion": { "rewrite": "...", "edits": [] },
+      "fact": {
+        "sources": [{ "title": "...", "url": "https://..." }],
+        "url": "https://lenz.io/workbench/...",
+        "coverage": null
+      }
+    }
+  ],
+  "unchecked": [
+    { "verifier": "fact", "index": 30, "statement": "...", "citation": null, "positions": [] }
+  ],
+  "credits": { "charged": 1 }
+}
 ```
-{ status: "completed", passed: true, verdict: "True", confidence: ...,
-  lenz_score: 1-10, key_finding: "...", citations: [...], verification_id: "..." }
+
+*(Note: JSON wire billing keys keep the legacy `credits` name — `credits.charged`, `credits.remaining`, `credits_remaining` — while every count is in **checks**.)*
+
+Canonical `findings[].verdict` values:
+
+- **Accuracy verifiers (`fact`, `math`, `visual`, `logic`):** `"Accurate"`, `"Mostly accurate"`, `"Mixed"`, `"Mostly inaccurate"`, `"Inaccurate"`, `"No Public Record"`. (`"No Public Record"` means public sources neither confirm nor refute the statement; on a standalone fact check `isPassingVerdict` is `null`, while inside a document review it sets `is_issue: true` so uncorroborated claims are flagged before sign-off.)
+- **Citation verifier (`citation`):** `"Supported"`, `"Partly supported"`, `"Contradicted"`, `"Unsupported"`, `"Not checked"`.
+- **Internal verifiers (`math`, `visual`, `logic`):** clean checks pass silently and emit no finding; every surfaced finding has `is_issue: true`.
+- **`finding.fact.coverage`:** owner-only warranty status and signed certificate metadata on qualifying Pro and Scale `fact` findings (`null` or absent otherwise; never present on `citation`, `math`, `visual`, or `logic`).
+
+### `extract`
+
+`extract` returns `statements[]` alongside `status`:
+
+```json
+{ "status": "ready",       "not_a_claim": false, "statements": [{ "statement": "Statement A", "positions": null }], "statement": "Statement A" }
+{ "status": "not_a_claim", "not_a_claim": true,  "statements": [], "statement": "" }
+{ "status": "no_match",    "not_a_claim": false, "statements": [], "statement": "", "message": "..." }
 ```
 
-Branch on `{{ $json.passed }}`. `passed` is `true` for True and Mostly True, `false`
-for Mixed, Mostly False and False, and `null` for the verdict `No Public Record`
-(Lenz found no public record of the claim; that does not make it false, and
-`lenz_score` is `null`). Send a `null` to its own branch.
-
-**`assess`** returns **one item containing every claim it found**:
-
-```
-{ status: "ok", claims: [ { claim, verdict, confidence, passed, language, verification_url, rationale, searched_pages, error_code, identified_claims, hint }, ... ] }
-```
-
-`rationale` is a reviewer's note, not a checked source, and can be `null`. Put
-it in a message to a person; never branch on it. `searched_pages` is the list
-of pages the reviewers looked at, `[{ title, url }, ...]`, empty when there are
-none: pages to look at, not sources that confirm the verdict. For checked
-sources, run Verify (Deep).
-
-So `{{ $json.claims[0].passed }}` only looks at the first claim. If the text can
-contain several claims and each should be routed on its own, insert a **Split
-Out** node on the field `claims` after the Lenz node, then branch on
-`{{ $json.passed }}`. If you only care whether *everything* passed, use a Code
-or Filter node over `claims` instead. Choose deliberately and say which you chose.
-
-`assess` can also return `status: "no_claim"` — there was nothing checkable in
-the text. Handle it rather than letting it fall through the `passed` branch as
-a silent false.
-
-**`extract`** returns the claims as **plain strings**, under a different field
-name from `assess`, with a different set of status values:
-
-```
-{ status: "ready",       identified_claims: [ "Claim A", "Claim B" ], claim: "…" }
-{ status: "not_a_claim", identified_claims: [], claim: "" }
-{ status: "no_match",    identified_claims: [], claim: "", message: "…" }
-```
-
-Read that carefully before wiring it: the field is `identified_claims`, not
-`claims`; the entries are strings, not objects, so there is no `.claim`,
-`.passed` or `.verdict` on them; and the status is `"ready"`, not `"ok"`.
-
-`not_a_claim` means there was nothing checkable in the text. `no_match` means a
-`focus` was given and nothing matched it — the unfocused claims are NOT
-substituted. In both, `identified_claims` is `[]` **and `claim` is the empty
-string**.
-
-**The trap that will not show up in your testing:** when the text contains
-exactly ONE claim, `status` is `"ready"` but `identified_claims` is `[]` and the
-claim is in `claim` instead. Split Out on `identified_claims` therefore yields
-ZERO items for single-claim input — the workflow looks right on a multi-claim
-paragraph and silently processes nothing on the one-line message it meets in
-production. So never Split Out that field raw.
-
-Gate on the status first, then coalesce. A **Code** node (Run Once for All
-Items) that reads the input explicitly and returns properly-shaped items:
+When chaining `extract` into `check`, gate on `status === "ready"` first and chunk `statements` into batches of at most `20` items (the per-call ceiling on `check`):
 
 ```javascript
-const out = [];
+const batches = [];
 for (const item of $input.all()) {
-  const { status, identified_claims = [], claim = '' } = item.json;
-  if (status !== 'ready') continue;              // not_a_claim / no_match
-  const texts = identified_claims.length ? identified_claims : (claim ? [claim] : []);
-  for (const text of texts) out.push({ json: { text } });
+  const { status, statements = [] } = item.json;
+  if (status !== 'ready' || !statements.length) continue;
+  for (let i = 0; i < statements.length; i += 20) {
+    batches.push({
+      json: {
+        batch: statements.slice(i, i + 20).map((s) => ({ statement: s.statement })),
+      },
+    });
+  }
 }
-return out;
+return batches;
 ```
 
-That emits one item per claim, so there is **nothing left to Split Out** — wire
-it straight into the next Lenz node. Do not add a Split Out after it. Two
-reasons the guard matters: a Code node must return `[{ json: … }]` (an array of
-bare strings throws "Code doesn't return items properly"), and without the
-`status`/`claim` check the empty string becomes an item, which the next node
-answers with `{ skipped: true, reason: "empty_input" }` — a processed item that
-checked nothing, which is the failure this whole section exists to prevent.
-
-Empty input returns `{ skipped: true, reason: "empty_input" }` instead of
-failing the batch, so nothing downstream sees either field — branch on `skipped`
-if the input can be blank.
+Then wire that **Code** node straight into `check` with `"items": "={{ $json.batch }}"`. Empty text inputs to Lenz return `{ skipped: true, reason: "empty_input" }` rather than throwing; guard on `skipped` if upstream text can be blank.
 
 ## Wiring patterns
 
-**The gate.** Lenz → status filter → **IF** → true continues, false routes to
-review:
+**Whole-draft gate (`reviewDraft`).** Always check `status` before `passed`:
 
 ```
-[source] → [Lenz: assess] → [IF: {{ $json.status }} equals "ok"]
-                               ├─ false → nothing checkable → its own path
-                               └─ true  → [Split Out: claims] → [IF: {{ $json.passed }}]
-                                                                   ├─ true  → continue
-                                                                   └─ false → human review
+[Upstream draft] → [Lenz: reviewDraft] → [IF: {{ $json.status }} equals "completed"]
+                                           ├─ false → timeout / failed / cancelled handling
+                                           └─ true  → [IF: {{ $json.passed }} is true]
+                                                        ├─ true  → publish / continue
+                                                        └─ false → route flagged findings (findings where is_issue === true) to your team
 ```
 
-The status filter is not optional padding. When `assess` finds nothing it
-returns `no_claim` **with no `claims` key at all**, and Split Out
-throws on a missing field — so without the first IF that item fails the whole
-execution rather than routing anywhere.
-
-**Multi-claim input (verify only).** `verify` pauses instead of guessing when
-the text contains several distinct claims: `status: "needs_input"` with
-`reason: "multi_claim"` and the claims found in `claims`. It is resolved by
-feeding the chosen claim texts into `resource: "verification"`,
-`operation: "select"` with the same `taskId`. Only add this branch if the input
-is genuinely freeform — for a single known claim it is noise.
-
-`select` and `verifyBatch` return one `status: "queued"` item per task they
-start. When they start none, they return a single
-`{ batch_id, status: "empty", partial }` item with no `task_id`, so put an IF
-on `status` before any node that reads `{{ $json.task_id }}`.
-
-**Capacity refusals.** Lenz can refuse a submit with HTTP 503 when it is at
-capacity, stating a wait of roughly 90–120 seconds. Do not solve this with
-**Retry On Fail** — its tries are spaced seconds apart, so they all land inside
-the wait and re-send the submit each time. If the workflow must survive this,
-set the Lenz node's **On Error** to *Continue (using error output)* and send the
-error output into a **Wait** node set to `{{ $json.retry_after }}` seconds — emit
-`"unit": "seconds"` explicitly, because the Wait node defaults its unit to hours
-and an omitted unit turns a 90-second wait into 90 hours — then
-loop back into the Lenz node. Only add this to unattended/scheduled workflows;
-for an interactive one, let it fail.
-
-**Rate limits are a different shape.** A refusal can also be HTTP 429 —
-`extract` is free and capped per account per day, so it is the one a busy
-workflow meets. A short rate limit sets `retry_after` and the Wait loop above
-is correct for it. A daily cap does NOT set `retry_after`: it sets
-`resets_in_seconds`, which can be most of a day, precisely so that a Wait node
-wired to `{{ $json.retry_after }}` cannot silently park the execution for
-hours.
-
-So do not wire a Wait node to `resets_in_seconds`. For a scheduled workflow the
-correct answer to a daily cap is to let the run fail and let the schedule retry
-it later. Add an error branch for it only if the user asked for one.
+**Capacity refusals (HTTP 503) and rate limits (HTTP 429).** When Lenz returns HTTP `503` (`capacity` or `upstream_unavailable`) or a short `429`, nothing is charged and the error output exposes `retry_after` in seconds. Do not rely on **Retry On Fail** (its intervals are too short). For unattended or scheduled workflows that must wait out transient capacity limits, set `onError: "continueErrorOutput"` on the Lenz node, feed the error branch into a **Wait** node with `"amount": "={{ $json.retry_after }}"` and `"unit": "seconds"` (explicitly set `"unit": "seconds"` — the Wait node defaults to hours), and loop back. Long caps (such as the `1,000`/day `extract` cap resetting at `00:00 UTC`) populate `resets_in_seconds` instead of `retry_after` — never wire a Wait node to `resets_in_seconds`.
 
 ## Workflow JSON shape
 
 ```json
 {
-  "name": "Verify before publishing",
+  "name": "Review draft before publishing",
   "nodes": [
     {
       "parameters": {},
@@ -255,97 +181,100 @@ it later. Add an error branch for it only if the user asked for one.
     },
     {
       "parameters": {
-        "resource": "claim",
-        "operation": "assess",
-        "text": "={{ $json.text }}"
+        "resource": "review",
+        "operation": "reviewDraft",
+        "draft": "={{ $json.text }}",
+        "reviewOptions": {
+          "maxChecks": 30
+        }
       },
       "id": "a2",
       "name": "Lenz",
       "type": "n8n-nodes-lenz.lenz",
-      "typeVersion": 1.1,
+      "typeVersion": 2,
       "position": [220, 0]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "completed",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "a3",
+      "name": "Completed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [440, 0]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            {
+              "id": "c2",
+              "leftValue": "={{ $json.passed }}",
+              "rightValue": "",
+              "operator": { "type": "boolean", "operation": "true", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "a4",
+      "name": "Passed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [660, -80]
     }
   ],
   "connections": {
-    "Start": { "main": [[{ "node": "Lenz", "type": "main", "index": 0 }]] }
+    "Start": { "main": [[{ "node": "Lenz", "type": "main", "index": 0 }]] },
+    "Lenz": { "main": [[{ "node": "Completed?", "type": "main", "index": 0 }]] },
+    "Completed?": {
+      "main": [
+        [{ "node": "Passed?", "type": "main", "index": 0 }],
+        []
+      ]
+    }
   }
 }
 ```
 
-- `connections` is keyed by the **node's `name`**, not its id.
-- `id` can be any string, unique within the workflow.
-- `position` is `[x, y]`; space nodes about 220px apart so the result is readable.
-- An expression goes in as a string starting with `=`, e.g. `"={{ $json.text }}"`.
-  A literal value has no `=`.
+*(Note: in a real workflow you emit, wire the unfinished/error branch of `Completed?` and both branches of `Passed?` to concrete action nodes per rule 6 below.)*
+
+- `connections` is keyed by the **node's `name`**, not its `id`.
+- `id` can be any string unique within the workflow.
+- `position` is `[x, y]`; space nodes roughly `220`px apart horizontally.
+- Expressions start with `=`, e.g. `"={{ $json.text }}"`; literal values have no leading `=`.
 
 ## Rules
 
-1. **Omit the `credentials` block.** You cannot know my credential's ID, and a
-   made-up one pastes as a broken reference. Left out, n8n shows a dropdown and
-   I pick mine in one click. Tell me to do that.
-2. **Use the exact strings in the table above.** A `type`, `resource`, or
-   `operation` value that is close but wrong pastes as a broken node with no
-   indication of which string was wrong.
-3. **Do not invent parameters.** If a parameter is not listed for that
-   operation, the node does not show it and it does nothing.
-4. **Do not add a `verify` to a high-volume loop** without telling me what it
-   will cost in time — see the table, and remember they run serially.
-5. Prefer the smallest workflow that does the job. Every node I did not ask for
-   is one I have to understand before I can trust the result. Smallest does not
-   mean unfinished — see rule 6, which outranks this one.
-6. **If the workflow produces a verdict, route on it, or it is not finished.**
-   The whole point is that a failed claim goes somewhere different from a
-   passing one. So a workflow whose last Lenz call is `assess` or `verify` ends
-   in a branch on `{{ $json.passed }}` — after a **Split Out** on `claims` for
-   `assess`, or directly for `verify` — and BOTH sides lead to a node that does
-   something. Computing a verdict and stopping, or leaving the false branch
-   empty, does the expensive part and throws the answer away.
-
-   Two limits on this rule, both of which matter more than the rule:
-
-   - **Only verdict operations emit `passed`:** `assess`, `verify`, the
-     `verifyStatus` poll, and the review and citation-check operations
-     (`reviewDraft`, `getReview`, `cancelReview`, `checkCitations`,
-     `getCitationCheck`, `cancelCitationCheck`). `reviewDraft` and
-     `checkCitations` emit it only with `waitForCompletion` on; with it off they
-     return just `status`, the ID and a `message`. `extract`, `verifyBatch`,
-     `usage`, `select`, `cancelVerification`
-     and every list or delete operation do not. Do not put an IF on `passed` after one of those — the
-     field is `undefined` and every item takes the false branch. A workflow that
-     ends in "list my verifications" is finished when it has listed them.
-   - **Check `status` BEFORE `passed`, never instead of it.** `passed` is only
-     meaningful once you know a verdict exists. `assess` returns `no_claim`
-     with no `claims` array at all, and `verify` returns
-     `needs_input`, `failed`, `cancelled` (at `typeVersion` 1.4; older nodes say `failed`
-     with `failure_class: "cancelled"`), `timeout` or `queued` whose `passed` is `null`
-     (`queued` omits it entirely); the `verifyStatus` poll answers
-     `processing` with `passed: null` while the task runs; a review or citation check that is
-     `cancelled`, `failed` or still running has `passed: null` too. Null is falsy, so branching straight on
-     `passed` reports every one of those as "the claim is false" — a provider
-     outage becomes a debunking. Gate on `status` first, route the non-verdict
-     statuses somewhere of their own, and only then branch on `passed`.
-7. **`language` is one of the codes listed under the operation tables, or `auto` on
-   four operations.** Any other value, `ES` or `es-ES` included, is an invalid
-   option on the node. Leave it out for English. `auto` answers in the language of the submitted text, and is
-   accepted by `assess`, `verify`, `extract` and `reviewDraft` only; on `extract` it means
-   the language of the text (of the page when the input is a URL), English for a text too short to tell;
-   on `reviewDraft` the language of the draft (one language for the whole review), and on `assess` with several claims one
-   language is chosen for the whole request, so name a code for a list in mixed
-   languages. Verify Batch and Check Citations need a code, not `auto`.
+1. **Omit the `credentials` block.** You cannot know my credential ID, and a placeholder ID pastes as a broken reference. Left out, n8n lets me select my credential in one click.
+2. **Use `typeVersion: 2` and the exact `type`, `resource`, `operation`, and parameter names in the generated table above.** Never emit v1-only resources or operations (`claim`, `verification`, `assess`, `verify`, `verifyBatch`, `select`, `checkCitations`), and never invent parameters (`depth` on `check`, `escalate` on `reviewDraft`, or `checkOptions`).
+3. **Respect item and budget caps.** `check` accepts at most `20` items per call; `reviewDraft` `reviewOptions.maxChecks` accepts `0` to `100` (default `30`).
+4. **Warn about serial polling latency on loops.** With `waitForCompletion: true`, items execute sequentially and each review or full fact check can run for up to minutes (ceiling `maxWaitSeconds`, default `600`). For large batches, suggest `waitForCompletion: false` with a `webhookUrl` or note the wall-clock time.
+5. **Prefer the smallest workflow that completes the job.** Do not insert `extract` ahead of `reviewDraft` when the whole draft is being checked directly.
+6. **If the workflow produces findings, route on them — and check `status` BEFORE `passed`.**
+   - Operations that emit `passed`: `reviewDraft`, `getReview`, `cancelReview`, `check`, `getCheck`, `cancelCheck` (when `waitForCompletion` is `true` on `reviewDraft` and `check`; with `waitForCompletion: false`, they return `{ status, review_id | check_id, message }` without `passed`). `extract`, `listReviews`, `exportReview`, `usage`, and `webhookSecret` never emit `passed`.
+   - Non-verdict states (`timeout`, `failed`, `cancelled`, `running`, `queued`) carry `passed: null` (or omit it), which a boolean IF evaluates as `false`. Always gate on `{{ $json.status }}` equals `"completed"` first, route non-completed runs to their own handling node, and then branch on `{{ $json.passed }}` with concrete nodes on both branches.
+7. **`language` must be one of the lowercase ISO 639-1 codes listed under the generated table, or `"auto"`.** Leave it out for English. `"auto"` is supported on `reviewDraft`, `extract`, and `check`, and answers in the language of the submitted text or page.
 
 ## Before you answer
 
-Read your own JSON back and confirm all five. If one fails, fix it rather than
-noting it:
+Read your own JSON back and confirm all five — fix any violation before outputting:
 
-1. If the last Lenz call is `assess` or `verify`: is `status` checked before
-   `passed`, and is there an **IF** on `{{ $json.passed }}` with both branches
-   leading somewhere? If it is any other operation, skip this. (rule 6)
-2. For the operations documented under "Output shapes", are you reading the
-   field names given there — `claims` for `assess`, `identified_claims` for
-   `extract` — rather than the other one's? That section is not a complete
-   field list for every operation, so a field it does not mention is not
-   forbidden; but where it does specify the shape, match it exactly.
-3. Is every `type`, `resource` and `operation` copied exactly from the table?
-4. Is the `credentials` block absent from every node?
-5. Does the JSON parse, with every `connections` entry closed?
+1. Does every Lenz node set `"type": "n8n-nodes-lenz.lenz"` and `"typeVersion": 2`, using only `check`, `extract`, `review`, or `account` operations and parameters from the generated table?
+2. If the workflow ends in `reviewDraft`, `getReview`, `check`, or `getCheck` (with `waitForCompletion` on), does an **IF** node check `status === "completed"` before branching on `passed`, with both branches wired to real nodes?
+3. Are you reading the canonical v2 output fields (`findings[]`, `unchecked[]`, `statements[]`, `passed`) rather than retired v1 shapes, and chunking `statements` to `<= 20` items if feeding `extract` into `check`?
+4. Is the `credentials` block omitted from every node?
+5. Does the JSON parse cleanly, with every `connections` target matching an existing node `name`?
