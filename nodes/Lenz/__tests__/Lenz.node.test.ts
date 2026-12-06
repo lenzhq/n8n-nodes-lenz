@@ -6242,4 +6242,428 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 		);
 		expect(pluralOut[0].json.error_description).toContain('This call costs 5 checks and you have 2 left.');
 	});
+
+	it('fillReviewOutputKeys is safe when summary is omitted or null and preserves stats, warnings, progress, and unchecked', () => {
+		const statsWithDomains = {
+			checked: 4,
+			issues: 1,
+			failed: 1,
+			unchecked: 2,
+			sources: 12,
+			domains: 7,
+		};
+		const warnings = [
+			{
+				code: 'budget_cap_reached',
+				verifier: 'fact',
+				message: 'Check budget reached; 2 statements remain unchecked.',
+			},
+			{
+				code: 'input_truncated',
+				verifier: null,
+				message: 'Input exceeded the maximum length and was truncated.',
+			},
+		];
+		const unchecked = [
+			{
+				verifier: 'fact',
+				index: 4,
+				statement: 'Deferred statement.',
+				citation: null,
+				positions: [{ start: 120, end: 139 }],
+			},
+		];
+
+		const withoutSummary: IDataObject = {
+			review_id: 'rev_no_summary',
+			status: 'completed',
+			outcome: 'issues_found',
+			progress: null,
+			stats: statsWithDomains,
+			warnings,
+			unchecked,
+			findings: [
+				{
+					index: 0,
+					verifier: 'fact',
+					statement: 'Uncheckable greeting',
+					status: 'failed',
+					verdict: null,
+					confidence: null,
+					is_issue: false,
+					rationale: null,
+					failure: {
+						code: 'no_checkable_claim',
+						detail: 'Not a checkable statement.',
+						failure_class: 'invalid_input',
+						retryable: false,
+					},
+				},
+			],
+		};
+
+		const filled = fillReviewOutputKeys(withoutSummary);
+		expect(filled).not.toHaveProperty('summary');
+		expect(filled.progress).toBeNull();
+		expect(filled.stats).toEqual(statsWithDomains);
+		expect(filled.warnings).toEqual(warnings);
+		expect(filled.unchecked).toEqual(unchecked);
+		expect(((filled.findings as IDataObject[])[0].failure as IDataObject).failure_reason).toBe('no_claim');
+
+		const withNullSummary: IDataObject = {
+			check_id: 'chk_null_summary',
+			status: 'completed',
+			outcome: 'clean',
+			summary: null,
+			progress: null,
+			stats: {
+				checked: 2,
+				issues: 0,
+				failed: 0,
+				unchecked: 0,
+				sources: 5,
+				domains: null,
+			},
+			warnings: [],
+			findings: [],
+		};
+
+		const filledNull = fillReviewOutputKeys(withNullSummary);
+		expect(filledNull.summary).toBeNull();
+		expect(filledNull.stats).toEqual({
+			checked: 2,
+			issues: 0,
+			failed: 0,
+			unchecked: 0,
+			sources: 5,
+			domains: null,
+		});
+		expect(filledNull.warnings).toEqual([]);
+	});
+
+	it('reviewDraft, getReview, and listReviews preserve progress, stats (including domains: null), and warnings untouched', async () => {
+		const runningProgress = {
+			stage: 'researching',
+			queries: ['eu ai act entry into force'],
+			domains: ['eur-lex.europa.eu'],
+			statements_found: 5,
+			citations_found: 2,
+			poll_after_seconds: 7,
+		};
+		const terminalStats = {
+			checked: 5,
+			issues: 1,
+			failed: 0,
+			unchecked: 1,
+			sources: 14,
+			domains: 8,
+		};
+		const redactedStats = {
+			checked: 3,
+			issues: 0,
+			failed: 0,
+			unchecked: 0,
+			sources: 6,
+			domains: null,
+		};
+		const warnings = [
+			{
+				code: 'budget_cap_reached',
+				verifier: 'fact',
+				message: '1 statement remains unchecked.',
+			},
+		];
+
+		const sleepMock = sleep as unknown as jest.Mock;
+		sleepMock.mockClear();
+		let pollCount = 0;
+		const draftRun = await runNode(
+			{ operation: 'reviewDraft', draft: 'Draft text with facts.', waitForCompletion: true },
+			(opts) => {
+				if (opts.method === 'POST' && opts.url === '/review') {
+					return { review_id: 'rev_psw_1', status: 'queued' };
+				}
+				if (opts.method === 'GET' && opts.url === '/reviews/rev_psw_1') {
+					pollCount += 1;
+					if (pollCount === 1) {
+						return {
+							review_id: 'rev_psw_1',
+							status: 'running',
+							outcome: null,
+							poll_after_seconds: null,
+							progress: runningProgress,
+							stats: null,
+							warnings: [],
+						};
+					}
+					return {
+						review_id: 'rev_psw_1',
+						status: 'completed',
+						outcome: 'issues_found',
+						progress: null,
+						stats: terminalStats,
+						warnings,
+						findings: [
+							{
+								index: 0,
+								verifier: 'fact',
+								statement: 'Claim A.',
+								status: 'completed',
+								verdict: 'Inaccurate',
+								confidence: 'high',
+								is_issue: true,
+							},
+						],
+					};
+				}
+				throw new Error(`Unexpected request: ${opts.method} ${opts.url}`);
+			},
+			false,
+			1,
+			{ typeVersion: 2 },
+		);
+
+		expect(sleepMock.mock.calls[0][0]).toBe(7000);
+		expect(draftRun.output[0].json).toMatchObject({
+			passed: false,
+			review_id: 'rev_psw_1',
+			status: 'completed',
+			outcome: 'issues_found',
+			progress: null,
+			stats: terminalStats,
+			warnings,
+		});
+
+		const getRunning = await runNode(
+			{ operation: 'getReview', reviewId: 'rev_psw_running' },
+			() => ({
+				review_id: 'rev_psw_running',
+				status: 'running',
+				outcome: null,
+				progress: runningProgress,
+				stats: redactedStats,
+				warnings,
+				findings: [],
+			}),
+			false,
+			1,
+			{ typeVersion: 2 },
+		);
+		expect(getRunning.output[0].json).toMatchObject({
+			passed: null,
+			review_id: 'rev_psw_running',
+			progress: runningProgress,
+			stats: redactedStats,
+			warnings,
+		});
+
+		const listed = await runNode(
+			{ operation: 'listReviews', limit: 2 },
+			() => ({
+				total: 2,
+				items: [
+					{
+						review_id: 'rev_list_1',
+						status: 'completed',
+						outcome: 'clean',
+						progress: null,
+						stats: terminalStats,
+						warnings: [],
+					},
+					{
+						review_id: 'rev_list_2',
+						status: 'completed',
+						outcome: 'issues_found',
+						progress: null,
+						stats: redactedStats,
+						warnings,
+					},
+				],
+			}),
+			false,
+			1,
+			{ typeVersion: 2 },
+		);
+		expect(listed.output.map((item) => item.json)).toEqual([
+			{
+				passed: true,
+				review_id: 'rev_list_1',
+				status: 'completed',
+				outcome: 'clean',
+				progress: null,
+				stats: terminalStats,
+				warnings: [],
+			},
+			{
+				passed: false,
+				review_id: 'rev_list_2',
+				status: 'completed',
+				outcome: 'issues_found',
+				progress: null,
+				stats: redactedStats,
+				warnings,
+			},
+		]);
+	});
+
+	it('check, getCheck, and cancelCheck preserve progress, stats (including domains: null), and warnings untouched', async () => {
+		const checkProgress = {
+			stage: 'verifying',
+			queries: ['eiffel tower height'],
+			domains: ['toureiffel.paris'],
+			statements_found: 1,
+			citations_found: 0,
+		};
+		const checkStats = {
+			checked: 1,
+			issues: 0,
+			failed: 0,
+			unchecked: 0,
+			sources: 4,
+			domains: null,
+		};
+		const checkWarnings = [
+			{
+				code: 'source_excluded',
+				verifier: 'fact',
+				message: 'Excluded source domain was skipped.',
+			},
+		];
+
+		let polls = 0;
+		const polledCheck = await runNode(
+			{
+				operation: 'check',
+				verifier: 'fact',
+				items: { item: [{ statement: 'The Eiffel Tower is 330 metres tall.' }] },
+				waitForCompletion: true,
+			},
+			(opts) => {
+				if (opts.method === 'POST' && opts.url === '/check') {
+					return { check_id: 'chk_psw_1', status: 'queued' };
+				}
+				if (opts.method === 'GET' && opts.url === '/checks/chk_psw_1') {
+					polls += 1;
+					if (polls === 1) {
+						return {
+							check_id: 'chk_psw_1',
+							status: 'running',
+							progress: checkProgress,
+							stats: null,
+							warnings: [],
+						};
+					}
+					return {
+						check_id: 'chk_psw_1',
+						verifier: 'fact',
+						status: 'completed',
+						outcome: 'clean',
+						progress: null,
+						stats: checkStats,
+						warnings: checkWarnings,
+						findings: [
+							{
+								index: 0,
+								verifier: 'fact',
+								statement: 'The Eiffel Tower is 330 metres tall.',
+								status: 'completed',
+								verdict: 'Accurate',
+								confidence: 'high',
+								is_issue: false,
+							},
+						],
+					};
+				}
+				throw new Error(`Unexpected request: ${opts.method} ${opts.url}`);
+			},
+			false,
+			1,
+			{ typeVersion: 2 },
+		);
+		expect(polledCheck.output[0].json).toMatchObject({
+			passed: true,
+			check_id: 'chk_psw_1',
+			progress: null,
+			stats: checkStats,
+			warnings: checkWarnings,
+		});
+
+		const syncCheck = await runNode(
+			{
+				operation: 'check',
+				verifier: 'math',
+				items: { item: [{ statement: '2 + 2 = 4' }] },
+				waitForCompletion: false,
+			},
+			() => ({
+				check_id: 'chk_psw_sync',
+				verifier: 'math',
+				status: 'completed',
+				outcome: 'clean',
+				progress: null,
+				stats: { checked: 1, issues: 0, failed: 0, unchecked: 0, sources: 0, domains: 0 },
+				warnings: [],
+				findings: [],
+			}),
+			false,
+			1,
+			{ typeVersion: 2 },
+		);
+		expect(syncCheck.output[0].json).toMatchObject({
+			passed: true,
+			check_id: 'chk_psw_sync',
+			progress: null,
+			stats: { checked: 1, issues: 0, failed: 0, unchecked: 0, sources: 0, domains: 0 },
+			warnings: [],
+		});
+
+		const fetchedCheck = await runNode(
+			{ operation: 'getCheck', checkId: 'chk_psw_2' },
+			() => ({
+				check_id: 'chk_psw_2',
+				verifier: 'fact',
+				status: 'running',
+				outcome: null,
+				progress: checkProgress,
+				stats: checkStats,
+				warnings: checkWarnings,
+				findings: [],
+			}),
+			false,
+			1,
+			{ typeVersion: 2 },
+		);
+		expect(fetchedCheck.output[0].json).toMatchObject({
+			passed: null,
+			check_id: 'chk_psw_2',
+			progress: checkProgress,
+			stats: checkStats,
+			warnings: checkWarnings,
+		});
+
+		const cancelledCheck = await runNode(
+			{ operation: 'cancelCheck', checkId: 'chk_psw_2' },
+			() => ({
+				check_id: 'chk_psw_2',
+				verifier: 'fact',
+				status: 'cancelled',
+				outcome: null,
+				progress: null,
+				stats: checkStats,
+				warnings: checkWarnings,
+				findings: [],
+			}),
+			false,
+			1,
+			{ typeVersion: 2 },
+		);
+		expect(cancelledCheck.output[0].json).toMatchObject({
+			passed: null,
+			check_id: 'chk_psw_2',
+			status: 'cancelled',
+			progress: null,
+			stats: checkStats,
+			warnings: checkWarnings,
+		});
+	});
 });
