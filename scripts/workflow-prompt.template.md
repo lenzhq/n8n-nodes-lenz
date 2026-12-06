@@ -114,10 +114,10 @@ With `waitForCompletion: true` (the default), both return one item per input ite
 
 *(Note: JSON wire billing keys keep the legacy `credits` name — `credits.charged`, `credits.remaining`, `credits_remaining` — while every count is in **checks**.)*
 
-Canonical `findings[].verdict` values:
+Canonical `findings[].verdict` values and `finding.is_issue` (entries in `findings[]` carry `is_issue` and `verdict`, not a per-finding `passed` field; top-level `passed` is `true` only when `status === "completed"` and `outcome === "clean"`, `false` on `"issues_found"`, `"incomplete"`, or `"unchecked"`, and `null` only while running or on `timeout`, `failed`, or `cancelled`):
 
-- **Accuracy verifiers (`fact`, `math`, `visual`, `logic`):** `"Accurate"`, `"Mostly accurate"`, `"Mixed"`, `"Mostly inaccurate"`, `"Inaccurate"`, `"No Public Record"`. (`"No Public Record"` means public sources neither confirm nor refute the statement; on a standalone fact check `isPassingVerdict` is `null`, while inside a document review it sets `is_issue: true` so uncorroborated claims are flagged before sign-off.)
-- **Citation verifier (`citation`):** `"Supported"`, `"Partly supported"`, `"Contradicted"`, `"Unsupported"`, `"Not checked"`.
+- **Accuracy verifiers (`fact`, `math`, `visual`, `logic`):** `"Accurate"`, `"Mostly accurate"` (`is_issue: false`); `"Mixed"`, `"Mostly inaccurate"`, `"Inaccurate"`, `"No Public Record"` (`is_issue: true`). `"No Public Record"` means public sources neither confirm nor refute the statement — on both `reviewDraft` and `check` it sets `is_issue: true` (`outcome: "issues_found"`, top-level `passed: false`), so inspect `finding.verdict === "No Public Record"` if you want uncorroborated statements routed separately from contradicted ones.
+- **Citation verifier (`citation`):** `"Supported"` (`is_issue: false`), `"Partly supported"` (`is_issue: false`, or `true` when reference details differ), `"Contradicted"` and `"Unsupported"` (`is_issue: true`), `"Not checked"` (`is_issue: false`, with job `outcome` `"incomplete"` or `"unchecked"` so top-level `passed` is `false`).
 - **Internal verifiers (`math`, `visual`, `logic`):** clean checks pass silently and emit no finding; every surfaced finding has `is_issue: true`.
 - **`finding.fact.coverage`:** owner-only warranty status and signed certificate metadata on qualifying Pro and Scale `fact` findings (`null` or absent otherwise; never present on `citation`, `math`, `visual`, or `logic`).
 

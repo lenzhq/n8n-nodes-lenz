@@ -92,18 +92,21 @@ Verdicts are directional, not absolute. **Confidence** (`high`, `medium`, `low`)
 
 ### Canonical `findings[].verdict` labels
 
-| Verifier | `findings[].verdict` values | `isPassingVerdict` (`passed`) |
+On node version 2, top-level `passed` summarizes the whole review or check (`true` when `status === "completed"` and `outcome === "clean"`, `false` on `"issues_found"`, `"incomplete"`, or `"unchecked"`, and `null` only while running or after `timeout`, `failed`, or `cancelled`). Individual entries in `findings[]` expose `is_issue` (`boolean`) and `verdict` rather than a per-finding `passed` field:
+
+| Verifier | `findings[].verdict` values | `finding.is_issue` |
 |---|---|---|
-| Accuracy (`fact`, `math`, `visual`, `logic`) | `Accurate`, `Mostly accurate` | `true` |
-| Accuracy (`fact`, `math`, `visual`, `logic`) | `Mixed`, `Mostly inaccurate`, `Inaccurate` | `false` |
-| Accuracy (`fact`) | `No Public Record` | `null` (`is_issue: true` inside a document review) |
-| Citation (`citation`) | `Supported` | `true` |
-| Citation (`citation`) | `Partly supported`, `Contradicted`, `Unsupported` | `false` (`Partly supported` is non-issue unless reference details differ) |
-| Citation (`citation`) | `Not checked` | `null` |
+| Accuracy (`fact`, `math`, `visual`, `logic`) | `Accurate`, `Mostly accurate` | `false` |
+| Accuracy (`fact`, `math`, `visual`, `logic`) | `Mixed`, `Mostly inaccurate`, `Inaccurate` | `true` |
+| Accuracy (`fact`) | `No Public Record` | `true` |
+| Citation (`citation`) | `Supported` | `false` |
+| Citation (`citation`) | `Partly supported` | `false` (`true` when reference details differ) |
+| Citation (`citation`) | `Contradicted`, `Unsupported` | `true` |
+| Citation (`citation`) | `Not checked` | `false` (job `outcome` is `"incomplete"` or `"unchecked"`, so top-level `passed` is `false`) |
 
 *(In the Workbench UI, `Unsupported` expands into specific labels: `Quote not found`, `Not in source`, `Details differ`, `Page not found`, and `DOI not found`.)*
 
-`No Public Record` means no public record in the evidence settles the statement — it is a completed answer, not an error and not a verdict of `Inaccurate`. On a standalone check its `passed` helper is `null`; inside **Review Draft** it sets `is_issue: true` (`outcome: "issues_found"`, `passed: false`) so an uncorroborated factual assertion does not slip past sign-off unnoticed.
+`No Public Record` means no public record in the evidence settles the statement — it is a completed answer, not an error and not a verdict of `Inaccurate`. On both **Review Draft** and **Check Statements**, a `No Public Record` finding sets `is_issue: true` (`outcome: "issues_found"`, top-level `passed: false`) so uncorroborated assertions do not slip past sign-off; inspect `finding.verdict === "No Public Record"` when looping over `findings[]` to route uncorroborated statements separately from inaccurate ones. *(Only legacy v1–1.4 `Verify (Deep)` and `Assess (Fast)` attach a per-claim `passed` where `No Public Record` maps to `null`.)*
 
 ### `finding.fact`: Sources, full report link, and warranty coverage
 
