@@ -1279,9 +1279,10 @@ function statedPollAfterMs(progress: unknown): number | undefined {
 	return Math.ceil(seconds) * 1000;
 }
 
-// A review or a citation check, as the node hands it on: the API's own body,
-// plus `passed` for an IF node — true only for a completed `clean` outcome,
-// null until there is an outcome, like Verify's.
+// A review, check, or citation check, as the node hands it on: the API's own
+// body (including `progress`, `stats`, `warnings`, `findings`, and
+// `unchecked`), plus `passed` for an IF node — true only for a completed
+// `clean` outcome, null until there is an outcome, like Verify's.
 function withPassed(job: IDataObject): IDataObject {
 	const filled = fillReviewOutputKeys(job);
 	let passed: boolean | null = null;
@@ -1306,12 +1307,15 @@ function withPassed(job: IDataObject): IDataObject {
 const nodeNoClaimWord = (code: unknown): unknown => (isNoCheckable(code) ? 'no_claim' : code);
 
 /**
- * A review or citation check as the API sends it, given the keys this node has
- * always output beside the API's own, so a workflow reading them finds them:
+ * A review, check, or citation check as the API sends it, given the keys this
+ * node has always output beside the API's own, so a workflow reading them
+ * finds them (while preserving top-level `progress`, `stats`, `warnings`,
+ * `findings`, and `unchecked` untouched):
  *
  *  - every `failure` block gets `failure_reason` (from `code`);
- *  - `summary.claim_limit_reached` (claims found >= the limit) and
- *    `summary.citation_limit_reached` (citations found > the limit);
+ *  - when `summary` is present, `summary.claim_limit_reached` (claims found >=
+ *    the limit) and `summary.citation_limit_reached` (citations found > the
+ *    limit); safely skipped when `summary` is omitted;
  *  - each claim's `assessment` gets `error_code` (from `failure`), `hint`
  *    (null) and `identified_claims` (from `more_claims`);
  *  - each claim's `verification` gets `modified_at` (see modifiedAtOf).
@@ -1335,10 +1339,10 @@ export function fillReviewOutputKeys(body: IDataObject): IDataObject {
 	};
 	fillFailures(body);
 
-	const summary = asObject(body.summary);
 	const count = (value: unknown): number | undefined =>
 		typeof value === 'number' ? value : undefined;
 	if (body.summary && typeof body.summary === 'object' && !Array.isArray(body.summary)) {
+		const summary = body.summary as IDataObject;
 		if ('claim_limit_exceeded' in summary) {
 			const found = count(summary.claims_found);
 			const limit = count(summary.claim_limit);
@@ -3810,7 +3814,10 @@ export class Lenz implements INodeType {
 				pollAfterMs: (body: IDataObject) => number | undefined;
 			// `cancelled` (by Cancel Review / Cancel Citation Check, here or in another
 			// workflow) is final too: waiting on it would only end in a false timeout.
-			} = { terminal: ['completed', 'failed', 'cancelled'], pollAfterMs: (body) => statedPollAfterMs(body) },
+			} = {
+				terminal: ['completed', 'failed', 'cancelled'],
+				pollAfterMs: (body) => statedPollAfterMs(body) ?? statedPollAfterMs(body.progress),
+			},
 		): Promise<{
 			terminal?: IDataObject;
 			lastStatus: string;
