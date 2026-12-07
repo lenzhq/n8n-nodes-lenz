@@ -1279,24 +1279,44 @@ function statedPollAfterMs(progress: unknown): number | undefined {
 	return Math.ceil(seconds) * 1000;
 }
 
+export type FindingTriage = 'fix' | 'review' | 'ok' | 'not_checked';
+export type JobResult = 'clean' | 'needs_review' | 'issues_found' | 'incomplete' | 'unchecked';
+
+export interface TriageCounts {
+	fix: number;
+	review: number;
+	ok: number;
+	not_checked: number;
+}
+
+const VALID_TRIAGE_VALUES: ReadonlySet<FindingTriage> = new Set<FindingTriage>([
+	'fix',
+	'review',
+	'ok',
+	'not_checked',
+]);
+
 // A review, check, or citation check, as the node hands it on: the API's own
-// body (including `progress`, `stats`, `warnings`, `findings`, and
+// body (including `result`, `progress`, `stats`, `warnings`, `findings`, and
 // `unchecked`), plus `passed` for an IF node — true only for a completed
-// `clean` outcome, null until there is an outcome, like Verify's.
+// `clean` result/outcome, null until there is an outcome, like Verify's.
 function withPassed(job: IDataObject): IDataObject {
 	const filled = fillReviewOutputKeys(job);
 	let passed: boolean | null = null;
 	if (filled.status === 'completed') {
-		if (typeof filled.outcome === 'string' && filled.outcome) {
+		if (typeof filled.result === 'string' && filled.result) {
+			passed = filled.result === 'clean';
+		} else if (typeof filled.outcome === 'string' && filled.outcome) {
 			passed = filled.outcome === 'clean';
 		} else if (Array.isArray(filled.findings)) {
-			passed = filled.findings.every(
-				(f) =>
-					f &&
-					typeof f === 'object' &&
-					!(f as IDataObject).is_issue &&
-					(f as IDataObject).status === 'completed',
-			);
+			passed = filled.findings.every((f) => {
+				if (!f || typeof f !== 'object') return false;
+				const row = f as IDataObject;
+				if (typeof row.triage === 'string' && row.triage) {
+					return row.triage === 'ok';
+				}
+				return !row.is_issue && row.status === 'completed';
+			});
 		}
 	}
 	return { passed, ...filled };
@@ -3014,7 +3034,40 @@ export class Lenz implements INodeType {
 					show: { operation: ['getReview'] },
 				},
 				description:
-					'Whether to return only the findings where is_issue is true, plus failures and summary',
+					'Whether to return only the findings where is_issue is true, plus failures and summary (cannot be combined with Triage Filter)',
+			},
+			{
+				displayName: 'Triage Filter',
+				name: 'triage',
+				type: 'multiOptions',
+				default: [],
+				displayOptions: {
+					show: { operation: ['getReview'] },
+				},
+				options: [
+					{
+						name: 'Fix',
+						value: 'fix',
+						description: 'Findings that need correction',
+					},
+					{
+						name: 'Not Checked',
+						value: 'not_checked',
+						description: 'Findings that could not be checked',
+					},
+					{
+						name: 'OK',
+						value: 'ok',
+						description: 'Findings that passed verification',
+					},
+					{
+						name: 'Review',
+						value: 'review',
+						description: 'Findings that need human review',
+					},
+				],
+				description:
+					'Filter returned findings by triage bucket (cannot be combined with Issues Only)',
 			},
 			{
 				displayName: 'Citation Check ID',
@@ -3681,6 +3734,7 @@ export class Lenz implements INodeType {
 			extra?: {
 				idempotent?: { operation: string; itemIndex: number };
 				qs?: IDataObject;
+				arrayFormat?: 'indices' | 'brackets' | 'repeat' | 'comma';
 				multipart?: {
 					file: { filename: string; contentType: string; content: Buffer };
 					fields: Record<string, string>;
@@ -3725,6 +3779,9 @@ export class Lenz implements INodeType {
 			}
 			if (extra?.qs !== undefined) {
 				options.qs = extra.qs;
+			}
+			if (extra?.arrayFormat !== undefined) {
+				options.arrayFormat = extra.arrayFormat;
 			}
 			if (extra?.encoding !== undefined) {
 				options.encoding = extra.encoding;
@@ -4711,12 +4768,46 @@ export class Lenz implements INodeType {
 						continue;
 					}
 					const issuesOnly = this.getNodeParameter('issuesOnly', itemIndex, false) as boolean;
+					const rawTriage = this.getNodeParameter('triage', itemIndex, []) as unknown;
+					const triageList = (
+						Array.isArray(rawTriage)
+							? rawTriage
+							: typeof rawTriage === 'string' && rawTriage.trim()
+								? [rawTriage]
+								: []
+					)
+						.map((v) => String(v).trim())
+						.filter(Boolean);
+					const uniqueTriage = Array.from(new Set(triageList));
+					const invalidTriage = uniqueTriage.filter(
+						(v) => !VALID_TRIAGE_VALUES.has(v as FindingTriage),
+					);
+					if (invalidTriage.length > 0) {
+						throw new NodeOperationError(
+							this.getNode(),
+							`Invalid Triage Filter value(s): ${invalidTriage.join(', ')}. Allowed values: fix, review, ok, not_checked`,
+							{ itemIndex },
+						);
+					}
+					if (issuesOnly && uniqueTriage.length > 0) {
+						throw new NodeOperationError(
+							this.getNode(),
+							'Cannot combine Issues Only with Triage Filter — select Triage Filter values without Issues Only',
+							{ itemIndex },
+						);
+					}
+					const getReviewExtra =
+						uniqueTriage.length > 0
+							? { qs: { triage: uniqueTriage }, arrayFormat: 'repeat' as const }
+							: issuesOnly
+								? { qs: { view: 'issues' } }
+								: undefined;
 					responseData = withPassed(
 						await lenzRequest(
 							'GET',
 							`/reviews/${encodeURIComponent(reviewId)}`,
 							undefined,
-							issuesOnly ? { qs: { view: 'issues' } } : undefined,
+							getReviewExtra,
 						),
 					);
 				} else if (operation === 'listReviews') {
