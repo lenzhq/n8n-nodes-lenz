@@ -6666,4 +6666,192 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			warnings: checkWarnings,
 		});
 	});
+
+	it('preserves result, findings[].triage, stats.triage, and stats.completed and derives passed from result / triage', async () => {
+		const triageStats = {
+			completed: 3,
+			triage: { fix: 1, review: 1, ok: 1, not_checked: 0 },
+			sources: 12,
+			domains: 5,
+		};
+		const triageFindings = [
+			{
+				index: 0,
+				verifier: 'fact',
+				statement: 'Claim A.',
+				status: 'completed',
+				verdict: 'Inaccurate',
+				confidence: 'high',
+				triage: 'fix',
+				is_issue: true,
+			},
+			{
+				index: 1,
+				verifier: 'fact',
+				statement: 'Claim B.',
+				status: 'completed',
+				verdict: 'No Public Record',
+				confidence: 'low',
+				triage: 'review',
+				is_issue: true,
+			},
+			{
+				index: 2,
+				verifier: 'fact',
+				statement: 'Claim C.',
+				status: 'completed',
+				verdict: 'Accurate',
+				confidence: 'high',
+				triage: 'ok',
+				is_issue: false,
+			},
+		];
+
+		// 1. result drives passed for every terminal result value
+		for (const [result, expectedPassed] of [
+			['clean', true],
+			['needs_review', false],
+			['issues_found', false],
+			['incomplete', false],
+			['unchecked', false],
+		] as const) {
+			const res = await runNode(
+				{ operation: 'getReview', reviewId: `rev_${result}` },
+				() => ({
+					review_id: `rev_${result}`,
+					status: 'completed',
+					result,
+					outcome: result === 'needs_review' ? 'issues_found' : result,
+					stats: triageStats,
+					findings: triageFindings,
+				}),
+				false,
+				1,
+				{ typeVersion: 2 },
+			);
+			expect(res.output[0].json).toMatchObject({
+				passed: expectedPassed,
+				result,
+				stats: triageStats,
+				findings: triageFindings,
+			});
+		}
+
+		// 2. When result and outcome are absent, passed derives from findings[].triage === 'ok'
+		const okOnly = await runNode(
+			{ operation: 'getCheck', checkId: 'chk_triage_ok' },
+			() => ({
+				check_id: 'chk_triage_ok',
+				verifier: 'fact',
+				status: 'completed',
+				result: null,
+				outcome: null,
+				stats: { completed: 1, triage: { fix: 0, review: 0, ok: 1, not_checked: 0 }, sources: 2, domains: 2 },
+				findings: [{ index: 0, verifier: 'fact', status: 'completed', triage: 'ok' }],
+			}),
+			false,
+			1,
+			{ typeVersion: 2 },
+		);
+		expect(okOnly.output[0].json.passed).toBe(true);
+
+		const reviewOnly = await runNode(
+			{ operation: 'getCheck', checkId: 'chk_triage_review' },
+			() => ({
+				check_id: 'chk_triage_review',
+				verifier: 'citation',
+				status: 'completed',
+				result: null,
+				outcome: null,
+				stats: { completed: 1, triage: { fix: 0, review: 1, ok: 0, not_checked: 0 }, sources: 1, domains: 1 },
+				findings: [{ index: 0, verifier: 'citation', status: 'completed', triage: 'review', is_issue: false }],
+			}),
+			false,
+			1,
+			{ typeVersion: 2 },
+		);
+		expect(reviewOnly.output[0].json.passed).toBe(false);
+
+		// 3. listReviews preserves result and stats.triage / stats.completed
+		const listed = await runNode(
+			{ operation: 'listReviews', returnAll: false, limit: 10 },
+			() => ({
+				items: [
+					{
+						review_id: 'rev_list_1',
+						status: 'completed',
+						result: 'needs_review',
+						outcome: 'issues_found',
+						stats: triageStats,
+					},
+				],
+				has_more: false,
+			}),
+			false,
+			1,
+			{ typeVersion: 2 },
+		);
+		expect(listed.output[0].json).toMatchObject({
+			passed: false,
+			review_id: 'rev_list_1',
+			result: 'needs_review',
+			outcome: 'issues_found',
+			stats: triageStats,
+		});
+	});
+
+	it('getReview sends repeated triage query params and rejects invalid or conflicting filter combinations', async () => {
+		const multi = await runNode(
+			{ operation: 'getReview', reviewId: 'rev_triage_1', triage: ['fix', 'review', 'fix'] },
+			() => ({
+				review_id: 'rev_triage_1',
+				status: 'completed',
+				result: 'issues_found',
+				outcome: 'issues_found',
+				findings: [],
+			}),
+			false,
+			1,
+			{ typeVersion: 2 },
+		);
+		expect(multi.calls[0].url).toBe('/reviews/rev_triage_1');
+		expect(multi.calls[0].qs).toEqual({ triage: ['fix', 'review'] });
+		expect(multi.calls[0].arrayFormat).toBe('repeat');
+
+		const singleExpr = await runNode(
+			{ operation: 'getReview', reviewId: 'rev_triage_2', triage: 'ok' },
+			() => ({
+				review_id: 'rev_triage_2',
+				status: 'completed',
+				result: 'clean',
+				outcome: 'clean',
+				findings: [],
+			}),
+			false,
+			1,
+			{ typeVersion: 2 },
+		);
+		expect(singleExpr.calls[0].qs).toEqual({ triage: ['ok'] });
+		expect(singleExpr.calls[0].arrayFormat).toBe('repeat');
+
+		await expect(
+			runNode(
+				{ operation: 'getReview', reviewId: 'rev_triage_3', issuesOnly: true, triage: ['fix'] },
+				() => ({}),
+				false,
+				1,
+				{ typeVersion: 2 },
+			),
+		).rejects.toThrow(/Cannot combine Issues Only with Triage Filter/);
+
+		await expect(
+			runNode(
+				{ operation: 'getReview', reviewId: 'rev_triage_4', triage: ['fix', 'bogus'] },
+				() => ({}),
+				false,
+				1,
+				{ typeVersion: 2 },
+			),
+		).rejects.toThrow(/Invalid Triage Filter value\(s\): bogus/);
+	});
 });

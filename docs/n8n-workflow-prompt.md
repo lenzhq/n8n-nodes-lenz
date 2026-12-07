@@ -45,7 +45,7 @@ Generated from `n8n-nodes-lenz`. Do not hand-edit.
 | `cancelReview` | Stop a running review and every check it is running. You pay only for what it delivered; the rest is refunded. A review that already finished is returned unchanged. | `reviewId`**\*** |
 | `exportReview` | Download an annotated Word document (.docx) with inline verification comments for a completed text or file review | `reviewId`**\***, `binaryPropertyName`**\*** |
 | `listReviews` | Retrieve the reviews stored in your Lenz account | `returnAll`, `limit` |
-| `getReview` | Retrieve a review by its ID | `reviewId`**\***, `issuesOnly` |
+| `getReview` | Retrieve a review by its ID | `reviewId`**\***, `issuesOnly`, `triage` |
 | `reviewDraft` | Review a whole draft, URL, or uploaded file (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm): find its statements and run the fact, citation, math, and logic checks on them (plus visual checks on .pdf and .docx files) | `inputSource`, `binaryPropertyName`**\*** *(when `inputSource: "binary"`)*, `startPage` *(when `inputSource: "binary"`)*, `endPage` *(when `inputSource: "binary"`)*, `draft`**\*** *(when `inputSource: "text"`)*, `waitForCompletion`, `reviewOptions`, `visibility`, `language`, `additionalFields` |
 
 ### `resource: "account"` — Account
@@ -126,18 +126,26 @@ Match the exact parameter structures n8n expects at `typeVersion: 2`:
 
 ### `reviewDraft` / `getReview` and `check` / `getCheck`
 
-With `waitForCompletion: true` (the default), both return one item per input item carrying `passed`, `status`, `outcome`, and `findings[]`:
+With `waitForCompletion: true` (the default), both return one item per input item carrying `passed`, `status`, `result`, `outcome`, `stats`, and `findings[]`:
 
 ```json
 {
   "passed": false,
   "status": "completed",
+  "result": "issues_found",
   "outcome": "issues_found",
+  "stats": {
+    "completed": 1,
+    "triage": { "fix": 1, "review": 0, "ok": 0, "not_checked": 0 },
+    "sources": 5,
+    "domains": 3
+  },
   "findings": [
     {
       "index": 0,
       "verifier": "fact",
       "status": "completed",
+      "triage": "fix",
       "is_issue": true,
       "statement": "...",
       "positions": [{ "start": 0, "end": 42 }],
@@ -161,7 +169,7 @@ With `waitForCompletion: true` (the default), both return one item per input ite
 
 *(Note: JSON wire billing keys keep the legacy `credits` name — `credits.charged`, `credits.remaining`, `credits_remaining` — while every count is in **checks**.)*
 
-Canonical `findings[].verdict` values and `finding.is_issue` (entries in `findings[]` carry `is_issue` and `verdict`, not a per-finding `passed` field; top-level `passed` is `true` only when `status === "completed"` and `outcome === "clean"`, `false` on `"issues_found"`, `"incomplete"`, or `"unchecked"`, and `null` only while running or on `timeout`, `failed`, or `cancelled`):
+Canonical `result`, `findings[].triage`, `findings[].verdict`, and deprecated `outcome` / `finding.is_issue` (entries in `findings[]` carry `triage` — `"fix"`, `"review"`, `"ok"`, or `"not_checked"` — alongside `verdict` and deprecated `is_issue`, not a per-finding `passed` field; top-level `passed` is `true` only when `status === "completed"` and `result === "clean"` — or `outcome === "clean"` on older payloads — `false` on `"needs_review"`, `"issues_found"`, `"incomplete"`, or `"unchecked"`, and `null` only while running or on `timeout`, `failed`, or `cancelled`):
 
 - **Accuracy verifiers (`fact`, `math`, `visual`, `logic`):** `"Accurate"`, `"Mostly accurate"` (`is_issue: false`); `"Mixed"`, `"Mostly inaccurate"`, `"Inaccurate"`, `"No Public Record"` (`is_issue: true`). `"No Public Record"` means public sources neither confirm nor refute the statement — on both `reviewDraft` and `check` it sets `is_issue: true` (`outcome: "issues_found"`, top-level `passed: false`), so inspect `finding.verdict === "No Public Record"` if you want uncorroborated statements routed separately from contradicted ones.
 - **Citation verifier (`citation`):** `"Supported"` (`is_issue: false`), `"Partly supported"` (`is_issue: false`, or `true` when reference details differ), `"Contradicted"` and `"Unsupported"` (`is_issue: true`), `"Not checked"` (`is_issue: false`, with job `outcome` `"incomplete"` or `"unchecked"` so top-level `passed` is `false`).

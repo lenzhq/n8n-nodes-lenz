@@ -53,7 +53,7 @@ describe('Review resource parameter keys (saved in 0.8.0 workflows)', () => {
 
 	it.each([
 		['reviewDraft', ['draft', 'waitForCompletion', 'reviewOptions', 'visibility', 'language', 'inputSource', 'binaryPropertyName', 'startPage', 'endPage']],
-		['getReview', ['reviewId', 'issuesOnly']],
+		['getReview', ['reviewId', 'issuesOnly', 'triage']],
 		['listReviews', ['returnAll', 'limit']],
 		['exportReview', ['reviewId', 'binaryPropertyName']],
 		['checkCitations', ['citationInput', 'citationText', 'citationPairs', 'maxCitations', 'citationOptions']],
