@@ -3038,7 +3038,7 @@ export class Lenz implements INodeType {
 						],
 						default: ['low'],
 						description:
-							'Quick-check confidence levels that get a deep check (alongside the verdicts below). Default: low.',
+							'Deprecated and ignored: the Lenz API now manages escalation automatically under the unified Max Checks budget. Upgrade this node to version 2 to configure Max Checks.',
 					},
 					{
 						displayName: 'Deep-Check Verdicts',
@@ -3058,7 +3058,7 @@ export class Lenz implements INodeType {
 						],
 						default: ['Inaccurate', 'Mostly inaccurate', 'Mixed'],
 						description:
-							'Quick-check verdicts that get a deep check. Default: Inaccurate, Mostly inaccurate, Mixed.',
+							'Deprecated and ignored: the Lenz API now manages escalation automatically under the unified Max Checks budget. Upgrade this node to version 2 to configure Max Checks.',
 					},
 					{
 						displayName: 'Depth',
@@ -3068,7 +3068,7 @@ export class Lenz implements INodeType {
 							{ name: 'Standard', value: 'standard', description: 'Every deep check runs at standard depth' },
 						],
 						default: 'standard',
-						description: 'Depth of every deep check',
+						description: 'Deprecated and ignored: the Lenz API now chooses check depth automatically under the unified Max Checks budget',
 					},
 					{
 						displayName: 'Max Citations',
@@ -3077,7 +3077,7 @@ export class Lenz implements INodeType {
 						default: 0,
 						typeOptions: { minValue: 0, maxValue: 20 },
 						description:
-							"How many of the draft's citations to check, in order: does each source say what the draft attributes to it? 1 check each. 0 (the default) skips the citation check.",
+							'Deprecated and ignored: citations now share the unified Max Checks budget (default 30) and setting 0 does not disable checks. Upgrade this node to version 2 to configure Max Checks.',
 					},
 					{
 						displayName: 'Max Deep Checks',
@@ -3085,7 +3085,8 @@ export class Lenz implements INodeType {
 						type: 'number',
 						default: 5,
 						typeOptions: { minValue: 0, maxValue: 20 },
-						description: 'At most this many claims get a deep check (no extra checks)',
+						description:
+							'Deprecated and ignored: the Lenz API now manages escalation automatically under the unified Max Checks budget. Upgrade this node to version 2 to configure Max Checks.',
 					},
 					{
 						displayName: 'Max Quick Checks',
