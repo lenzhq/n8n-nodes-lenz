@@ -3266,6 +3266,13 @@ export const canonicalOutput: Record<
     ],
     "presumed_intent": "Verify reported figures",
     "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year.",
+    "statements": [
+     {
+      "statement": "Beta fell 3% last year.",
+      "positions": null
+     }
+    ],
+    "statement": "Beta fell 3% last year.",
     "claim": "Beta fell 3% last year.",
     "identified_claims": [],
     "candidate_claims": [],
@@ -3306,6 +3313,17 @@ export const canonicalOutput: Record<
     ],
     "presumed_intent": "Verify reported figures",
     "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year.",
+    "statements": [
+     {
+      "statement": "Alpha rose 5% in 2024.",
+      "positions": null
+     },
+     {
+      "statement": "Beta fell 3% last year.",
+      "positions": null
+     }
+    ],
+    "statement": "Alpha rose 5% in 2024.",
     "claim": "Alpha rose 5% in 2024.",
     "identified_claims": [
      "Alpha rose 5% in 2024.",
@@ -3326,6 +3344,8 @@ export const canonicalOutput: Record<
     "claims": [],
     "presumed_intent": "Verify reported figures",
     "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year.",
+    "statements": [],
+    "statement": "",
     "claim": "",
     "identified_claims": [],
     "candidate_claims": [],
@@ -3352,6 +3372,17 @@ export const canonicalOutput: Record<
     ],
     "presumed_intent": "Verify reported figures",
     "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year.",
+    "statements": [
+     {
+      "statement": "Alpha rose 5% in 2024.",
+      "positions": null
+     },
+     {
+      "statement": "Beta fell 3% last year.",
+      "positions": null
+     }
+    ],
+    "statement": "Alpha rose 5% in 2024.",
     "claim": "Alpha rose 5% in 2024.",
     "identified_claims": [
      "Alpha rose 5% in 2024.",
@@ -3383,11 +3414,25 @@ export const canonicalOutput: Record<
     ],
     "presumed_intent": "Verify reported figures",
     "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year.",
+    "statements": [
+     {
+      "statement": "Alpha rose 5% in 2024.",
+      "positions": [
+       {
+        "start": 3,
+        "end": 25,
+        "text": "Alpha rose 5% in 2024."
+       }
+      ]
+     }
+    ],
+    "statement": "Alpha rose 5% in 2024.",
     "claim": "Alpha rose 5% in 2024.",
     "identified_claims": [],
     "candidate_claims": [],
     "locations": [
      {
+      "statement": "Alpha rose 5% in 2024.",
       "claim": "Alpha rose 5% in 2024.",
       "positions": [
        {
@@ -3432,6 +3477,29 @@ export const canonicalOutput: Record<
     ],
     "presumed_intent": "Verify reported figures",
     "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year.",
+    "statements": [
+     {
+      "statement": "Alpha rose 5% in 2024.",
+      "positions": [
+       {
+        "start": 0,
+        "end": 22,
+        "text": "Alpha rose 5% in 2024."
+       }
+      ]
+     },
+     {
+      "statement": "Beta fell 3% last year.",
+      "positions": [
+       {
+        "start": 23,
+        "end": 46,
+        "text": "Beta fell 3% last year."
+       }
+      ]
+     }
+    ],
+    "statement": "Alpha rose 5% in 2024.",
     "claim": "Alpha rose 5% in 2024.",
     "identified_claims": [
      "Alpha rose 5% in 2024.",
@@ -3440,6 +3508,7 @@ export const canonicalOutput: Record<
     "candidate_claims": [],
     "locations": [
      {
+      "statement": "Alpha rose 5% in 2024.",
       "claim": "Alpha rose 5% in 2024.",
       "positions": [
        {
@@ -3450,6 +3519,7 @@ export const canonicalOutput: Record<
       ]
      },
      {
+      "statement": "Beta fell 3% last year.",
       "claim": "Beta fell 3% last year.",
       "positions": [
        {
@@ -3494,6 +3564,29 @@ export const canonicalOutput: Record<
     ],
     "presumed_intent": "Verify reported figures",
     "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year.",
+    "statements": [
+     {
+      "statement": "Alpha rose 5% in 2024.",
+      "positions": [
+       {
+        "start": 0,
+        "end": 22,
+        "text": "Alpha rose 5% in 2024."
+       }
+      ]
+     },
+     {
+      "statement": "Beta fell 3% last year.",
+      "positions": [
+       {
+        "start": 23,
+        "end": 46,
+        "text": "Beta fell 3% last year."
+       }
+      ]
+     }
+    ],
+    "statement": "Alpha rose 5% in 2024.",
     "claim": "Alpha rose 5% in 2024.",
     "identified_claims": [
      "Alpha rose 5% in 2024.",
@@ -3502,6 +3595,7 @@ export const canonicalOutput: Record<
     "candidate_claims": [],
     "locations": [
      {
+      "statement": "Alpha rose 5% in 2024.",
       "claim": "Alpha rose 5% in 2024.",
       "positions": [
        {
@@ -3512,6 +3606,7 @@ export const canonicalOutput: Record<
       ]
      },
      {
+      "statement": "Beta fell 3% last year.",
       "claim": "Beta fell 3% last year.",
       "positions": [
        {
@@ -3535,6 +3630,8 @@ export const canonicalOutput: Record<
     "claims": [],
     "presumed_intent": "",
     "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year.",
+    "statements": [],
+    "statement": "",
     "claim": "",
     "identified_claims": [],
     "candidate_claims": [],
@@ -3553,6 +3650,8 @@ export const canonicalOutput: Record<
     "claims": [],
     "presumed_intent": "",
     "original_input": "What a lovely day.",
+    "statements": [],
+    "statement": "",
     "claim": "",
     "identified_claims": [],
     "candidate_claims": [],
@@ -3575,6 +3674,13 @@ export const canonicalOutput: Record<
     ],
     "presumed_intent": "Verify reported figures",
     "original_input": "Alpha rose 5% in 2024.",
+    "statements": [
+     {
+      "statement": "Alpha rose 5% in 2024.",
+      "positions": null
+     }
+    ],
+    "statement": "Alpha rose 5% in 2024.",
     "claim": "Alpha rose 5% in 2024.",
     "identified_claims": [],
     "candidate_claims": [],
@@ -3597,6 +3703,13 @@ export const canonicalOutput: Record<
     ],
     "presumed_intent": "Verify reported figures",
     "original_input": "Alpha rose 5% in 2024.",
+    "statements": [
+     {
+      "statement": "Alpha rose 5% in 2024.",
+      "positions": null
+     }
+    ],
+    "statement": "Alpha rose 5% in 2024.",
     "claim": "Alpha rose 5% in 2024.",
     "identified_claims": [],
     "candidate_claims": [],
@@ -3623,6 +3736,17 @@ export const canonicalOutput: Record<
     ],
     "presumed_intent": "Verify reported figures",
     "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year.",
+    "statements": [
+     {
+      "statement": "Alpha rose 5% in 2024.",
+      "positions": null
+     },
+     {
+      "statement": "Beta fell 3% last year.",
+      "positions": null
+     }
+    ],
+    "statement": "Alpha rose 5% in 2024.",
     "claim": "Alpha rose 5% in 2024.",
     "identified_claims": [
      "Alpha rose 5% in 2024.",
@@ -3687,11 +3811,25 @@ export const canonicalOutput: Record<
     ],
     "presumed_intent": "Verify reported figures",
     "original_input": "https://example.com/an-article",
+    "statements": [
+     {
+      "statement": "Alpha rose 5% in 2024.",
+      "positions": [
+       {
+        "start": null,
+        "end": null,
+        "text": "Alpha rose 5% in 2024."
+       }
+      ]
+     }
+    ],
+    "statement": "Alpha rose 5% in 2024.",
     "claim": "Alpha rose 5% in 2024.",
     "identified_claims": [],
     "candidate_claims": [],
     "locations": [
      {
+      "statement": "Alpha rose 5% in 2024.",
       "claim": "Alpha rose 5% in 2024.",
       "positions": [
        {
@@ -4210,9 +4348,7 @@ export const canonicalOutput: Record<
      "citation_limit_exceeded": null,
      "citation_checks": null,
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": false,
-     "citation_limit_reached": null
+     "citations_skipped": null
     },
     "credits": {
      "charged": 2
@@ -4237,10 +4373,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": null,
       "verification": null,
@@ -4260,10 +4393,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": null,
       "verification": null,
@@ -4274,7 +4404,12 @@ export const canonicalOutput: Record<
     "failure": null,
     "more_claims": [],
     "more_claim_locations": [],
-    "more_citations": []
+    "more_citations": [],
+    "result": null,
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -4328,9 +4463,7 @@ export const canonicalOutput: Record<
      "citation_limit_exceeded": null,
      "citation_checks": null,
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": false,
-     "citation_limit_reached": null
+     "citations_skipped": null
     },
     "credits": {
      "charged": 2
@@ -4402,13 +4535,7 @@ export const canonicalOutput: Record<
         "The EU AI Act took effect in 2024.",
         "It took effect in March."
        ],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": [
-        "The EU AI Act took effect in 2024.",
-        "It took effect in March."
-       ]
+       "failure": null
       },
       "escalation": {
        "matched_rules": [
@@ -4441,10 +4568,7 @@ export const canonicalOutput: Record<
         "retryable": true,
         "docs_url": "https://lenz.io/docs/errors#upstream-unavailable",
         "failure_reason": "upstream_unavailable"
-       },
-       "error_code": "upstream_unavailable",
-       "hint": null,
-       "identified_claims": []
+       }
       },
       "escalation": null,
       "verification": null,
@@ -4455,7 +4579,12 @@ export const canonicalOutput: Record<
     "failure": null,
     "more_claims": [],
     "more_claim_locations": [],
-    "more_citations": []
+    "more_citations": [],
+    "result": "incomplete",
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -4513,9 +4642,7 @@ export const canonicalOutput: Record<
       "failed": 0
      },
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": false,
-     "citation_limit_reached": false
+     "citations_skipped": null
     },
     "credits": {
      "charged": 3
@@ -4545,10 +4672,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [],
@@ -4641,7 +4765,12 @@ export const canonicalOutput: Record<
     "failure": null,
     "more_claims": [],
     "more_claim_locations": [],
-    "more_citations": []
+    "more_citations": [],
+    "result": "clean",
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -4699,9 +4828,7 @@ export const canonicalOutput: Record<
       "failed": 1
      },
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": false,
-     "citation_limit_reached": false
+     "citations_skipped": null
     },
     "credits": {
      "charged": 1
@@ -4747,10 +4874,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [],
@@ -4847,7 +4971,12 @@ export const canonicalOutput: Record<
     "failure": null,
     "more_claims": [],
     "more_claim_locations": [],
-    "more_citations": []
+    "more_citations": [],
+    "result": "incomplete",
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -4905,9 +5034,7 @@ export const canonicalOutput: Record<
       "failed": 0
      },
      "citation_issues": 1,
-     "citations_skipped": null,
-     "claim_limit_reached": false,
-     "citation_limit_reached": false
+     "citations_skipped": null
     },
     "credits": {
      "charged": 3
@@ -4959,10 +5086,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [],
@@ -5055,7 +5179,12 @@ export const canonicalOutput: Record<
     "failure": null,
     "more_claims": [],
     "more_claim_locations": [],
-    "more_citations": []
+    "more_citations": [],
+    "result": "issues_found",
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -5113,9 +5242,7 @@ export const canonicalOutput: Record<
       "failed": 0
      },
      "citation_issues": 1,
-     "citations_skipped": null,
-     "claim_limit_reached": false,
-     "citation_limit_reached": false
+     "citations_skipped": null
     },
     "credits": {
      "charged": 3
@@ -5150,7 +5277,12 @@ export const canonicalOutput: Record<
     "failure": null,
     "more_claims": [],
     "more_claim_locations": [],
-    "more_citations": []
+    "more_citations": [],
+    "result": "issues_found",
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -5208,9 +5340,7 @@ export const canonicalOutput: Record<
       "failed": 0
      },
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": false,
-     "citation_limit_reached": false
+     "citations_skipped": null
     },
     "credits": {
      "charged": 3
@@ -5240,10 +5370,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [],
@@ -5336,7 +5463,12 @@ export const canonicalOutput: Record<
     "failure": null,
     "more_claims": [],
     "more_claim_locations": [],
-    "more_citations": []
+    "more_citations": [],
+    "result": "clean",
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -5394,9 +5526,7 @@ export const canonicalOutput: Record<
       "failed": 0
      },
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": false,
-     "citation_limit_reached": true
+     "citations_skipped": null
     },
     "credits": {
      "charged": 2
@@ -5426,10 +5556,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [],
@@ -5496,7 +5623,25 @@ export const canonicalOutput: Record<
        "text": null
       }
      }
-    ]
+    ],
+    "result": "clean",
+    "warnings": [
+     {
+      "code": "limit_exceeded",
+      "verifier": "citation",
+      "message": "Citation limit reached."
+     }
+    ],
+    "unchecked": [
+     {
+      "verifier": "citation",
+      "index": 0,
+      "statement": "",
+      "citation": "a statement"
+     }
+    ],
+    "claim_limit_reached": false,
+    "citation_limit_reached": true
    }
   ],
   "threw": null,
@@ -5554,9 +5699,7 @@ export const canonicalOutput: Record<
       "failed": 0
      },
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": false,
-     "citation_limit_reached": false
+     "citations_skipped": null
     },
     "credits": {
      "charged": 2
@@ -5650,7 +5793,12 @@ export const canonicalOutput: Record<
     "failure": null,
     "more_claims": [],
     "more_claim_locations": [],
-    "more_citations": []
+    "more_citations": [],
+    "result": "clean",
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -5697,9 +5845,7 @@ export const canonicalOutput: Record<
      "citation_limit_exceeded": null,
      "citation_checks": null,
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": null,
-     "citation_limit_reached": null
+     "citations_skipped": null
     },
     "credits": {
      "charged": 0
@@ -5722,7 +5868,12 @@ export const canonicalOutput: Record<
     },
     "more_claims": null,
     "more_claim_locations": null,
-    "more_citations": null
+    "more_citations": null,
+    "result": null,
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -5776,9 +5927,7 @@ export const canonicalOutput: Record<
      "citation_limit_exceeded": null,
      "citation_checks": null,
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": false,
-     "citation_limit_reached": null
+     "citations_skipped": null
     },
     "credits": {
      "charged": 1
@@ -5808,10 +5957,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [],
@@ -5825,7 +5971,12 @@ export const canonicalOutput: Record<
     "failure": null,
     "more_claims": [],
     "more_claim_locations": [],
-    "more_citations": []
+    "more_citations": [],
+    "result": "clean",
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -5883,9 +6034,7 @@ export const canonicalOutput: Record<
       "failed": 0
      },
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": true,
-     "citation_limit_reached": false
+     "citations_skipped": null
     },
     "credits": {
      "charged": 2
@@ -5986,7 +6135,25 @@ export const canonicalOutput: Record<
       "positions": null
      }
     ],
-    "more_citations": []
+    "more_citations": [],
+    "result": "clean",
+    "warnings": [
+     {
+      "code": "limit_exceeded",
+      "verifier": "fact",
+      "message": "Statement limit reached."
+     }
+    ],
+    "unchecked": [
+     {
+      "verifier": "fact",
+      "index": 0,
+      "statement": "The EU AI Act took effect in March 2024.",
+      "citation": null
+     }
+    ],
+    "claim_limit_reached": true,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -6044,9 +6211,7 @@ export const canonicalOutput: Record<
       "failed": 0
      },
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": false,
-     "citation_limit_reached": false
+     "citations_skipped": null
     },
     "credits": {
      "charged": 3
@@ -6076,10 +6241,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [],
@@ -6172,7 +6334,12 @@ export const canonicalOutput: Record<
     "failure": null,
     "more_claims": [],
     "more_claim_locations": [],
-    "more_citations": []
+    "more_citations": [],
+    "result": "clean",
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -6230,9 +6397,7 @@ export const canonicalOutput: Record<
       "failed": 0
      },
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": false,
-     "citation_limit_reached": false
+     "citations_skipped": null
     },
     "credits": {
      "charged": 1
@@ -6262,10 +6427,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [],
@@ -6342,7 +6504,12 @@ export const canonicalOutput: Record<
     "failure": null,
     "more_claims": [],
     "more_claim_locations": [],
-    "more_citations": []
+    "more_citations": [],
+    "result": null,
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -6396,9 +6563,7 @@ export const canonicalOutput: Record<
      "citation_limit_exceeded": null,
      "citation_checks": null,
      "citation_issues": 0,
-     "citations_skipped": "switched_off",
-     "claim_limit_reached": false,
-     "citation_limit_reached": null
+     "citations_skipped": "switched_off"
     },
     "credits": {
      "charged": 1
@@ -6428,10 +6593,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [],
@@ -6445,7 +6607,18 @@ export const canonicalOutput: Record<
     "failure": null,
     "more_claims": [],
     "more_claim_locations": [],
-    "more_citations": []
+    "more_citations": [],
+    "result": "clean",
+    "warnings": [
+     {
+      "code": "switched_off",
+      "verifier": "citation",
+      "message": "Citations skipped."
+     }
+    ],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -6492,9 +6665,7 @@ export const canonicalOutput: Record<
      "citation_limit_exceeded": null,
      "citation_checks": null,
      "citation_issues": 0,
-     "citations_skipped": "url_input",
-     "claim_limit_reached": null,
-     "citation_limit_reached": null
+     "citations_skipped": "url_input"
     },
     "credits": {
      "charged": 0
@@ -6517,7 +6688,18 @@ export const canonicalOutput: Record<
     },
     "more_claims": null,
     "more_claim_locations": null,
-    "more_citations": null
+    "more_citations": null,
+    "result": null,
+    "warnings": [
+     {
+      "code": "url_input",
+      "verifier": "citation",
+      "message": "Citations skipped."
+     }
+    ],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -6571,9 +6753,7 @@ export const canonicalOutput: Record<
      "citation_limit_exceeded": null,
      "citation_checks": null,
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": false,
-     "citation_limit_reached": null
+     "citations_skipped": null
     },
     "credits": {
      "charged": 2
@@ -6603,10 +6783,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [],
@@ -6634,10 +6811,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [],
@@ -6651,7 +6825,12 @@ export const canonicalOutput: Record<
     "failure": null,
     "more_claims": [],
     "more_claim_locations": [],
-    "more_citations": []
+    "more_citations": [],
+    "result": "clean",
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -6705,9 +6884,7 @@ export const canonicalOutput: Record<
      "citation_limit_exceeded": null,
      "citation_checks": null,
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": true,
-     "citation_limit_reached": null
+     "citations_skipped": null
     },
     "credits": {
      "charged": 2
@@ -6737,10 +6914,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [],
@@ -6768,10 +6942,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [],
@@ -6785,7 +6956,18 @@ export const canonicalOutput: Record<
     "failure": null,
     "more_claims": [],
     "more_claim_locations": [],
-    "more_citations": []
+    "more_citations": [],
+    "result": "clean",
+    "warnings": [
+     {
+      "code": "limit_exceeded",
+      "verifier": "fact",
+      "message": "Statement limit reached."
+     }
+    ],
+    "unchecked": [],
+    "claim_limit_reached": true,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -6839,9 +7021,7 @@ export const canonicalOutput: Record<
      "citation_limit_exceeded": null,
      "citation_checks": null,
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": false,
-     "citation_limit_reached": null
+     "citations_skipped": null
     },
     "credits": {
      "charged": 2
@@ -6895,10 +7075,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [],
@@ -6926,10 +7103,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [
@@ -6945,7 +7119,12 @@ export const canonicalOutput: Record<
     "failure": null,
     "more_claims": [],
     "more_claim_locations": [],
-    "more_citations": []
+    "more_citations": [],
+    "result": "issues_found",
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -6999,9 +7178,7 @@ export const canonicalOutput: Record<
      "citation_limit_exceeded": null,
      "citation_checks": null,
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": false,
-     "citation_limit_reached": null
+     "citations_skipped": null
     },
     "credits": {
      "charged": 2
@@ -7031,10 +7208,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [],
@@ -7062,10 +7236,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [],
@@ -7079,7 +7250,12 @@ export const canonicalOutput: Record<
     "failure": null,
     "more_claims": [],
     "more_claim_locations": [],
-    "more_citations": []
+    "more_citations": [],
+    "result": "clean",
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -7133,9 +7309,7 @@ export const canonicalOutput: Record<
      "citation_limit_exceeded": null,
      "citation_checks": null,
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": false,
-     "citation_limit_reached": null
+     "citations_skipped": null
     },
     "credits": {
      "charged": 23
@@ -7212,10 +7386,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [
@@ -7245,8 +7416,7 @@ export const canonicalOutput: Record<
        "completed_at": "2026-09-01T10:00:00.000000+00:00",
        "verification_url": "https://lenz.io/api/v1/verifications/467bdde5",
        "url": "https://lenz.io/c/the-earth-is-round-467bdde5",
-       "failure": null,
-       "modified_at": null
+       "failure": null
       },
       "suggested_edits": null
      },
@@ -7269,10 +7439,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [
@@ -7302,8 +7469,7 @@ export const canonicalOutput: Record<
        "completed_at": "2026-09-01T10:00:00.000000+00:00",
        "verification_url": "https://lenz.io/api/v1/verifications/545628ac",
        "url": "https://lenz.io/c/the-earth-is-round-545628ac",
-       "failure": null,
-       "modified_at": null
+       "failure": null
       },
       "suggested_edits": null
      },
@@ -7326,10 +7492,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [],
@@ -7343,7 +7506,12 @@ export const canonicalOutput: Record<
     "failure": null,
     "more_claims": [],
     "more_claim_locations": [],
-    "more_citations": []
+    "more_citations": [],
+    "result": "issues_found",
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -7397,9 +7565,7 @@ export const canonicalOutput: Record<
      "citation_limit_exceeded": null,
      "citation_checks": null,
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": false,
-     "citation_limit_reached": null
+     "citations_skipped": null
     },
     "credits": {
      "charged": 13
@@ -7499,10 +7665,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [
@@ -7532,8 +7695,7 @@ export const canonicalOutput: Record<
        "completed_at": "2026-09-01T10:00:00.000000+00:00",
        "verification_url": "https://lenz.io/api/v1/verifications/467bdde5",
        "url": "https://lenz.io/c/the-earth-is-round-467bdde5",
-       "failure": null,
-       "modified_at": null
+       "failure": null
       },
       "suggested_edits": null
      },
@@ -7559,10 +7721,7 @@ export const canonicalOutput: Record<
         "retryable": true,
         "docs_url": "https://lenz.io/docs/errors#upstream-unavailable",
         "failure_reason": "upstream_unavailable"
-       },
-       "error_code": "upstream_unavailable",
-       "hint": null,
-       "identified_claims": []
+       }
       },
       "escalation": null,
       "verification": null,
@@ -7587,10 +7746,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [
@@ -7626,8 +7782,7 @@ export const canonicalOutput: Record<
         "failure_reason": "research_empty"
        },
        "status": "failed",
-       "content_status": "available",
-       "modified_at": null
+       "content_status": "available"
       },
       "suggested_edits": null
      },
@@ -7650,10 +7805,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [],
@@ -7667,7 +7819,12 @@ export const canonicalOutput: Record<
     "failure": null,
     "more_claims": [],
     "more_claim_locations": [],
-    "more_citations": []
+    "more_citations": [],
+    "result": "incomplete",
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -7721,9 +7878,7 @@ export const canonicalOutput: Record<
      "citation_limit_exceeded": null,
      "citation_checks": null,
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": false,
-     "citation_limit_reached": null
+     "citations_skipped": null
     },
     "credits": {
      "charged": 13
@@ -7806,7 +7961,12 @@ export const canonicalOutput: Record<
     "failure": null,
     "more_claims": [],
     "more_claim_locations": [],
-    "more_citations": []
+    "more_citations": [],
+    "result": "incomplete",
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -7860,9 +8020,7 @@ export const canonicalOutput: Record<
      "citation_limit_exceeded": null,
      "citation_checks": null,
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": false,
-     "citation_limit_reached": null
+     "citations_skipped": null
     },
     "credits": {
      "charged": 2
@@ -7898,10 +8056,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [],
@@ -7935,10 +8090,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [],
@@ -7952,7 +8104,12 @@ export const canonicalOutput: Record<
     "failure": null,
     "more_claims": [],
     "more_claim_locations": [],
-    "more_citations": []
+    "more_citations": [],
+    "result": "clean",
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -8006,9 +8163,7 @@ export const canonicalOutput: Record<
      "citation_limit_exceeded": null,
      "citation_checks": null,
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": false,
-     "citation_limit_reached": null
+     "citations_skipped": null
     },
     "credits": {
      "charged": 1
@@ -8038,10 +8193,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [],
@@ -8055,7 +8207,12 @@ export const canonicalOutput: Record<
     "failure": null,
     "more_claims": [],
     "more_claim_locations": [],
-    "more_citations": []
+    "more_citations": [],
+    "result": "clean",
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -8109,9 +8266,7 @@ export const canonicalOutput: Record<
      "citation_limit_exceeded": null,
      "citation_checks": null,
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": false,
-     "citation_limit_reached": null
+     "citations_skipped": null
     },
     "credits": {
      "charged": 2
@@ -8147,10 +8302,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [],
@@ -8184,10 +8336,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [],
@@ -8201,7 +8350,12 @@ export const canonicalOutput: Record<
     "failure": null,
     "more_claims": [],
     "more_claim_locations": [],
-    "more_citations": []
+    "more_citations": [],
+    "result": "clean",
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -8251,9 +8405,7 @@ export const canonicalOutput: Record<
      "citation_limit_exceeded": null,
      "citation_checks": null,
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": false,
-     "citation_limit_reached": null
+     "citations_skipped": null
     },
     "credits": {
      "charged": 1
@@ -8278,10 +8430,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": null,
       "verification": null,
@@ -8292,7 +8441,12 @@ export const canonicalOutput: Record<
     "failure": null,
     "more_claims": [],
     "more_claim_locations": [],
-    "more_citations": []
+    "more_citations": [],
+    "result": null,
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -8346,9 +8500,7 @@ export const canonicalOutput: Record<
      "citation_limit_exceeded": null,
      "citation_checks": null,
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": false,
-     "citation_limit_reached": null
+     "citations_skipped": null
     },
     "credits": {
      "charged": 0
@@ -8410,10 +8562,7 @@ export const canonicalOutput: Record<
         "retryable": true,
         "docs_url": "https://lenz.io/docs/errors#upstream-unavailable",
         "failure_reason": "upstream_unavailable"
-       },
-       "error_code": "upstream_unavailable",
-       "hint": null,
-       "identified_claims": []
+       }
       },
       "escalation": null,
       "verification": null,
@@ -8441,10 +8590,7 @@ export const canonicalOutput: Record<
         "retryable": true,
         "docs_url": "https://lenz.io/docs/errors#upstream-unavailable",
         "failure_reason": "upstream_unavailable"
-       },
-       "error_code": "upstream_unavailable",
-       "hint": null,
-       "identified_claims": []
+       }
       },
       "escalation": null,
       "verification": null,
@@ -8463,7 +8609,12 @@ export const canonicalOutput: Record<
     },
     "more_claims": [],
     "more_claim_locations": [],
-    "more_citations": []
+    "more_citations": [],
+    "result": null,
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -8510,9 +8661,7 @@ export const canonicalOutput: Record<
      "citation_limit_exceeded": null,
      "citation_checks": null,
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": null,
-     "citation_limit_reached": null
+     "citations_skipped": null
     },
     "credits": {
      "charged": 0
@@ -8535,7 +8684,12 @@ export const canonicalOutput: Record<
     },
     "more_claims": null,
     "more_claim_locations": null,
-    "more_citations": null
+    "more_citations": null,
+    "result": null,
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -8582,9 +8736,7 @@ export const canonicalOutput: Record<
      "citation_limit_exceeded": null,
      "citation_checks": null,
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": null,
-     "citation_limit_reached": null
+     "citations_skipped": null
     },
     "credits": {
      "charged": 0
@@ -8607,7 +8759,12 @@ export const canonicalOutput: Record<
     },
     "more_claims": null,
     "more_claim_locations": null,
-    "more_citations": null
+    "more_citations": null,
+    "result": null,
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -8661,9 +8818,7 @@ export const canonicalOutput: Record<
      "citation_limit_exceeded": null,
      "citation_checks": null,
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": true,
-     "citation_limit_reached": null
+     "citations_skipped": null
     },
     "credits": {
      "charged": 2
@@ -8699,10 +8854,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [],
@@ -8736,10 +8888,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [],
@@ -8766,7 +8915,25 @@ export const canonicalOutput: Record<
       ]
      }
     ],
-    "more_citations": []
+    "more_citations": [],
+    "result": "clean",
+    "warnings": [
+     {
+      "code": "limit_exceeded",
+      "verifier": "fact",
+      "message": "Statement limit reached."
+     }
+    ],
+    "unchecked": [
+     {
+      "verifier": "fact",
+      "index": 0,
+      "statement": "The Eiffel Tower is in Berlin.",
+      "citation": null
+     }
+    ],
+    "claim_limit_reached": true,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -8820,9 +8987,7 @@ export const canonicalOutput: Record<
      "citation_limit_exceeded": null,
      "citation_checks": null,
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": false,
-     "citation_limit_reached": null
+     "citations_skipped": null
     },
     "credits": {
      "charged": 11
@@ -8876,10 +9041,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [
@@ -8909,8 +9071,7 @@ export const canonicalOutput: Record<
        "completed_at": "2026-09-01T10:00:00.000000+00:00",
        "verification_url": "https://lenz.io/api/v1/verifications/467bdde5",
        "url": "https://lenz.io/c/the-earth-is-round-467bdde5",
-       "failure": null,
-       "modified_at": null
+       "failure": null
       },
       "suggested_edits": null
      }
@@ -8919,7 +9080,12 @@ export const canonicalOutput: Record<
     "failure": null,
     "more_claims": [],
     "more_claim_locations": [],
-    "more_citations": []
+    "more_citations": [],
+    "result": "issues_found",
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -8973,9 +9139,7 @@ export const canonicalOutput: Record<
      "citation_limit_exceeded": null,
      "citation_checks": null,
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": false,
-     "citation_limit_reached": null
+     "citations_skipped": null
     },
     "credits": {
      "charged": 11
@@ -9029,10 +9193,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [
@@ -9062,8 +9223,7 @@ export const canonicalOutput: Record<
        "completed_at": "2026-09-01T10:00:00.000000+00:00",
        "verification_url": "https://lenz.io/api/v1/verifications/467bdde5",
        "url": "https://lenz.io/c/the-earth-is-round-467bdde5",
-       "failure": null,
-       "modified_at": null
+       "failure": null
       },
       "suggested_edits": null
      }
@@ -9072,7 +9232,12 @@ export const canonicalOutput: Record<
     "failure": null,
     "more_claims": [],
     "more_claim_locations": [],
-    "more_citations": []
+    "more_citations": [],
+    "result": "issues_found",
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -9124,9 +9289,7 @@ export const canonicalOutput: Record<
      "citation_limit_exceeded": null,
      "citation_checks": null,
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": false,
-     "citation_limit_reached": null
+     "citations_skipped": null
     },
     "credits": {
      "charged": 1
@@ -9156,10 +9319,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [],
@@ -9173,7 +9333,12 @@ export const canonicalOutput: Record<
     "failure": null,
     "more_claims": [],
     "more_claim_locations": [],
-    "more_citations": []
+    "more_citations": [],
+    "result": "clean",
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -9220,9 +9385,7 @@ export const canonicalOutput: Record<
      "citation_limit_exceeded": null,
      "citation_checks": null,
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": null,
-     "citation_limit_reached": null
+     "citations_skipped": null
     },
     "credits": {
      "charged": 0
@@ -9237,7 +9400,12 @@ export const canonicalOutput: Record<
     "failure": null,
     "more_claims": null,
     "more_claim_locations": null,
-    "more_citations": null
+    "more_citations": null,
+    "result": null,
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -9291,9 +9459,7 @@ export const canonicalOutput: Record<
      "citation_limit_exceeded": null,
      "citation_checks": null,
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": false,
-     "citation_limit_reached": null
+     "citations_skipped": null
     },
     "credits": {
      "charged": 12
@@ -9390,10 +9556,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [
@@ -9423,8 +9586,7 @@ export const canonicalOutput: Record<
        "completed_at": "2026-09-01T10:00:00.000000+00:00",
        "verification_url": "https://lenz.io/api/v1/verifications/0f67b4fc",
        "url": "https://lenz.io/c/the-earth-is-round-0f67b4fc",
-       "failure": null,
-       "modified_at": null
+       "failure": null
       },
       "suggested_edits": {
        "status": "completed",
@@ -9464,10 +9626,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [
@@ -9495,8 +9654,7 @@ export const canonicalOutput: Record<
        "completed_at": null,
        "verification_url": null,
        "url": null,
-       "failure": null,
-       "modified_at": null
+       "failure": null
       },
       "suggested_edits": {
        "status": "pending",
@@ -9508,7 +9666,12 @@ export const canonicalOutput: Record<
     "failure": null,
     "more_claims": [],
     "more_claim_locations": [],
-    "more_citations": []
+    "more_citations": [],
+    "result": null,
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -9562,9 +9725,7 @@ export const canonicalOutput: Record<
      "citation_limit_exceeded": null,
      "citation_checks": null,
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": false,
-     "citation_limit_reached": null
+     "citations_skipped": null
     },
     "credits": {
      "charged": 12
@@ -9638,7 +9799,12 @@ export const canonicalOutput: Record<
     "failure": null,
     "more_claims": [],
     "more_claim_locations": [],
-    "more_citations": []
+    "more_citations": [],
+    "result": null,
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -9692,9 +9858,7 @@ export const canonicalOutput: Record<
      "citation_limit_exceeded": null,
      "citation_checks": null,
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": false,
-     "citation_limit_reached": null
+     "citations_skipped": null
     },
     "credits": {
      "charged": 1
@@ -9730,10 +9894,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [],
@@ -9747,7 +9908,12 @@ export const canonicalOutput: Record<
     "failure": null,
     "more_claims": [],
     "more_claim_locations": [],
-    "more_citations": []
+    "more_citations": [],
+    "result": "clean",
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,
@@ -9801,9 +9967,7 @@ export const canonicalOutput: Record<
      "citation_limit_exceeded": null,
      "citation_checks": null,
      "citation_issues": 0,
-     "citations_skipped": null,
-     "claim_limit_reached": false,
-     "citation_limit_reached": null
+     "citations_skipped": null
     },
     "credits": {
      "charged": 2
@@ -9857,10 +10021,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [
@@ -9888,8 +10049,7 @@ export const canonicalOutput: Record<
        "completed_at": null,
        "verification_url": null,
        "url": null,
-       "failure": null,
-       "modified_at": null
+       "failure": null
       },
       "suggested_edits": null
      },
@@ -9912,10 +10072,7 @@ export const canonicalOutput: Record<
        "dissent": null,
        "suggested_rewrite": null,
        "more_claims": [],
-       "failure": null,
-       "error_code": null,
-       "hint": null,
-       "identified_claims": []
+       "failure": null
       },
       "escalation": {
        "matched_rules": [],
@@ -9929,7 +10086,12 @@ export const canonicalOutput: Record<
     "failure": null,
     "more_claims": [],
     "more_claim_locations": [],
-    "more_citations": []
+    "more_citations": [],
+    "result": null,
+    "warnings": [],
+    "unchecked": [],
+    "claim_limit_reached": false,
+    "citation_limit_reached": false
    }
   ],
   "threw": null,

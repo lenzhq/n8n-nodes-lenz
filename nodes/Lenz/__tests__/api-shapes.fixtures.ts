@@ -447,6 +447,7 @@ export const shapes: Record<string, any> = {
   "review_id": "ee80cff5",
   "view": "full",
   "status": "completed",
+  "result": "clean",
   "outcome": "clean",
   "created_at": "2026-09-01T10:00:00.000000Z",
   "completed_at": "2026-09-01T10:00:00.000000Z",

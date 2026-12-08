@@ -1296,30 +1296,67 @@ const VALID_TRIAGE_VALUES: ReadonlySet<FindingTriage> = new Set<FindingTriage>([
 	'not_checked',
 ]);
 
-// A review, check, or citation check, as the node hands it on: the API's own
-// body (including `result`, `progress`, `stats`, `warnings`, `findings`, and
-// `unchecked`), plus `passed` for an IF node — true only for a completed
-// `clean` result/outcome, null until there is an outcome, like Verify's.
+// A review or check as the node hands it on: the API's own canonical body
+// (`result`, `progress`, `stats`, `warnings`, `findings`, and `unchecked`),
+// plus `passed` for an IF node — true ONLY for a completed `clean` result,
+// null until terminal, like Verify's. Reads only canonical fields (`result`,
+// `triage`); never reads deprecated `outcome` or `is_issue`.
 function withPassed(job: IDataObject): IDataObject {
 	const filled = fillReviewOutputKeys(job);
 	let passed: boolean | null = null;
 	if (filled.status === 'completed') {
 		if (typeof filled.result === 'string' && filled.result) {
 			passed = filled.result === 'clean';
-		} else if (typeof filled.outcome === 'string' && filled.outcome) {
-			passed = filled.outcome === 'clean';
 		} else if (Array.isArray(filled.findings)) {
 			passed = filled.findings.every((f) => {
 				if (!f || typeof f !== 'object') return false;
 				const row = f as IDataObject;
-				if (typeof row.triage === 'string' && row.triage) {
-					return row.triage === 'ok';
-				}
-				return !row.is_issue && row.status === 'completed';
+				return row.triage === 'ok';
 			});
 		}
 	}
 	return { passed, ...filled };
+}
+
+// Legacy /citecheck helper (checkCitations / getCitationCheck / cancelCitationCheck).
+// /citecheck is a legacy endpoint that returns `outcome` and `summary.citation_limit_exceeded`
+// rather than canonical `result` / `warnings` / `unchecked`.
+function withLegacyCitecheckPassed(job: IDataObject): IDataObject {
+	const fillFailures = (node: unknown): void => {
+		if (Array.isArray(node)) {
+			node.forEach(fillFailures);
+			return;
+		}
+		if (!node || typeof node !== 'object') return;
+		const obj = node as IDataObject;
+		const failure = obj.failure;
+		if (failure && typeof failure === 'object' && !Array.isArray(failure)) {
+			const block = failure as IDataObject;
+			if (typeof block.code === 'string') {
+				block.failure_reason = nodeNoClaimWord(block.code) as string;
+			}
+		}
+		Object.values(obj).forEach(fillFailures);
+	};
+	fillFailures(job);
+	const count = (value: unknown): number | undefined =>
+		typeof value === 'number' ? value : undefined;
+	if (job.summary && typeof job.summary === 'object' && !Array.isArray(job.summary)) {
+		const summary = job.summary as IDataObject;
+		if ('citation_limit_exceeded' in summary) {
+			const found = count(summary.citations_found);
+			const limit = count(summary.citation_limit);
+			summary.citation_limit_reached =
+				found !== undefined && limit !== undefined
+					? found > limit
+					: (summary.citation_limit_exceeded as boolean | null);
+		}
+	}
+	const passed: boolean | null =
+		job.status === 'completed' && typeof job.outcome === 'string' && job.outcome
+			? job.outcome === 'clean'
+			: null;
+	return { passed, ...job };
 }
 
 // This node's word, on reviews and citation checks, for the API's
@@ -1327,18 +1364,17 @@ function withPassed(job: IDataObject): IDataObject {
 const nodeNoClaimWord = (code: unknown): unknown => (isNoCheckable(code) ? 'no_claim' : code);
 
 /**
- * A review, check, or citation check as the API sends it, given the keys this
- * node has always output beside the API's own, so a workflow reading them
- * finds them (while preserving top-level `progress`, `stats`, `warnings`,
- * `findings`, and `unchecked` untouched):
+ * A review or check as the API sends it, given the compat keys this node
+ * outputs beside the API's own, computed strictly from canonical fields
+ * (`failure.code`, `warnings`, `unchecked`):
  *
  *  - every `failure` block gets `failure_reason` (from `code`);
- *  - when `summary` is present, `summary.claim_limit_reached` (claims found >=
- *    the limit) and `summary.citation_limit_reached` (citations found > the
- *    limit); safely skipped when `summary` is omitted;
- *  - each claim's `assessment` gets `error_code` (from `failure`), `hint`
- *    (null) and `identified_claims` (from `more_claims`);
- *  - each claim's `verification` gets `modified_at` (see modifiedAtOf).
+ *  - `claim_limit_reached` and `citation_limit_reached` computed from
+ *    canonical `warnings` (`code === 'limit_exceeded'` + `verifier`) and
+ *    `unchecked` (`verifier === 'fact' | 'citation'`).
+ *
+ * Never reads deprecated `summary`, `claims`, `more_claims`, `outcome`,
+ * `citation_issues`, or `is_issue`.
  */
 export function fillReviewOutputKeys(body: IDataObject): IDataObject {
 	const fillFailures = (node: unknown): void => {
@@ -1359,62 +1395,25 @@ export function fillReviewOutputKeys(body: IDataObject): IDataObject {
 	};
 	fillFailures(body);
 
-	const count = (value: unknown): number | undefined =>
-		typeof value === 'number' ? value : undefined;
-	if (body.summary && typeof body.summary === 'object' && !Array.isArray(body.summary)) {
-		const summary = body.summary as IDataObject;
-		if ('claim_limit_exceeded' in summary) {
-			const found = count(summary.claims_found);
-			const limit = count(summary.claim_limit);
-			summary.claim_limit_reached =
-				found !== undefined && limit !== undefined
-					? found >= limit
-					: (summary.claim_limit_exceeded as boolean | null);
-		} else if (
-			summary.verifiers &&
-			typeof summary.verifiers === 'object' &&
-			!('claim_limit_reached' in summary)
-		) {
-			summary.claim_limit_reached = Boolean(summary.unchecked_statements);
-		}
-		if ('citation_limit_exceeded' in summary) {
-			const found = count(summary.citations_found);
-			const limit = count(summary.citation_limit);
-			summary.citation_limit_reached =
-				found !== undefined && limit !== undefined
-					? found > limit
-					: (summary.citation_limit_exceeded as boolean | null);
-		} else if (
-			summary.verifiers &&
-			typeof summary.verifiers === 'object' &&
-			!('citation_limit_reached' in summary)
-		) {
-			summary.citation_limit_reached = Boolean(summary.unchecked_citations);
-		}
-	}
-
-	if (Array.isArray(body.claims)) {
-		for (const entry of body.claims) {
-			const claim = asObject(entry);
-			const assessment = claim.assessment;
-			if (assessment && typeof assessment === 'object' && !Array.isArray(assessment)) {
-				const row = assessment as IDataObject;
-				const failure = asObject(row.failure);
-				row.error_code = typeof failure.code === 'string' ? (nodeNoClaimWord(failure.code) as string) : null;
-				// A review row's own hint, which the API no longer sends: Lenz
-				// stores none for the rows a review checks (a failed row's hint
-				// is its failure block's, which stays where it is).
-				row.hint = null;
-				row.identified_claims = (row.more_claims as IDataObject[] | undefined) ?? [];
-			}
-			const verification = claim.verification;
-			if (verification && typeof verification === 'object' && !Array.isArray(verification)) {
-				const record = verification as IDataObject;
-				if ('completed_at' in record) {
-					record.modified_at = modifiedAtOf(record);
-				}
-			}
-		}
+	const warnings = Array.isArray(body.warnings) ? (body.warnings as IDataObject[]) : [];
+	const unchecked = Array.isArray(body.unchecked) ? (body.unchecked as IDataObject[]) : [];
+	if ('review_id' in body) {
+		body.claim_limit_reached =
+			warnings.some(
+				(w) =>
+					w &&
+					typeof w === 'object' &&
+					w.code === 'limit_exceeded' &&
+					(w.verifier === 'fact' || w.verifier === null || w.verifier === undefined),
+			) || unchecked.some((u) => u && typeof u === 'object' && u.verifier === 'fact');
+		body.citation_limit_reached =
+			warnings.some(
+				(w) =>
+					w &&
+					typeof w === 'object' &&
+					w.code === 'limit_exceeded' &&
+					w.verifier === 'citation',
+			) || unchecked.some((u) => u && typeof u === 'object' && u.verifier === 'citation');
 	}
 	return body;
 }
@@ -1460,27 +1459,18 @@ function shiftPositions(claims: unknown, by: number): void {
  * returned [] for that answer before 0.9.0. Null still means "not located".
  */
 export function fillExtractOutputKeys(body: IDataObject, located = false): void {
-	const hasStatements = Array.isArray(body.statements);
-	const rawList = hasStatements
-		? (body.statements as unknown[])
-		: Array.isArray(body.claims)
-			? (body.claims as unknown[])
-			: null;
-	if (!rawList) return;
+	if (!Array.isArray(body.statements)) return;
+	const rawList = body.statements as unknown[];
 	const items = rawList
 		.filter((entry) => entry && typeof entry === 'object')
 		.map((entry) => asObject(entry));
-	const texts = items.map((s) => asText(s.statement ?? s.claim));
+	const texts = items.map((s) => asText(s.statement));
 	if (body.status === 'no_checkable_claim') body.status = 'not_a_claim';
-	if (hasStatements) {
-		body.statement = texts[0] ?? '';
-		if (!Array.isArray(body.claims)) {
-			body.claims = items.map((s, i) => ({
-				claim: texts[i],
-				...(s.positions !== undefined ? { positions: s.positions } : {}),
-			}));
-		}
-	}
+	body.statement = texts[0] ?? '';
+	body.claims = items.map((s, i) => ({
+		claim: texts[i],
+		...(s.positions !== undefined ? { positions: s.positions } : {}),
+	}));
 	body.claim = texts[0] ?? '';
 	body.identified_claims = texts.length > 1 ? texts : [];
 	body.candidate_claims = [];
@@ -1489,11 +1479,7 @@ export function fillExtractOutputKeys(body: IDataObject, located = false): void 
 	} else {
 		body.locations =
 			items.length && items.every((c) => Array.isArray(c.positions))
-				? items.map((c, i) =>
-						hasStatements
-							? { statement: texts[i], claim: texts[i], positions: c.positions }
-							: { claim: texts[i], positions: c.positions },
-					)
+				? items.map((c, i) => ({ statement: texts[i], claim: texts[i], positions: c.positions }))
 				: null;
 	}
 }
@@ -1845,79 +1831,14 @@ export function errorBodyAsNodeReads(
 	return out;
 }
 
-const LEGACY_VERDICT_MAP: Record<string, string> = {
-	True: 'Accurate',
-	'Mostly True': 'Mostly accurate',
-	'Mostly False': 'Mostly inaccurate',
-	False: 'Inaccurate',
-};
-
-// The review policy (`escalate`) from the node's Options, sending only what
-// the user set: an omitted key takes the API's own default.
-function reviewPolicy(
-	options: IDataObject,
-	fail: (message: string) => never,
-): IDataObject | undefined {
-	const policy: IDataObject = {};
-	// A multi-select arrives as an array; an expression may hand over a string,
-	// so "False, Mixed" is read as a list rather than silently dropped.
-	// An empty SELECTION ([]) is a valid policy, and a deliberate one:
-	// verdicts [] with confidence ['low'] deep-checks only by confidence. An
-	// expression that resolves to nothing ('' or null) is not: it reads like a
-	// missing field, and sending [] would silently switch deep checks off.
-	// Only an option never added (undefined) takes the API's default.
-	const list = (raw: unknown, label: string): string[] | undefined => {
-		if (raw === undefined) return undefined;
-		if (raw === null || raw === '') fail(`${label} resolved to an empty value`);
-		const items = Array.isArray(raw) ? raw : String(raw).split(',');
-		// null / undefined entries first: String() would turn them into
-		// 'null' / 'undefined', which survive the blank check.
-		const cleaned = items
-			.filter((v) => v !== null && v !== undefined)
-			.map((v) => String(v).trim())
-			.filter(Boolean);
-		// ' ' or ',' from an expression is as empty as '': only a real selection
-		// may be empty.
-		// A deliberate empty selection is []; a non-empty list that cleans to
-		// nothing (['', ' ']) can only come from an expression.
-		if (!cleaned.length && (!Array.isArray(raw) || raw.length > 0)) {
-			fail(`${label} resolved to an empty value`);
-		}
-		return cleaned;
-	};
-	// An empty or non-numeric expression is refused, never sent as null: the
-	// API would read null as "use the default", and the default for deep checks
-	// is 5, about 50 credits, where the user may have meant 0.
-	const count = (raw: unknown, label: string, min: number, max: number): number | undefined => {
-		if (raw === undefined) return undefined;
-		const n = Number(raw);
-		if (raw === '' || raw === null || !Number.isInteger(n) || n < min || n > max) {
-			fail(`${label} must be a whole number from ${min} to ${max}`);
-		}
-		return n;
-	};
-	const verdicts = list(options.verdicts, 'Deep-Check Verdicts');
-	if (verdicts) {
-		policy.verdicts = verdicts.map((v) => LEGACY_VERDICT_MAP[v] ?? v);
-	}
-	const confidence = list(options.confidence, 'Deep-Check Confidence');
-	if (confidence) policy.confidence = confidence;
-	const maxAssessments = count(options.maxAssessments, 'Max Quick Checks', 0, 100);
-	if (maxAssessments !== undefined) policy.max_assessments = maxAssessments;
-	const maxVerifications = count(options.maxVerifications, 'Max Deep Checks', 0, 20);
-	if (maxVerifications !== undefined) policy.max_verifications = maxVerifications;
-	if (typeof options.depth === 'string' && options.depth) policy.depth = options.depth;
-	const maxCitations = count(options.maxCitations, 'Max Citations', 0, 20);
-	if (maxCitations !== undefined) policy.max_citations = maxCitations;
-	if (options.suggestEdits !== undefined) policy.suggest_edits = Boolean(options.suggestEdits);
-	return Object.keys(policy).length ? policy : undefined;
-}
-
-// The review budget on node version 2: top-level `max_checks` (always sent,
-// see REVIEW_MAX_CHECKS_DEFAULT) and `suggest_edits` when set. No `escalate`:
-// the API deprecates it and decides escalation itself.
+// The canonical review budget: top-level `max_checks` (always sent, default
+// REVIEW_MAX_CHECKS_DEFAULT) and `suggest_edits` when set. Never sends
+// deprecated `escalate` or `max_citations`. Saved v1..1.4 nodes carrying
+// legacy `maxCitations: 0` are NOT mapped to `max_checks: 0` (which would
+// disable fact checks too).
 function reviewBudget(options: IDataObject, fail: (message: string) => never): IDataObject {
-	const raw = options.maxChecks;
+	const raw = options.maxChecks !== undefined ? options.maxChecks : options.maxAssessments;
+	const label = options.maxChecks !== undefined ? 'Max Checks' : 'Max Quick Checks';
 	const budget: IDataObject = {};
 	if (raw === undefined) {
 		budget.max_checks = REVIEW_MAX_CHECKS_DEFAULT;
@@ -1926,7 +1847,7 @@ function reviewBudget(options: IDataObject, fail: (message: string) => never): I
 		// user may have meant 0.
 		const n = Number(raw);
 		if (raw === '' || raw === null || !Number.isInteger(n) || n < 0 || n > 100) {
-			fail('Max Checks must be a whole number from 0 to 100');
+			fail(`${label} must be a whole number from 0 to 100`);
 		}
 		budget.max_checks = n;
 	}
@@ -2176,7 +2097,7 @@ export class Lenz implements INodeType {
 					{
 						name: 'Assess (Fast)',
 						value: 'assess',
-						description: 'Fast multi-model verdict (~15s), one entry per claim found in the text',
+						description: 'Deprecated: use Check Statements instead. Fast multi-model verdict (~15s), one entry per claim found in the text.',
 						action: 'Quickly assess text for factual claims',
 					},
 					{
@@ -2189,7 +2110,7 @@ export class Lenz implements INodeType {
 					{
 						name: 'Verify (Deep)',
 						value: 'verify',
-						description: 'Multi-model pipeline with sourced citations (~90s). Reserve for high-stakes claims.',
+						description: 'Deprecated: use Check Statements instead. Multi-model pipeline with sourced citations (~90s). Reserve for high-stakes claims.',
 						action: 'Deeply verify a claim',
 					},
 				],
@@ -2208,7 +2129,7 @@ export class Lenz implements INodeType {
 						name: 'Cancel Citation Check',
 						value: 'cancelCitationCheck',
 						description:
-							'Stop a running citation check. You pay only for the citations it checked; the rest is refunded. A check that already finished is returned unchanged.',
+							'Deprecated: use Cancel Check instead. Stop a running citation check. You pay only for the citations it checked; the rest is refunded. A check that already finished is returned unchanged.',
 						action: 'Cancel a citation check',
 					},
 					{
@@ -2222,7 +2143,7 @@ export class Lenz implements INodeType {
 						name: 'Check Citations',
 						value: 'checkCitations',
 						description:
-							'Check whether each cited source says what the text says it does: the links and DOIs in a text, or statement-source pairs you list. 1 check per citation checked.',
+							'Deprecated: use Check Statements (Citation verifier) or Review Draft instead. Check whether each cited source says what the text says it does: the links and DOIs in a text, or statement-source pairs you list. 1 check per citation checked.',
 						action: 'Check citations',
 					},
 					{
@@ -2235,7 +2156,7 @@ export class Lenz implements INodeType {
 					{
 						name: 'Get Citation Check',
 						value: 'getCitationCheck',
-						description: 'Retrieve a citation check by its ID',
+						description: 'Deprecated: use Get Check instead. Retrieve a citation check by its ID.',
 						action: 'Get a citation check',
 					},
 					{
@@ -2273,49 +2194,49 @@ export class Lenz implements INodeType {
 						name: 'Cancel',
 						value: 'cancelVerification',
 						description:
-							'Stop a submitted verification task that has not finished. A cancelled run is not charged; one that finished first is left as it is.',
+							'Deprecated: use Cancel Check instead. Stop a submitted verification task that has not finished. A cancelled run is not charged; one that finished first is left as it is.',
 						action: 'Cancel a verification task',
 					},
 					{
 						name: 'Delete',
 						value: 'deleteVerification',
-						description: 'Permanently delete a stored verification',
+						description: 'Deprecated: permanently delete a stored verification',
 						action: 'Delete a stored verification',
 					},
 					{
 						name: 'Get',
 						value: 'getVerification',
-						description: 'Retrieve a stored verification report by its ID',
+						description: 'Deprecated: use Get Check instead. Retrieve a stored verification report by its ID.',
 						action: 'Get a stored verification',
 					},
 					{
 						name: 'Get Many',
 						value: 'listVerifications',
-						description: 'Retrieve the verifications stored in your Lenz account',
+						description: 'Deprecated: use Get Many Reviews instead. Retrieve the verifications stored in your Lenz account.',
 						action: 'Get many verifications',
 					},
 					{
 						name: 'Get Status',
 						value: 'verifyStatus',
-						description: 'Poll a submitted verification task by its task ID',
+						description: 'Deprecated: use Get Check instead. Poll a submitted verification task by its task ID.',
 						action: 'Get the status of a verification task',
 					},
 					{
 						name: 'List Related',
 						value: 'listRelated',
-						description: 'Retrieve public verifications semantically related to a given one',
+						description: 'Deprecated: retrieve public verifications semantically related to a given one',
 						action: 'List related verifications',
 					},
 					{
 						name: 'Select Claims',
 						value: 'select',
-						description: 'Resolve a needs-input interrupt by picking which offered claims to verify',
+						description: 'Deprecated: resolve a needs-input interrupt by picking which offered claims to verify',
 						action: 'Select claims for a paused verification',
 					},
 					{
 						name: 'Submit Batch',
 						value: 'verifyBatch',
-						description: 'Submit up to 20 claims for deep verification at once, without waiting',
+						description: 'Deprecated: use Check Statements instead. Submit up to 20 claims for deep verification at once, without waiting.',
 						action: 'Submit a batch of claims for verification',
 					},
 				],
@@ -2361,7 +2282,7 @@ export class Lenz implements INodeType {
 					{
 						name: 'Assess (Fast)',
 						value: 'assess',
-						description: 'Fast multi-model verdict (~15s), one entry per claim found in the text',
+						description: 'Deprecated: use Check Statements instead. Fast multi-model verdict (~15s), one entry per claim found in the text.',
 						action: 'Quickly assess text for factual claims',
 					},
 					{
@@ -2380,7 +2301,7 @@ export class Lenz implements INodeType {
 					{
 						name: 'Verify (Deep)',
 						value: 'verify',
-						description: 'Multi-model pipeline with sourced citations (~90s). Reserve for high-stakes claims.',
+						description: 'Deprecated: use Check Statements instead. Multi-model pipeline with sourced citations (~90s). Reserve for high-stakes claims.',
 						action: 'Deeply verify a claim',
 					},
 				],
@@ -3117,7 +3038,7 @@ export class Lenz implements INodeType {
 						],
 						default: ['low'],
 						description:
-							'Quick-check confidence levels that get a deep check (alongside the verdicts below). Default: low.',
+							'Deprecated and ignored: the Lenz API now manages escalation automatically under the unified Max Checks budget. Upgrade this node to version 2 to configure Max Checks.',
 					},
 					{
 						displayName: 'Deep-Check Verdicts',
@@ -3137,7 +3058,7 @@ export class Lenz implements INodeType {
 						],
 						default: ['Inaccurate', 'Mostly inaccurate', 'Mixed'],
 						description:
-							'Quick-check verdicts that get a deep check. Default: Inaccurate, Mostly inaccurate, Mixed.',
+							'Deprecated and ignored: the Lenz API now manages escalation automatically under the unified Max Checks budget. Upgrade this node to version 2 to configure Max Checks.',
 					},
 					{
 						displayName: 'Depth',
@@ -3147,7 +3068,7 @@ export class Lenz implements INodeType {
 							{ name: 'Standard', value: 'standard', description: 'Every deep check runs at standard depth' },
 						],
 						default: 'standard',
-						description: 'Depth of every deep check',
+						description: 'Deprecated and ignored: the Lenz API now chooses check depth automatically under the unified Max Checks budget',
 					},
 					{
 						displayName: 'Max Citations',
@@ -3156,7 +3077,7 @@ export class Lenz implements INodeType {
 						default: 0,
 						typeOptions: { minValue: 0, maxValue: 20 },
 						description:
-							"How many of the draft's citations to check, in order: does each source say what the draft attributes to it? 1 check each. 0 (the default) skips the citation check.",
+							'Deprecated and ignored: citations now share the unified Max Checks budget (default 30) and setting 0 does not disable checks. Upgrade this node to version 2 to configure Max Checks.',
 					},
 					{
 						displayName: 'Max Deep Checks',
@@ -3164,7 +3085,8 @@ export class Lenz implements INodeType {
 						type: 'number',
 						default: 5,
 						typeOptions: { minValue: 0, maxValue: 20 },
-						description: 'At most this many claims get a deep check (no extra checks)',
+						description:
+							'Deprecated and ignored: the Lenz API now manages escalation automatically under the unified Max Checks budget. Upgrade this node to version 2 to configure Max Checks.',
 					},
 					{
 						displayName: 'Max Quick Checks',
@@ -4546,7 +4468,6 @@ export class Lenz implements INodeType {
 					// cause and the way out.
 					const nothing = isNoCheckable(responseData.status);
 					shiftPositions(responseData.statements, leadingTrimmed);
-					shiftPositions(responseData.claims, leadingTrimmed);
 					fillExtractOutputKeys(responseData, locate);
 					responseData.not_a_claim = nothing;
 					if (responseData.status === 'no_match') {
@@ -4679,10 +4600,9 @@ export class Lenz implements INodeType {
 					const failOption = (message: string): never => {
 						throw new NodeOperationError(this.getNode(), message, { itemIndex });
 					};
-					// Version 2 sends the top-level budget; 1 to 1.4 keep `escalate`.
-					const isV2 = (this.getNode().typeVersion ?? 1) >= 2;
-					const budget = isV2 ? reviewBudget(options, failOption) : undefined;
-					const policy = isV2 ? undefined : reviewPolicy(options, failOption);
+					// Always send canonical top-level `max_checks` (and `suggest_edits`),
+					// never deprecated `escalate` or `max_citations`.
+					const budget = reviewBudget(options, failOption);
 					const additionalFields = this.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject;
 					const suppliedSources = parseSuppliedSources(
 						(additionalFields.supplied_sources as IDataObject | undefined)?.sources,
@@ -4696,11 +4616,8 @@ export class Lenz implements INodeType {
 						if (language) fields.language = language;
 						if (visibility) fields.visibility = visibility;
 						if (webhookUrl) fields.webhook_url = webhookUrl;
-						if (policy) fields.escalate = JSON.stringify(policy);
-						if (budget) {
-							fields.max_checks = String(budget.max_checks);
-							if (budget.suggest_edits !== undefined) fields.suggest_edits = String(budget.suggest_edits);
-						}
+						fields.max_checks = String(budget.max_checks);
+						if (budget.suggest_edits !== undefined) fields.suggest_edits = String(budget.suggest_edits);
 						if (suppliedSources.length > 0) fields.supplied_sources = JSON.stringify(suppliedSources);
 						if (pageRange.start_page) fields.start_page = pageRange.start_page;
 						if (pageRange.end_page) fields.end_page = pageRange.end_page;
@@ -4720,8 +4637,7 @@ export class Lenz implements INodeType {
 						if (language) body.language = language;
 						if (visibility) body.visibility = visibility;
 						if (webhookUrl) body.webhook_url = webhookUrl;
-						if (policy) body.escalate = policy;
-						if (budget) Object.assign(body, budget);
+						Object.assign(body, budget);
 						if (suppliedSources.length > 0) {
 							body.supplied_sources = suppliedSources;
 						}
@@ -5170,7 +5086,7 @@ export class Lenz implements INodeType {
 							waitSeconds,
 						);
 						responseData = polled.terminal
-							? withPassed(polled.terminal)
+							? withLegacyCitecheckPassed(polled.terminal)
 							: jobTimeout('citecheck_id', citecheckId, 'Get Citation Check', polled);
 					}
 				} else if (operation === 'getCitationCheck') {
@@ -5182,7 +5098,7 @@ export class Lenz implements INodeType {
 						});
 						continue;
 					}
-					responseData = withPassed(
+					responseData = withLegacyCitecheckPassed(
 						await lenzRequest('GET', `/citechecks/${encodeURIComponent(citecheckId)}`),
 					);
 				} else if (operation === 'cancelReview' || operation === 'cancelCitationCheck') {
@@ -5199,12 +5115,11 @@ export class Lenz implements INodeType {
 					// cancelled, or completed/failed unchanged if it finished first), the
 					// same body Get Review / Get Citation Check return, so it gets the
 					// same `passed`. Repeating the call is safe: no Idempotency-Key.
-					responseData = withPassed(
-						await lenzRequest(
-							'POST',
-							`/${review ? 'reviews' : 'citechecks'}/${encodeURIComponent(id)}/cancel`,
-						),
+					const cancelled = await lenzRequest(
+						'POST',
+						`/${review ? 'reviews' : 'citechecks'}/${encodeURIComponent(id)}/cancel`,
 					);
+					responseData = review ? withPassed(cancelled) : withLegacyCitecheckPassed(cancelled);
 				} else if (operation === 'exportReview') {
 					const reviewId = readText('reviewId', itemIndex);
 					if (!reviewId) {

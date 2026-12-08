@@ -229,9 +229,9 @@ describe('recorded API responses', () => {
 	});
 
 	describe('Extract', () => {
-		const extractBody = (status: string, claims: IDataObject[]): IDataObject => ({
+		const extractBody = (status: string, statements: IDataObject[]): IDataObject => ({
 			status,
-			claims,
+			statements,
 			original_input: 'x',
 		});
 
@@ -246,7 +246,7 @@ describe('recorded API responses', () => {
 
 		it('does not flag an input with claims', async () => {
 			const [json] = await run({ operation: 'extract', text: 'x' }, () =>
-				extractBody('ready', [{ claim: 'The Earth is round.' }]),
+				extractBody('ready', [{ statement: 'The Earth is round.' }]),
 			);
 			expect(json.not_a_claim).toBe(false);
 		});
