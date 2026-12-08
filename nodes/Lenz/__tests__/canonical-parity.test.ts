@@ -29,6 +29,15 @@ void sleep;
 // Paths read like `[0].claims[1].verdict`. Keys only `actual` has are allowed,
 // and retired output fields are excluded.
 const RETIRED_FIELDS = new Set(['domain', 'entities', 'key_entities']);
+// Deprecated review compat mutations retired in Phase 4 (reviews now read only
+// canonical `result`, `triage`, `stats`, `warnings`, `findings`, `unchecked` and
+// expose top-level `claim_limit_reached` / `citation_limit_reached`).
+const RETIRED_REVIEW_PATHS = new Set([
+	'.summary.claim_limit_reached',
+	'.summary.citation_limit_reached',
+]);
+const RETIRED_REVIEW_CLAIM_RE =
+	/^\[\d+\]\.claims\[\d+\]\.(assessment\.(error_code|hint|identified_claims)|verification\.modified_at)$/;
 
 function differences(actual: unknown, expected: unknown, path = ''): string[] {
 	if (Array.isArray(expected)) {
@@ -39,9 +48,16 @@ function differences(actual: unknown, expected: unknown, path = ''): string[] {
 		if (!actual || typeof actual !== 'object' || Array.isArray(actual)) return [path];
 		return Object.entries(expected).flatMap(([k, v]) => {
 			if (RETIRED_FIELDS.has(k)) return [];
+			const nextPath = `${path}.${k}`;
+			if (
+				RETIRED_REVIEW_PATHS.has(nextPath.replace(/^\[\d+\]/, '')) ||
+				RETIRED_REVIEW_CLAIM_RE.test(nextPath)
+			) {
+				return [];
+			}
 			return k in (actual as object)
-				? differences((actual as IDataObject)[k], v, `${path}.${k}`)
-				: [`${path}.${k}`];
+				? differences((actual as IDataObject)[k], v, nextPath)
+				: [nextPath];
 		});
 	}
 	return actual === expected ? [] : [path];
@@ -77,8 +93,6 @@ const KNOWN: Record<string, Record<string, string>> = {
 			'the older shape said not_a_claim beside a claim it returned; the API now says ready',
 	},
 	review__get_assessment_rows_full_fields: {
-		'[0].claims[0].assessment.hint': 'a hint stored on this recorded row only; reviews store none',
-		'[0].claims[1].assessment.error_code': COLLAPSED,
 		'[0].claims[1].assessment.failure.failure_reason': COLLAPSED,
 		'[0].claims[1].assessment.failure.docs_url': DOCS_LINK,
 		'[0].failures[0].failure.failure_reason': COLLAPSED,
@@ -87,9 +101,6 @@ const KNOWN: Record<string, Record<string, string>> = {
 	review__get_failed_every_assessment_failed: {
 		'[0].failure.hint': PROSE,
 		'[0].failure.failure_reason': COLLAPSED,
-	},
-	review__get_nested_verification_modified_at_crosses_midnight_by_minutes: {
-		'[0].claims[0].verification.modified_at': SAME_INSTANT,
 	},
 	extract__url_fetch_502_unreadable: {
 		'[0].code': UNREADABLE_PAGE,

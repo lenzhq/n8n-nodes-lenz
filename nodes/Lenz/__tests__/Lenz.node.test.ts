@@ -1380,7 +1380,7 @@ describe('Lenz node - Extract Claims', () => {
 	it('explains a no_match instead of returning a bare empty list', async () => {
 		const { output } = await runNode(
 			{ operation: 'extract', text: 'Some text', focus: 'unrelated topic' },
-			() => ({ status: 'no_match', claims: [] }),
+			() => ({ status: 'no_match', statements: [] }),
 		);
 		const json = output[0].json as IDataObject;
 		expect(json.status).toBe('no_match');
@@ -1391,7 +1391,7 @@ describe('Lenz node - Extract Claims', () => {
 	it('adds no message to an extraction that did match', async () => {
 		const { output } = await runNode(
 			{ operation: 'extract', text: 'Some text' },
-			() => ({ status: 'ready', claims: [{ claim: 'A' }] }),
+			() => ({ status: 'ready', statements: [{ statement: 'A' }] }),
 		);
 		expect(output[0].json).not.toHaveProperty('message');
 	});
@@ -1401,27 +1401,27 @@ describe('Lenz node - Extract Claims', () => {
 			expect(options.url).toBe('/extract');
 			return {
 				status: 'ready',
-				claims: [{ claim: 'Claim A' }, { claim: 'Claim B' }],
+				statements: [{ statement: 'Claim A' }, { statement: 'Claim B' }],
 			};
 		};
 		const { output } = await runNode({ operation: 'extract', text: 'Claim A. Claim B.' }, responder);
-		expect(JSON.stringify(output[0].json)).toBe(
-			JSON.stringify({
-				status: 'ready',
-				claims: [{ claim: 'Claim A' }, { claim: 'Claim B' }],
-				claim: 'Claim A',
-				identified_claims: ['Claim A', 'Claim B'],
-				candidate_claims: [],
-				locations: null,
-				not_a_claim: false,
-			}),
-		);
+		expect(output[0].json).toMatchObject({
+			status: 'ready',
+			statement: 'Claim A',
+			statements: [{ statement: 'Claim A' }, { statement: 'Claim B' }],
+			claims: [{ claim: 'Claim A' }, { claim: 'Claim B' }],
+			claim: 'Claim A',
+			identified_claims: ['Claim A', 'Claim B'],
+			candidate_claims: [],
+			locations: null,
+			not_a_claim: false,
+		});
 	});
 
 	it('says not_a_claim, its own word, when nothing can be checked', async () => {
 		const { output } = await runNode({ operation: 'extract', text: 'Hello.' }, () => ({
 			status: 'no_checkable_claim',
-			claims: [],
+			statements: [],
 		}));
 		expect(output[0].json).toMatchObject({ status: 'not_a_claim', claim: '', not_a_claim: true });
 	});
@@ -1429,9 +1429,9 @@ describe('Lenz node - Extract Claims', () => {
 	describe('Locate Claims', () => {
 		const located = {
 			status: 'ready',
-			claims: [
-				{ claim: 'Alpha rose 5% in 2024.', positions: [{ start: 0, end: 22, text: 'Alpha rose 5% in 2024.' }] },
-				{ claim: 'Beta fell 3% last year.', positions: [{ start: 23, end: 46, text: 'Beta fell 3% last year.' }] },
+			statements: [
+				{ statement: 'Alpha rose 5% in 2024.', positions: [{ start: 0, end: 22, text: 'Alpha rose 5% in 2024.' }] },
+				{ statement: 'Beta fell 3% last year.', positions: [{ start: 23, end: 46, text: 'Beta fell 3% last year.' }] },
 			],
 		};
 
@@ -1447,15 +1447,15 @@ describe('Lenz node - Extract Claims', () => {
 			);
 			expect(calls[0].body).toEqual({ text: 'Alpha rose 5% in 2024. Beta fell 3% last year.', locate: true });
 			expect((output[0].json as IDataObject).locations).toEqual([
-				{ claim: 'Alpha rose 5% in 2024.', positions: [{ start: 0, end: 22, text: 'Alpha rose 5% in 2024.' }] },
-				{ claim: 'Beta fell 3% last year.', positions: [{ start: 23, end: 46, text: 'Beta fell 3% last year.' }] },
+				{ statement: 'Alpha rose 5% in 2024.', claim: 'Alpha rose 5% in 2024.', positions: [{ start: 0, end: 22, text: 'Alpha rose 5% in 2024.' }] },
+				{ statement: 'Beta fell 3% last year.', claim: 'Beta fell 3% last year.', positions: [{ start: 23, end: 46, text: 'Beta fell 3% last year.' }] },
 			]);
 		});
 
 		it('says [] when every claim was dropped for not being in the text', async () => {
 			const { output } = await runNode({ operation: 'extract', text: 'x', locate: true }, () => ({
 				status: 'no_checkable_claim',
-				claims: [],
+				statements: [],
 			}));
 			expect(output[0].json).toMatchObject({ status: 'not_a_claim', locations: [], not_a_claim: true });
 		});
@@ -1463,9 +1463,9 @@ describe('Lenz node - Extract Claims', () => {
 		it('keeps locations null when Lenz could not locate the claims', async () => {
 			const { output } = await runNode({ operation: 'extract', text: 'x', locate: true }, () => ({
 				status: 'ready',
-				claims: [
-					{ claim: 'Alpha rose 5% in 2024.', positions: null },
-					{ claim: 'Beta fell 3% last year.', positions: null },
+				statements: [
+					{ statement: 'Alpha rose 5% in 2024.', positions: null },
+					{ statement: 'Beta fell 3% last year.', positions: null },
 				],
 			}));
 			const json = output[0].json as IDataObject;
@@ -1478,9 +1478,9 @@ describe('Lenz node - Extract Claims', () => {
 			const field = '\n\n  Alpha rose 5% in 2024. 🚀 Beta fell 3%.';
 			const { calls, output } = await runNode({ operation: 'extract', text: field, locate: true }, () => ({
 				status: 'ready',
-				claims: [
-					{ claim: 'Alpha rose 5% in 2024.', positions: [{ start: 0, end: 22, text: 'Alpha rose 5% in 2024.' }] },
-					{ claim: 'Beta fell 3%.', positions: [{ start: 25, end: 38, text: 'Beta fell 3%.' }] },
+				statements: [
+					{ statement: 'Alpha rose 5% in 2024.', positions: [{ start: 0, end: 22, text: 'Alpha rose 5% in 2024.' }] },
+					{ statement: 'Beta fell 3%.', positions: [{ start: 25, end: 38, text: 'Beta fell 3%.' }] },
 				],
 			}));
 			expect((calls[0].body as IDataObject).text).toBe('Alpha rose 5% in 2024. 🚀 Beta fell 3%.');
@@ -1500,17 +1500,17 @@ describe('Lenz node - Extract Claims', () => {
 		it('leaves null offsets null when shifting (a URL answer)', async () => {
 			const { output } = await runNode(
 				{ operation: 'extract', text: '  https://example.com/article', locate: true },
-				() => ({ status: 'ready', claims: [{ claim: 'A', positions: [{ start: null, end: null, text: 'A' }] }] }),
+				() => ({ status: 'ready', statements: [{ statement: 'A', positions: [{ start: null, end: null, text: 'A' }] }] }),
 			);
 			expect((output[0].json as IDataObject).locations).toEqual([
-				{ claim: 'A', positions: [{ start: null, end: null, text: 'A' }] },
+				{ statement: 'A', claim: 'A', positions: [{ start: null, end: null, text: 'A' }] },
 			]);
 		});
 
 		it('keeps locations null on a Focus no_match, which is not about locating', async () => {
 			const { output } = await runNode(
 				{ operation: 'extract', text: 'Some text', focus: 'unrelated', locate: true },
-				() => ({ status: 'no_match', claims: [] }),
+				() => ({ status: 'no_match', statements: [] }),
 			);
 			expect(output[0].json).toMatchObject({ status: 'no_match', locations: null });
 		});
@@ -1518,7 +1518,7 @@ describe('Lenz node - Extract Claims', () => {
 		it('keeps locations null for an empty answer while it is off', async () => {
 			const { output } = await runNode({ operation: 'extract', text: 'x' }, () => ({
 				status: 'no_checkable_claim',
-				claims: [],
+				statements: [],
 			}));
 			expect((output[0].json as IDataObject).locations).toBeNull();
 		});
@@ -3397,13 +3397,16 @@ describe('Lenz node - Review', () => {
 	const completedReview = (outcome: string): IDataObject => ({
 		review_id: 'rev_1',
 		status: 'completed',
+		result: outcome,
 		outcome,
 		poll_after_seconds: null,
-		issues: outcome === 'clean' ? [] : [{ claim: 'A', verdict: 'False' }],
+		findings: outcome === 'clean' ? [] : [{ index: 0, verifier: 'fact', statement: 'A', status: 'completed', verdict: 'Inaccurate', triage: 'fix' }],
+		warnings: [],
+		unchecked: [],
 		credits: { charged: 12 },
 	});
 
-	it('submits the draft with only the options set, polls, and adds passed', async () => {
+	it('submits the draft with canonical top-level max_checks and suggest_edits (never escalate), polls, and adds passed', async () => {
 		let polls = 0;
 		const { output, calls } = await runNode(
 			{
@@ -3429,13 +3432,14 @@ describe('Lenz node - Review', () => {
 			text: 'The Eiffel Tower opened in 1887.',
 			language: 'en',
 			visibility: 'unlisted',
-			escalate: { max_verifications: 2, depth: 'low', suggest_edits: true },
+			max_checks: 30,
+			suggest_edits: true,
 		});
 		// Billable submit carries an Idempotency-Key, so an n8n retry cannot pay twice.
 		expect((calls[0].headers as IDataObject)['Idempotency-Key']).toEqual(expect.any(String));
 		const json = output[0].json as IDataObject;
 		expect(json.passed).toBe(false);
-		expect(json.outcome).toBe('issues_found');
+		expect(json.result).toBe('issues_found');
 		expect(json.review_id).toBe('rev_1');
 		expect(json.credits).toEqual({ charged: 12 });
 	});
@@ -3511,11 +3515,11 @@ describe('Lenz node - Review', () => {
 		});
 	});
 
-	it('sends no escalate block when no option is set', async () => {
+	it('sends top-level max_checks (default 30) and no escalate block when no option is set', async () => {
 		const { calls, output } = await runNode({ operation: 'reviewDraft', draft: 'x' }, (options) =>
 			options.method === 'POST' ? { review_id: 'rev_1', status: 'queued' } : completedReview('clean'),
 		);
-		expect(calls[0].body).toEqual({ text: 'x' });
+		expect(calls[0].body).toEqual({ text: 'x', max_checks: 30 });
 		expect((output[0].json as IDataObject).passed).toBe(true);
 	});
 
@@ -3616,8 +3620,8 @@ describe('Lenz node - Get Many Reviews', () => {
 			expect(options.qs).toEqual({ page: 1, page_size: 2 });
 			return {
 				items: [
-					{ review_id: 'rev_1', status: 'completed', outcome: 'clean' },
-					{ review_id: 'rev_2', status: 'completed', outcome: 'issues_found' },
+					{ review_id: 'rev_1', status: 'completed', result: 'clean' },
+					{ review_id: 'rev_2', status: 'completed', result: 'issues_found' },
 				],
 				total: 10,
 				page: 1,
@@ -3688,18 +3692,15 @@ describe('Lenz node - Get Many Reviews', () => {
 		expect(sizes[0]).toBe(100);
 	});
 
-	it('shapes output with withPassed: sets passed, summary.claim_limit_reached, and failure_reason', async () => {
+	it('shapes output with withPassed: sets passed, claim_limit_reached from warnings/unchecked, and failure_reason', async () => {
 		const responder: Responder = () => ({
 			items: [
 				{
 					review_id: 'rev_clean',
 					status: 'completed',
-					outcome: 'clean',
-					summary: {
-						claims_found: 25,
-						claim_limit: 20,
-						claim_limit_exceeded: true,
-					},
+					result: 'clean',
+					warnings: [{ code: 'limit_exceeded', verifier: 'fact', message: 'Budget cap reached.' }],
+					unchecked: [],
 				},
 				{
 					review_id: 'rev_failed',
@@ -3724,7 +3725,8 @@ describe('Lenz node - Get Many Reviews', () => {
 
 		const item0 = output[0].json as IDataObject;
 		expect(item0.passed).toBe(true);
-		expect((item0.summary as IDataObject).claim_limit_reached).toBe(true);
+		expect(item0.claim_limit_reached).toBe(true);
+		expect(item0.citation_limit_reached).toBe(false);
 
 		const item1 = output[1].json as IDataObject;
 		expect(item1.passed).toBeNull();
@@ -3986,19 +3988,18 @@ describe('Lenz node - Review hardening', () => {
 		expect((err as { description?: string }).description ?? '').toMatch(/Nothing was charged/);
 	});
 
-	it('reads Deep-Check Verdicts given as a comma-separated expression and normalizes legacy verdict names', async () => {
+	it('ignores legacy escalate verdicts option and sends canonical max_checks (default 30)', async () => {
 		const { calls } = await runNode(
 			{ operation: 'reviewDraft', draft: 'x', reviewOptions: { verdicts: 'False, Mixed' } },
-			(options) => (options.method === 'POST' ? { review_id: 'rev_1', status: 'queued' } : done),
+			(options) => (options.method === 'POST' ? { review_id: 'rev_1', status: 'queued' } : { ...done, result: 'clean' }),
 		);
-		expect((calls[0].body as IDataObject).escalate).toEqual({ verdicts: ['Inaccurate', 'Mixed'] });
+		expect(calls[0].body).toEqual({ text: 'x', max_checks: 30 });
+		expect(calls[0].body).not.toHaveProperty('escalate');
 	});
 
 	it.each([
-		[{ maxVerifications: '' }, /Max Deep Checks/],
-		[{ maxVerifications: 'five' }, /Max Deep Checks/],
 		[{ maxAssessments: 101 }, /Max Quick Checks/],
-		[{ maxCitations: 2.5 }, /Max Citations/],
+		[{ maxChecks: 101 }, /Max Checks/],
 	])('refuses option %j before anything is charged', async (options, message) => {
 		const ctx = createContext({ operation: 'reviewDraft', draft: 'x', reviewOptions: options }, noCall);
 		await expect(new Lenz().execute.call(ctx.ctx)).rejects.toThrow(message);
@@ -4049,16 +4050,17 @@ describe('Lenz node - OAuth not connected', () => {
 });
 
 describe('Lenz node - second review fixes', () => {
-	const done: IDataObject = { review_id: 'rev_1', status: 'completed', outcome: 'clean' };
+	const done: IDataObject = { review_id: 'rev_1', status: 'completed', result: 'clean' };
 	const accept: Responder = (options) =>
 		options.method === 'POST' ? { review_id: 'rev_1', status: 'queued' } : done;
 
-	it('sends an empty Deep-Check Verdicts list: it is a valid policy', async () => {
+	it('never sends escalate even when legacy verdicts/confidence options are present', async () => {
 		const { calls } = await runNode(
 			{ operation: 'reviewDraft', draft: 'x', reviewOptions: { verdicts: [], confidence: ['low'] } },
 			accept,
 		);
-		expect((calls[0].body as IDataObject).escalate).toEqual({ verdicts: [], confidence: ['low'] });
+		expect(calls[0].body).toEqual({ text: 'x', max_checks: 30 });
+		expect(calls[0].body).not.toHaveProperty('escalate');
 	});
 
 	it.each(['OAuth credentials not connected', 'Unable to sign without access token'])(
@@ -4148,9 +4150,9 @@ describe('Lenz node - second review fixes', () => {
 		expect(String(json.error_description)).toMatch(/Nothing new was charged/);
 	});
 
-	it.each(['', null, ' ', ' , ', [''], [' '], [undefined], [null]])('refuses a Deep-Check expression that resolves to %p', async (verdicts) => {
-		const ctx = createContext({ operation: 'reviewDraft', draft: 'x', reviewOptions: { verdicts } }, noCall);
-		await expect(new Lenz().execute.call(ctx.ctx)).rejects.toThrow(/Deep-Check Verdicts resolved to an empty value/);
+	it.each(['', null, -1, 101, 2.5])('refuses an invalid Max Checks expression (%p) before submitting', async (maxChecks) => {
+		const ctx = createContext({ operation: 'reviewDraft', draft: 'x', reviewOptions: { maxChecks } }, noCall);
+		await expect(new Lenz().execute.call(ctx.ctx)).rejects.toThrow(/Max Checks must be a whole number from 0 to 100/);
 		expect(ctx.httpMock).not.toHaveBeenCalled();
 	});
 
@@ -4275,32 +4277,32 @@ describe('Lenz node - No Public Record', () => {
 	});
 
 	describe('a review', () => {
-		const review = (outcome: string): IDataObject => ({
+		const review = (result: string): IDataObject => ({
 			review_id: 'rev_1',
 			status: 'completed',
-			outcome,
-			summary: { claims_selected: 2, issues: 1 },
-			issues: [{ claim: 'A', verdict: 'No Public Record', confidence: 'medium' }],
+			result,
+			findings: [{ index: 0, verifier: 'fact', statement: 'A', status: 'completed', verdict: 'No Public Record', confidence: 'medium', triage: 'review' }],
 		});
 
 		it.each([1.2, 1.3])(
-			'follows clean exactly as before on a version %s node, and passes the No Public Record issue row on',
+			'follows clean exactly as before on a version %s node, and passes the No Public Record finding row on',
 			async (typeVersion) => {
-				for (const [outcome, passed] of [
+				for (const [result, passed] of [
 					['clean', true],
+					['needs_review', false],
 					['issues_found', false],
 					['incomplete', false],
 				] as const) {
 					const { output } = await runNode(
 						{ operation: 'getReview', reviewId: 'rev_1' },
-						() => review(outcome),
+						() => review(result),
 						false,
 						1,
 						{ typeVersion },
 					);
 					const json = output[0].json as IDataObject;
 					expect(json.passed).toBe(passed);
-					expect((json.issues as IDataObject[])[0].verdict).toBe('No Public Record');
+					expect((json.findings as IDataObject[])[0].verdict).toBe('No Public Record');
 				}
 			},
 		);
@@ -4561,7 +4563,7 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 					capturedOptions = options;
 					return {
 						status: 'ready',
-						claims: [{ claim: 'Revenue was $10M.', positions: [{ start: null, end: null, text: 'Revenue was $10M.' }] }],
+						statements: [{ statement: 'Revenue was $10M.', positions: [{ start: null, end: null, text: 'Revenue was $10M.' }] }],
 					};
 				},
 				false,
@@ -4573,7 +4575,7 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 			expect(bodyString).toContain('name="locate"\r\n\r\ntrue');
 			// A file has no offsets to give: start and end are null, the passage is there.
 			expect((output[0].json as IDataObject).locations).toEqual([
-				{ claim: 'Revenue was $10M.', positions: [{ start: null, end: null, text: 'Revenue was $10M.' }] },
+				{ statement: 'Revenue was $10M.', claim: 'Revenue was $10M.', positions: [{ start: null, end: null, text: 'Revenue was $10M.' }] },
 			]);
 		});
 
@@ -4650,8 +4652,8 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 						return {
 							review_id: 'rev_file_1',
 							status: 'completed',
-							outcome: 'clean',
-							issues: [],
+							result: 'clean',
+							findings: [],
 						};
 					}
 					throw new Error(`Unexpected request: ${options.method} ${options.url}`);
@@ -4674,7 +4676,7 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 
 			const json = output[0].json as IDataObject;
 			expect(json.status).toBe('completed');
-			expect(json.outcome).toBe('clean');
+			expect(json.result).toBe('clean');
 			expect(json.passed).toBe(true);
 		});
 
@@ -4960,7 +4962,7 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 			expect(keyA).not.toEqual(keyB);
 		});
 
-		it('reviewDraft: serializes escalate and supplied_sources as JSON strings in multipart form fields for binary upload', async () => {
+		it('reviewDraft: sends top-level max_checks, suggest_edits, and supplied_sources (never escalate) in multipart form fields for binary upload', async () => {
 			const dummyDocx = Buffer.from('PK\x03\x04test-review-binary');
 			let capturedOptions: IHttpRequestOptions | undefined;
 
@@ -4997,8 +4999,9 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 			expect(capturedOptions!.url).toBe('/review/file');
 			const bodyString = (capturedOptions!.body as Buffer).toString('utf8');
 
-			expect(bodyString).toContain('name="escalate"');
-			expect(bodyString).toContain(JSON.stringify({ max_verifications: 2, depth: 'deep', suggest_edits: true }));
+			expect(bodyString).not.toContain('name="escalate"');
+			expect(bodyString).toContain('name="max_checks"\r\n\r\n30');
+			expect(bodyString).toContain('name="suggest_edits"\r\n\r\ntrue');
 
 			expect(bodyString).toContain('name="supplied_sources"');
 			expect(bodyString).toContain(
@@ -5364,10 +5367,10 @@ describe('Cancel operations', () => {
 	it.each([
 		['clean', true],
 		['issues_found', false],
-	])('Cancel Review on a review that finished first (%s) keeps its passed: %p', async (outcome, passed) => {
+	])('Cancel Review on a review that finished first (%s) keeps its passed: %p', async (result, passed) => {
 		const { output } = await runNode({ operation: 'cancelReview', reviewId: 'rev_1' }, () => ({
 			status: 'completed',
-			outcome,
+			result,
 		}));
 		expect(output[0].json).toMatchObject({ status: 'completed', passed });
 	});
@@ -5706,7 +5709,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 						check_id: 'chk_123',
 						verifier: 'fact',
 						status: 'completed',
-						outcome: 'clean',
+						result: 'clean',
 						findings: [
 							{
 								index: 0,
@@ -5715,7 +5718,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 								status: 'completed',
 								verdict: 'Accurate',
 								confidence: 'high',
-								is_issue: false,
+								triage: 'ok',
 							},
 						],
 					};
@@ -5744,14 +5747,14 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			passed: true,
 			check_id: 'chk_123',
 			status: 'completed',
-			outcome: 'clean',
+			result: 'clean',
 		});
 	});
 
 	it('getCheck and cancelCheck call GET /checks/{id} and POST /checks/{id}/cancel', async () => {
 		const getRun = await runNode(
 			{ operation: 'getCheck', checkId: 'chk_456' },
-			() => ({ check_id: 'chk_456', status: 'completed', outcome: 'issues_found', findings: [] }),
+			() => ({ check_id: 'chk_456', status: 'completed', result: 'issues_found', findings: [] }),
 			false,
 			1,
 			{ typeVersion: 2 },
@@ -5762,7 +5765,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 
 		const cancelRun = await runNode(
 			{ operation: 'cancelCheck', checkId: 'chk_456' },
-			() => ({ check_id: 'chk_456', status: 'cancelled', outcome: null, findings: [] }),
+			() => ({ check_id: 'chk_456', status: 'cancelled', result: null, findings: [] }),
 			false,
 			1,
 			{ typeVersion: 2 },
@@ -6399,7 +6402,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 					return {
 						review_id: 'rev_psw_1',
 						status: 'completed',
-						outcome: 'issues_found',
+						result: 'issues_found',
 						progress: null,
 						stats: terminalStats,
 						warnings,
@@ -6411,7 +6414,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 								status: 'completed',
 								verdict: 'Inaccurate',
 								confidence: 'high',
-								is_issue: true,
+								triage: 'fix',
 							},
 						],
 					};
@@ -6428,7 +6431,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			passed: false,
 			review_id: 'rev_psw_1',
 			status: 'completed',
-			outcome: 'issues_found',
+			result: 'issues_found',
 			progress: null,
 			stats: terminalStats,
 			warnings,
@@ -6439,7 +6442,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			() => ({
 				review_id: 'rev_psw_running',
 				status: 'running',
-				outcome: null,
+				result: null,
 				progress: runningProgress,
 				stats: redactedStats,
 				warnings,
@@ -6465,7 +6468,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 					{
 						review_id: 'rev_list_1',
 						status: 'completed',
-						outcome: 'clean',
+						result: 'clean',
 						progress: null,
 						stats: terminalStats,
 						warnings: [],
@@ -6473,7 +6476,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 					{
 						review_id: 'rev_list_2',
 						status: 'completed',
-						outcome: 'issues_found',
+						result: 'issues_found',
 						progress: null,
 						stats: redactedStats,
 						warnings,
@@ -6489,19 +6492,23 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				passed: true,
 				review_id: 'rev_list_1',
 				status: 'completed',
-				outcome: 'clean',
+				result: 'clean',
 				progress: null,
 				stats: terminalStats,
 				warnings: [],
+				claim_limit_reached: false,
+				citation_limit_reached: false,
 			},
 			{
 				passed: false,
 				review_id: 'rev_list_2',
 				status: 'completed',
-				outcome: 'issues_found',
+				result: 'issues_found',
 				progress: null,
 				stats: redactedStats,
 				warnings,
+				claim_limit_reached: false,
+				citation_limit_reached: false,
 			},
 		]);
 	});
@@ -6557,7 +6564,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 						check_id: 'chk_psw_1',
 						verifier: 'fact',
 						status: 'completed',
-						outcome: 'clean',
+						result: 'clean',
 						progress: null,
 						stats: checkStats,
 						warnings: checkWarnings,
@@ -6569,7 +6576,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 								status: 'completed',
 								verdict: 'Accurate',
 								confidence: 'high',
-								is_issue: false,
+								triage: 'ok',
 							},
 						],
 					};

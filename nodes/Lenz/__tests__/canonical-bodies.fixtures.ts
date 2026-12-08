@@ -2,7 +2,7 @@
 // pins API version 2026-10-11 (the version every node version sends), each
 // with the operation and parameters that produce it. Run-specific values are
 // replaced by realistic ones.
-/* eslint-disable */
+ 
 import type { RecordedCase } from './recorded-harness';
 export const canonicalCases: Record<string, RecordedCase> = {
  "account__me_usage_extra_credits": {
@@ -603,7 +603,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
   },
   "status": 503,
   "body": {
-   "detail": "Lenz is at capacity right now \u2014 please resubmit after the stated wait. Nothing was charged.",
+   "detail": "Lenz is at capacity right now — please resubmit after the stated wait. Nothing was charged.",
    "code": "capacity",
    "retry_after": 100,
    "docs_url": "https://lenz.io/docs/errors#unavailable"
@@ -1397,7 +1397,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
   },
   "status": 503,
   "body": {
-   "detail": "Lenz is at capacity right now \u2014 please resubmit after the stated wait. Nothing was charged.",
+   "detail": "Lenz is at capacity right now — please resubmit after the stated wait. Nothing was charged.",
    "code": "capacity",
    "retry_after": 90,
    "docs_url": "https://lenz.io/docs/errors#unavailable"
@@ -2869,7 +2869,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
   },
   "status": 503,
   "body": {
-   "detail": "Lenz is at capacity right now \u2014 please resubmit after the stated wait. Nothing was charged.",
+   "detail": "Lenz is at capacity right now — please resubmit after the stated wait. Nothing was charged.",
    "code": "capacity",
    "retry_after": 60,
    "docs_url": "https://lenz.io/docs/errors#unavailable"
@@ -3072,7 +3072,13 @@ export const canonicalCases: Record<string, RecordedCase> = {
     }
    ],
    "presumed_intent": "Verify reported figures",
-   "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year."
+   "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year.",
+   "statements": [
+    {
+     "statement": "Beta fell 3% last year.",
+     "positions": null
+    }
+   ]
   }
  },
  "extract__idempotency_body_mismatch_422": {
@@ -3105,7 +3111,17 @@ export const canonicalCases: Record<string, RecordedCase> = {
     }
    ],
    "presumed_intent": "Verify reported figures",
-   "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year."
+   "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year.",
+   "statements": [
+    {
+     "statement": "Alpha rose 5% in 2024.",
+     "positions": null
+    },
+    {
+     "statement": "Beta fell 3% last year.",
+     "positions": null
+    }
+   ]
   }
  },
  "extract__locate_all_dropped": {
@@ -3118,7 +3134,8 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "status": "no_checkable_claim",
    "claims": [],
    "presumed_intent": "Verify reported figures",
-   "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year."
+   "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year.",
+   "statements": []
   }
  },
  "extract__locate_failed": {
@@ -3140,7 +3157,17 @@ export const canonicalCases: Record<string, RecordedCase> = {
     }
    ],
    "presumed_intent": "Verify reported figures",
-   "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year."
+   "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year.",
+   "statements": [
+    {
+     "statement": "Alpha rose 5% in 2024.",
+     "positions": null
+    },
+    {
+     "statement": "Beta fell 3% last year.",
+     "positions": null
+    }
+   ]
   }
  },
  "extract__locate_leading_whitespace": {
@@ -3164,7 +3191,19 @@ export const canonicalCases: Record<string, RecordedCase> = {
     }
    ],
    "presumed_intent": "Verify reported figures",
-   "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year."
+   "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year.",
+   "statements": [
+    {
+     "statement": "Alpha rose 5% in 2024.",
+     "positions": [
+      {
+       "start": 3,
+       "end": 25,
+       "text": "Alpha rose 5% in 2024."
+      }
+     ]
+    }
+   ]
   }
  },
  "extract__locate_some_dropped": {
@@ -3198,7 +3237,29 @@ export const canonicalCases: Record<string, RecordedCase> = {
     }
    ],
    "presumed_intent": "Verify reported figures",
-   "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year."
+   "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year.",
+   "statements": [
+    {
+     "statement": "Alpha rose 5% in 2024.",
+     "positions": [
+      {
+       "start": 0,
+       "end": 22,
+       "text": "Alpha rose 5% in 2024."
+      }
+     ]
+    },
+    {
+     "statement": "Beta fell 3% last year.",
+     "positions": [
+      {
+       "start": 23,
+       "end": 46,
+       "text": "Beta fell 3% last year."
+      }
+     ]
+    }
+   ]
   }
  },
  "extract__locate_true": {
@@ -3232,7 +3293,29 @@ export const canonicalCases: Record<string, RecordedCase> = {
     }
    ],
    "presumed_intent": "Verify reported figures",
-   "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year."
+   "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year.",
+   "statements": [
+    {
+     "statement": "Alpha rose 5% in 2024.",
+     "positions": [
+      {
+       "start": 0,
+       "end": 22,
+       "text": "Alpha rose 5% in 2024."
+      }
+     ]
+    },
+    {
+     "statement": "Beta fell 3% last year.",
+     "positions": [
+      {
+       "start": 23,
+       "end": 46,
+       "text": "Beta fell 3% last year."
+      }
+     ]
+    }
+   ]
   }
  },
  "extract__no_match_with_focus": {
@@ -3245,7 +3328,8 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "status": "no_match",
    "claims": [],
    "presumed_intent": "",
-   "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year."
+   "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year.",
+   "statements": []
   }
  },
  "extract__not_a_claim": {
@@ -3258,7 +3342,8 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "status": "no_checkable_claim",
    "claims": [],
    "presumed_intent": "",
-   "original_input": "What a lovely day."
+   "original_input": "What a lovely day.",
+   "statements": []
   }
  },
  "extract__not_a_claim_beside_claims": {
@@ -3276,7 +3361,13 @@ export const canonicalCases: Record<string, RecordedCase> = {
     }
    ],
    "presumed_intent": "Verify reported figures",
-   "original_input": "Alpha rose 5% in 2024."
+   "original_input": "Alpha rose 5% in 2024.",
+   "statements": [
+    {
+     "statement": "Alpha rose 5% in 2024.",
+     "positions": null
+    }
+   ]
   }
  },
  "extract__ready_one_claim": {
@@ -3294,7 +3385,13 @@ export const canonicalCases: Record<string, RecordedCase> = {
     }
    ],
    "presumed_intent": "Verify reported figures",
-   "original_input": "Alpha rose 5% in 2024."
+   "original_input": "Alpha rose 5% in 2024.",
+   "statements": [
+    {
+     "statement": "Alpha rose 5% in 2024.",
+     "positions": null
+    }
+   ]
   }
  },
  "extract__ready_several_claims": {
@@ -3316,7 +3413,17 @@ export const canonicalCases: Record<string, RecordedCase> = {
     }
    ],
    "presumed_intent": "Verify reported figures",
-   "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year."
+   "original_input": "Alpha rose 5% in 2024. Beta fell 3% last year.",
+   "statements": [
+    {
+     "statement": "Alpha rose 5% in 2024.",
+     "positions": null
+    },
+    {
+     "statement": "Beta fell 3% last year.",
+     "positions": null
+    }
+   ]
   }
  },
  "extract__url_fetch_502_unreadable": {
@@ -3365,7 +3472,19 @@ export const canonicalCases: Record<string, RecordedCase> = {
     }
    ],
    "presumed_intent": "Verify reported figures",
-   "original_input": "https://example.com/an-article"
+   "original_input": "https://example.com/an-article",
+   "statements": [
+    {
+     "statement": "Alpha rose 5% in 2024.",
+     "positions": [
+      {
+       "start": null,
+       "end": null,
+       "text": "Alpha rose 5% in 2024."
+      }
+     ]
+    }
+   ]
   }
  },
  "review__401_no_credentials": {
@@ -3853,7 +3972,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
   },
   "status": 503,
   "body": {
-   "detail": "Lenz is at capacity right now \u2014 please resubmit after the stated wait. Nothing was charged.",
+   "detail": "Lenz is at capacity right now — please resubmit after the stated wait. Nothing was charged.",
    "code": "capacity",
    "retry_after": 90,
    "docs_url": "https://lenz.io/docs/errors#unavailable"
@@ -3867,7 +3986,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
   },
   "status": 503,
   "body": {
-   "detail": "Lenz is at capacity right now \u2014 please resubmit after the stated wait. Nothing was charged.",
+   "detail": "Lenz is at capacity right now — please resubmit after the stated wait. Nothing was charged.",
    "code": "capacity",
    "retry_after": 90,
    "docs_url": "https://lenz.io/docs/errors#unavailable"
@@ -4055,7 +4174,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "failure": null,
    "more_claims": [],
    "more_claim_locations": [],
-   "more_citations": []
+   "more_citations": [],
+   "result": null,
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__get_assessment_rows_full_fields": {
@@ -4223,7 +4345,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "failure": null,
    "more_claims": [],
    "more_claim_locations": [],
-   "more_citations": []
+   "more_citations": [],
+   "result": "incomplete",
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__get_citations_clean": {
@@ -4404,7 +4529,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "failure": null,
    "more_claims": [],
    "more_claim_locations": [],
-   "more_citations": []
+   "more_citations": [],
+   "result": "clean",
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__get_citations_failed_and_unchecked": {
@@ -4603,7 +4731,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "failure": null,
    "more_claims": [],
    "more_claim_locations": [],
-   "more_citations": []
+   "more_citations": [],
+   "result": "incomplete",
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__get_citations_issue_full": {
@@ -4806,7 +4937,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "failure": null,
    "more_claims": [],
    "more_claim_locations": [],
-   "more_citations": []
+   "more_citations": [],
+   "result": "issues_found",
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__get_citations_issue_issues_view": {
@@ -4899,7 +5033,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "failure": null,
    "more_claims": [],
    "more_claim_locations": [],
-   "more_citations": []
+   "more_citations": [],
+   "result": "issues_found",
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__get_citations_limit_exactly_at_limit": {
@@ -5080,7 +5217,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "failure": null,
    "more_claims": [],
    "more_claim_locations": [],
-   "more_citations": []
+   "more_citations": [],
+   "result": "clean",
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__get_citations_limit_reached": {
@@ -5235,6 +5375,22 @@ export const canonicalCases: Record<string, RecordedCase> = {
       "text": null
      }
     }
+   ],
+   "result": "clean",
+   "warnings": [
+    {
+     "code": "limit_exceeded",
+     "verifier": "citation",
+     "message": "Citation limit reached."
+    }
+   ],
+   "unchecked": [
+    {
+     "verifier": "citation",
+     "index": 0,
+     "statement": "",
+     "citation": "a statement"
+    }
    ]
   }
  },
@@ -5387,7 +5543,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "failure": null,
    "more_claims": [],
    "more_claim_locations": [],
-   "more_citations": []
+   "more_citations": [],
+   "result": "clean",
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__get_citations_no_claim_no_citation": {
@@ -5456,7 +5615,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    },
    "more_claims": null,
    "more_claim_locations": null,
-   "more_citations": null
+   "more_citations": null,
+   "result": null,
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__get_citations_not_asked": {
@@ -5554,7 +5716,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "failure": null,
    "more_claims": [],
    "more_claim_locations": [],
-   "more_citations": []
+   "more_citations": [],
+   "result": "clean",
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__get_citations_only": {
@@ -5713,7 +5878,23 @@ export const canonicalCases: Record<string, RecordedCase> = {
      "positions": null
     }
    ],
-   "more_citations": []
+   "more_citations": [],
+   "result": "clean",
+   "warnings": [
+    {
+     "code": "limit_exceeded",
+     "verifier": "fact",
+     "message": "Statement limit reached."
+    }
+   ],
+   "unchecked": [
+    {
+     "verifier": "fact",
+     "index": 0,
+     "statement": "The EU AI Act took effect in March 2024.",
+     "citation": null
+    }
+   ]
   }
  },
  "review__get_citations_partly_supported": {
@@ -5894,7 +6075,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "failure": null,
    "more_claims": [],
    "more_claim_locations": [],
-   "more_citations": []
+   "more_citations": [],
+   "result": "clean",
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__get_citations_running": {
@@ -6059,7 +6243,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "failure": null,
    "more_claims": [],
    "more_claim_locations": [],
-   "more_citations": []
+   "more_citations": [],
+   "result": null,
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__get_citations_skipped_switched_off": {
@@ -6157,7 +6344,16 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "failure": null,
    "more_claims": [],
    "more_claim_locations": [],
-   "more_citations": []
+   "more_citations": [],
+   "result": "clean",
+   "warnings": [
+    {
+     "code": "switched_off",
+     "verifier": "citation",
+     "message": "Citations skipped."
+    }
+   ],
+   "unchecked": []
   }
  },
  "review__get_citations_skipped_url_input": {
@@ -6226,7 +6422,16 @@ export const canonicalCases: Record<string, RecordedCase> = {
    },
    "more_claims": null,
    "more_claim_locations": null,
-   "more_citations": null
+   "more_citations": null,
+   "result": null,
+   "warnings": [
+    {
+     "code": "url_input",
+     "verifier": "citation",
+     "message": "Citations skipped."
+    }
+   ],
+   "unchecked": []
   }
  },
  "review__get_claim_limit_not_reached": {
@@ -6352,7 +6557,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "failure": null,
    "more_claims": [],
    "more_claim_locations": [],
-   "more_citations": []
+   "more_citations": [],
+   "result": "clean",
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__get_claim_limit_reached_exact": {
@@ -6478,7 +6686,16 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "failure": null,
    "more_claims": [],
    "more_claim_locations": [],
-   "more_citations": []
+   "more_citations": [],
+   "result": "clean",
+   "warnings": [
+    {
+     "code": "limit_exceeded",
+     "verifier": "fact",
+     "message": "Statement limit reached."
+    }
+   ],
+   "unchecked": []
   }
  },
  "review__get_completed_assess_only": {
@@ -6630,7 +6847,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "failure": null,
    "more_claims": [],
    "more_claim_locations": [],
-   "more_citations": []
+   "more_citations": [],
+   "result": "issues_found",
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__get_completed_clean": {
@@ -6756,7 +6976,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "failure": null,
    "more_claims": [],
    "more_claim_locations": [],
-   "more_citations": []
+   "more_citations": [],
+   "result": "clean",
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__get_completed_issues_all_verified": {
@@ -7007,7 +7230,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "failure": null,
    "more_claims": [],
    "more_claim_locations": [],
-   "more_citations": []
+   "more_citations": [],
+   "result": "issues_found",
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__get_completed_issues_full": {
@@ -7311,7 +7537,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "failure": null,
    "more_claims": [],
    "more_claim_locations": [],
-   "more_citations": []
+   "more_citations": [],
+   "result": "incomplete",
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__get_completed_issues_view_issues": {
@@ -7446,7 +7675,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "failure": null,
    "more_claims": [],
    "more_claim_locations": [],
-   "more_citations": []
+   "more_citations": [],
+   "result": "incomplete",
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__get_completed_positions": {
@@ -7584,7 +7816,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "failure": null,
    "more_claims": [],
    "more_claim_locations": [],
-   "more_citations": []
+   "more_citations": [],
+   "result": "clean",
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__get_completed_recovered_claim": {
@@ -7682,7 +7917,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "failure": null,
    "more_claims": [],
    "more_claim_locations": [],
-   "more_citations": []
+   "more_citations": [],
+   "result": "clean",
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__get_completed_with_untraced_claim": {
@@ -7820,7 +8058,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "failure": null,
    "more_claims": [],
    "more_claim_locations": [],
-   "more_citations": []
+   "more_citations": [],
+   "result": "clean",
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__get_during_quick_check": {
@@ -7906,7 +8147,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "failure": null,
    "more_claims": [],
    "more_claim_locations": [],
-   "more_citations": []
+   "more_citations": [],
+   "result": null,
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__get_failed_every_assessment_failed": {
@@ -8064,7 +8308,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    },
    "more_claims": [],
    "more_claim_locations": [],
-   "more_citations": []
+   "more_citations": [],
+   "result": null,
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__get_failed_no_claim": {
@@ -8133,7 +8380,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    },
    "more_claims": null,
    "more_claim_locations": null,
-   "more_citations": null
+   "more_citations": null,
+   "result": null,
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__get_failed_no_claim_untraced": {
@@ -8202,7 +8452,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    },
    "more_claims": null,
    "more_claim_locations": null,
-   "more_citations": null
+   "more_citations": null,
+   "result": null,
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__get_more_claims": {
@@ -8353,7 +8606,23 @@ export const canonicalCases: Record<string, RecordedCase> = {
      ]
     }
    ],
-   "more_citations": []
+   "more_citations": [],
+   "result": "clean",
+   "warnings": [
+    {
+     "code": "limit_exceeded",
+     "verifier": "fact",
+     "message": "Statement limit reached."
+    }
+   ],
+   "unchecked": [
+    {
+     "verifier": "fact",
+     "index": 0,
+     "statement": "The Eiffel Tower is in Berlin.",
+     "citation": null
+    }
+   ]
   }
  },
  "review__get_nested_verification_modified_at_crosses_midnight_by_minutes": {
@@ -8500,7 +8769,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "failure": null,
    "more_claims": [],
    "more_claim_locations": [],
-   "more_citations": []
+   "more_citations": [],
+   "result": "issues_found",
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__get_nested_verification_modified_at_same_day_hours_apart": {
@@ -8647,7 +8919,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "failure": null,
    "more_claims": [],
    "more_claim_locations": [],
-   "more_citations": []
+   "more_citations": [],
+   "result": "issues_found",
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__get_policy_resolved": {
@@ -8743,7 +9018,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "failure": null,
    "more_claims": [],
    "more_claim_locations": [],
-   "more_citations": []
+   "more_citations": [],
+   "result": "clean",
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__get_queued": {
@@ -8805,7 +9083,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "failure": null,
    "more_claims": null,
    "more_claim_locations": null,
-   "more_citations": null
+   "more_citations": null,
+   "result": null,
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__get_suggested_edits": {
@@ -9066,7 +9347,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "failure": null,
    "more_claims": [],
    "more_claim_locations": [],
-   "more_citations": []
+   "more_citations": [],
+   "result": null,
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__get_suggested_edits_issues_view": {
@@ -9194,7 +9478,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "failure": null,
    "more_claims": [],
    "more_claim_locations": [],
-   "more_citations": []
+   "more_citations": [],
+   "result": null,
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__get_url_review": {
@@ -9298,7 +9585,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "failure": null,
    "more_claims": [],
    "more_claim_locations": [],
-   "more_citations": []
+   "more_citations": [],
+   "result": "clean",
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__get_verifying": {
@@ -9471,7 +9761,10 @@ export const canonicalCases: Record<string, RecordedCase> = {
    "failure": null,
    "more_claims": [],
    "more_claim_locations": [],
-   "more_citations": []
+   "more_citations": [],
+   "result": null,
+   "warnings": [],
+   "unchecked": []
   }
  },
  "review__idempotency_body_mismatch_422": {
@@ -9617,7 +9910,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
   },
   "status": 503,
   "body": {
-   "detail": "Lenz is at capacity right now \u2014 please resubmit after the stated wait. Nothing was charged.",
+   "detail": "Lenz is at capacity right now — please resubmit after the stated wait. Nothing was charged.",
    "code": "capacity",
    "retry_after": "<retry_after>",
    "docs_url": "https://lenz.io/docs/errors#unavailable"
@@ -9821,7 +10114,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
   },
   "status": 503,
   "body": {
-   "detail": "Lenz is at capacity right now \u2014 please resubmit after the stated wait. Nothing was charged.",
+   "detail": "Lenz is at capacity right now — please resubmit after the stated wait. Nothing was charged.",
    "code": "capacity",
    "retry_after": "<retry_after>",
    "docs_url": "https://lenz.io/docs/errors#unavailable"
@@ -9988,7 +10281,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
      "suggested_rewrite": null,
      "created_at": "2026-09-01T10:00:00.000000+00:00",
      "completed_at": "2026-09-01T10:00:00.000000+00:00",
-      "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
+     "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
      "language": "en"
     },
     {
@@ -10002,7 +10295,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
      "suggested_rewrite": null,
      "created_at": "2026-09-01T10:00:00.000000+00:00",
      "completed_at": "2026-09-01T10:00:00.000000+00:00",
-      "url": "https://lenz.io/c/the-earth-is-round-0f67b4fc",
+     "url": "https://lenz.io/c/the-earth-is-round-0f67b4fc",
      "language": "en"
     }
    ],
@@ -10031,7 +10324,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
      "suggested_rewrite": null,
      "created_at": "2026-09-01T10:00:00.000000+00:00",
      "completed_at": "2026-09-01T10:00:00.000000+00:00",
-      "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
+     "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
      "language": "en"
     }
    ],
@@ -10060,7 +10353,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
      "suggested_rewrite": null,
      "created_at": "2026-09-01T10:00:00.000000+00:00",
      "completed_at": "2026-09-01T10:00:00.000000+00:00",
-      "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
+     "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
      "language": "en"
     }
    ],
@@ -10117,7 +10410,7 @@ export const canonicalCases: Record<string, RecordedCase> = {
      "suggested_rewrite": null,
      "created_at": "2026-09-01T10:00:00.000000+00:00",
      "completed_at": "2026-09-01T10:00:00.000000+00:00",
-      "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
+     "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
      "language": "en"
     }
    ],
@@ -10387,14 +10680,14 @@ export const canonicalCases: Record<string, RecordedCase> = {
       {
        "panelist_name": "Reviewer A",
        "focus_area": "Claim Precision & Quantitative Accuracy",
-       "score": 9.0,
+       "score": 9,
        "reasoning": "Precision analysis reasoning.",
        "warnings": []
       },
       {
        "panelist_name": "Reviewer B",
        "focus_area": "Sources",
-       "score": 9.0,
+       "score": 9,
        "reasoning": "Source audit reasoning.",
        "warnings": [
         "weak source A"
@@ -10479,14 +10772,14 @@ export const canonicalCases: Record<string, RecordedCase> = {
       {
        "panelist_name": "Reviewer A",
        "focus_area": "Claim Precision & Quantitative Accuracy",
-       "score": 9.0,
+       "score": 9,
        "reasoning": "Precision analysis reasoning.",
        "warnings": []
       },
       {
        "panelist_name": "Reviewer B",
        "focus_area": "Sources",
-       "score": 9.0,
+       "score": 9,
        "reasoning": "Source audit reasoning.",
        "warnings": [
         "weak source A"
@@ -10571,14 +10864,14 @@ export const canonicalCases: Record<string, RecordedCase> = {
       {
        "panelist_name": "Reviewer A",
        "focus_area": "Claim Precision & Quantitative Accuracy",
-       "score": 9.0,
+       "score": 9,
        "reasoning": "Precision analysis reasoning.",
        "warnings": []
       },
       {
        "panelist_name": "Reviewer B",
        "focus_area": "Sources",
-       "score": 9.0,
+       "score": 9,
        "reasoning": "Source audit reasoning.",
        "warnings": [
         "weak source A"
@@ -10663,14 +10956,14 @@ export const canonicalCases: Record<string, RecordedCase> = {
       {
        "panelist_name": "Reviewer A",
        "focus_area": "Claim Precision & Quantitative Accuracy",
-       "score": 9.0,
+       "score": 9,
        "reasoning": "Precision analysis reasoning.",
        "warnings": []
       },
       {
        "panelist_name": "Reviewer B",
        "focus_area": "Sources",
-       "score": 9.0,
+       "score": 9,
        "reasoning": "Source audit reasoning.",
        "warnings": [
         "weak source A"
@@ -10755,14 +11048,14 @@ export const canonicalCases: Record<string, RecordedCase> = {
       {
        "panelist_name": "Reviewer A",
        "focus_area": "Claim Precision & Quantitative Accuracy",
-       "score": 9.0,
+       "score": 9,
        "reasoning": "Precision analysis reasoning.",
        "warnings": []
       },
       {
        "panelist_name": "Reviewer B",
        "focus_area": "Sources",
-       "score": 9.0,
+       "score": 9,
        "reasoning": "Source audit reasoning.",
        "warnings": [
         "weak source A"
@@ -10847,14 +11140,14 @@ export const canonicalCases: Record<string, RecordedCase> = {
       {
        "panelist_name": "Reviewer A",
        "focus_area": "Claim Precision & Quantitative Accuracy",
-       "score": 9.0,
+       "score": 9,
        "reasoning": "Precision analysis reasoning.",
        "warnings": []
       },
       {
        "panelist_name": "Reviewer B",
        "focus_area": "Sources",
-       "score": 9.0,
+       "score": 9,
        "reasoning": "Source audit reasoning.",
        "warnings": [
         "weak source A"
@@ -11151,14 +11444,14 @@ export const canonicalCases: Record<string, RecordedCase> = {
       {
        "panelist_name": "Reviewer A",
        "focus_area": "Claim Precision & Quantitative Accuracy",
-       "score": 9.0,
+       "score": 9,
        "reasoning": "Precision analysis reasoning.",
        "warnings": []
       },
       {
        "panelist_name": "Reviewer B",
        "focus_area": "Sources",
-       "score": 9.0,
+       "score": 9,
        "reasoning": "Source audit reasoning.",
        "warnings": [
         "weak source A"
@@ -11344,14 +11637,14 @@ export const canonicalCases: Record<string, RecordedCase> = {
      {
       "panelist_name": "Reviewer A",
       "focus_area": "Claim Precision & Quantitative Accuracy",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Precision analysis reasoning.",
       "warnings": []
      },
      {
       "panelist_name": "Reviewer B",
       "focus_area": "Sources",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Source audit reasoning.",
       "warnings": [
        "weak source A"
@@ -11433,14 +11726,14 @@ export const canonicalCases: Record<string, RecordedCase> = {
      {
       "panelist_name": "Reviewer A",
       "focus_area": "Claim Precision & Quantitative Accuracy",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Precision analysis reasoning.",
       "warnings": []
      },
      {
       "panelist_name": "Reviewer B",
       "focus_area": "Sources",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Source audit reasoning.",
       "warnings": [
        "weak source A"
@@ -11521,14 +11814,14 @@ export const canonicalCases: Record<string, RecordedCase> = {
      {
       "panelist_name": "Reviewer A",
       "focus_area": "Claim Precision & Quantitative Accuracy",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Precision analysis reasoning.",
       "warnings": []
      },
      {
       "panelist_name": "Reviewer B",
       "focus_area": "Sources",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Source audit reasoning.",
       "warnings": [
        "weak source A"
@@ -11608,14 +11901,14 @@ export const canonicalCases: Record<string, RecordedCase> = {
      {
       "panelist_name": "Reviewer A",
       "focus_area": "Claim Precision & Quantitative Accuracy",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Precision analysis reasoning.",
       "warnings": []
      },
      {
       "panelist_name": "Reviewer B",
       "focus_area": "Sources",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Source audit reasoning.",
       "warnings": [
        "weak source A"
@@ -11694,14 +11987,14 @@ export const canonicalCases: Record<string, RecordedCase> = {
      {
       "panelist_name": "Reviewer A",
       "focus_area": "Claim Precision & Quantitative Accuracy",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Precision analysis reasoning.",
       "warnings": []
      },
      {
       "panelist_name": "Reviewer B",
       "focus_area": "Sources",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Source audit reasoning.",
       "warnings": [
        "weak source A"
@@ -11783,14 +12076,14 @@ export const canonicalCases: Record<string, RecordedCase> = {
      {
       "panelist_name": "Reviewer A",
       "focus_area": "Claim Precision & Quantitative Accuracy",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Precision analysis reasoning.",
       "warnings": []
      },
      {
       "panelist_name": "Reviewer B",
       "focus_area": "Sources",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Source audit reasoning.",
       "warnings": [
        "weak source A"
@@ -11871,14 +12164,14 @@ export const canonicalCases: Record<string, RecordedCase> = {
      {
       "panelist_name": "Reviewer A",
       "focus_area": "Claim Precision & Quantitative Accuracy",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Precision analysis reasoning.",
       "warnings": []
      },
      {
       "panelist_name": "Reviewer B",
       "focus_area": "Sources",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Source audit reasoning.",
       "warnings": [
        "weak source A"
@@ -11960,14 +12253,14 @@ export const canonicalCases: Record<string, RecordedCase> = {
      {
       "panelist_name": "Reviewer A",
       "focus_area": "Claim Precision & Quantitative Accuracy",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Precision analysis reasoning.",
       "warnings": []
      },
      {
       "panelist_name": "Reviewer B",
       "focus_area": "Sources",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Source audit reasoning.",
       "warnings": [
        "weak source A"
@@ -12048,14 +12341,14 @@ export const canonicalCases: Record<string, RecordedCase> = {
      {
       "panelist_name": "Reviewer A",
       "focus_area": "Claim Precision & Quantitative Accuracy",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Precision analysis reasoning.",
       "warnings": []
      },
      {
       "panelist_name": "Reviewer B",
       "focus_area": "Sources",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Source audit reasoning.",
       "warnings": [
        "weak source A"
@@ -12137,14 +12430,14 @@ export const canonicalCases: Record<string, RecordedCase> = {
      {
       "panelist_name": "Reviewer A",
       "focus_area": "Claim Precision & Quantitative Accuracy",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Precision analysis reasoning.",
       "warnings": []
      },
      {
       "panelist_name": "Reviewer B",
       "focus_area": "Sources",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Source audit reasoning.",
       "warnings": [
        "weak source A"
@@ -12225,14 +12518,14 @@ export const canonicalCases: Record<string, RecordedCase> = {
      {
       "panelist_name": "Reviewer A",
       "focus_area": "Claim Precision & Quantitative Accuracy",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Precision analysis reasoning.",
       "warnings": []
      },
      {
       "panelist_name": "Reviewer B",
       "focus_area": "Sources",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Source audit reasoning.",
       "warnings": [
        "weak source A"
@@ -12314,14 +12607,14 @@ export const canonicalCases: Record<string, RecordedCase> = {
      {
       "panelist_name": "Reviewer A",
       "focus_area": "Claim Precision & Quantitative Accuracy",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Precision analysis reasoning.",
       "warnings": []
      },
      {
       "panelist_name": "Reviewer B",
       "focus_area": "Sources",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Source audit reasoning.",
       "warnings": [
        "weak source A"
@@ -12772,14 +13065,14 @@ export const canonicalCases: Record<string, RecordedCase> = {
      {
       "panelist_name": "Reviewer A",
       "focus_area": "Claim Precision & Quantitative Accuracy",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Precision analysis reasoning.",
       "warnings": []
      },
      {
       "panelist_name": "Reviewer B",
       "focus_area": "Sources",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Source audit reasoning.",
       "warnings": [
        "weak source A"
@@ -12861,14 +13154,14 @@ export const canonicalCases: Record<string, RecordedCase> = {
      {
       "panelist_name": "Reviewer A",
       "focus_area": "Claim Precision & Quantitative Accuracy",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Precision analysis reasoning.",
       "warnings": []
      },
      {
       "panelist_name": "Reviewer B",
       "focus_area": "Sources",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Source audit reasoning.",
       "warnings": [
        "weak source A"
@@ -13018,14 +13311,14 @@ export const canonicalCases: Record<string, RecordedCase> = {
      {
       "panelist_name": "Reviewer A",
       "focus_area": "Claim Precision & Quantitative Accuracy",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Precision analysis reasoning.",
       "warnings": []
      },
      {
       "panelist_name": "Reviewer B",
       "focus_area": "Sources",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Source audit reasoning.",
       "warnings": [
        "weak source A"
@@ -13095,14 +13388,14 @@ export const canonicalCases: Record<string, RecordedCase> = {
      {
       "panelist_name": "Reviewer A",
       "focus_area": "Claim Precision & Quantitative Accuracy",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Precision analysis reasoning.",
       "warnings": []
      },
      {
       "panelist_name": "Reviewer B",
       "focus_area": "Sources",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Source audit reasoning.",
       "warnings": [
        "weak source A"
@@ -13171,14 +13464,14 @@ export const canonicalCases: Record<string, RecordedCase> = {
      {
       "panelist_name": "Reviewer A",
       "focus_area": "Claim Precision & Quantitative Accuracy",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Precision analysis reasoning.",
       "warnings": []
      },
      {
       "panelist_name": "Reviewer B",
       "focus_area": "Sources",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Source audit reasoning.",
       "warnings": [
        "weak source A"
@@ -13260,14 +13553,14 @@ export const canonicalCases: Record<string, RecordedCase> = {
      {
       "panelist_name": "Reviewer A",
       "focus_area": "Claim Precision & Quantitative Accuracy",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Precision analysis reasoning.",
       "warnings": []
      },
      {
       "panelist_name": "Reviewer B",
       "focus_area": "Sources",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Source audit reasoning.",
       "warnings": [
        "weak source A"
@@ -13372,14 +13665,14 @@ export const canonicalCases: Record<string, RecordedCase> = {
      {
       "panelist_name": "Reviewer A",
       "focus_area": "Claim Precision & Quantitative Accuracy",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Precision analysis reasoning.",
       "warnings": []
      },
      {
       "panelist_name": "Reviewer B",
       "focus_area": "Sources",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Source audit reasoning.",
       "warnings": [
        "weak source A"
@@ -13461,14 +13754,14 @@ export const canonicalCases: Record<string, RecordedCase> = {
      {
       "panelist_name": "Reviewer A",
       "focus_area": "Claim Precision & Quantitative Accuracy",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Precision analysis reasoning.",
       "warnings": []
      },
      {
       "panelist_name": "Reviewer B",
       "focus_area": "Sources",
-      "score": 9.0,
+      "score": 9,
       "reasoning": "Source audit reasoning.",
       "warnings": [
        "weak source A"
