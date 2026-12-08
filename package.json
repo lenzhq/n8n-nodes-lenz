@@ -1,64 +1,64 @@
 {
-    "name": "n8n-nodes-lenz",
-    "version": "0.12.0",
-    "description": "Check the facts, figures, and citations in your work with Lenz — sourced verdicts and reasoning inside your n8n workflows.",
-    "license": "MIT",
-    "homepage": "https://lenz.io/integrations/n8n",
-    "keywords": [
-        "n8n-community-node-package"
+  "name": "n8n-nodes-lenz",
+  "version": "0.13.0",
+  "description": "Check the facts, figures, and citations in your work with Lenz — sourced verdicts and reasoning inside your n8n workflows.",
+  "license": "MIT",
+  "homepage": "https://lenz.io/integrations/n8n",
+  "keywords": [
+    "n8n-community-node-package"
+  ],
+  "author": {
+    "name": "Lenz",
+    "email": "kosta@lenz.io"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lenzhq/n8n-nodes-lenz.git"
+  },
+  "scripts": {
+    "build": "n8n-node build",
+    "build:watch": "tsc --watch",
+    "dev": "n8n-node dev",
+    "lint": "n8n-node lint",
+    "lint:fix": "n8n-node lint --fix",
+    "release": "n8n-node release",
+    "prepublishOnly": "n8n-node prerelease",
+    "prompt:build": "node scripts/generate-workflow-prompt.mjs",
+    "prompt:check": "node scripts/generate-workflow-prompt.mjs --check",
+    "test": "jest",
+    "test:ci": "jest --coverage",
+    "test:hooks": "jest --config jest.hooks.config.cjs"
+  },
+  "files": [
+    "dist",
+    "!dist/tsconfig.tsbuildinfo",
+    "!dist/package.json"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "strict": true,
+    "credentials": [
+      "dist/credentials/LenzApi.credentials.js",
+      "dist/credentials/LenzOAuth2Api.credentials.js"
     ],
-    "author": {
-        "name": "Lenz",
-        "email": "kosta@lenz.io"
-    },
-    "repository": {
-        "type": "git",
-        "url": "https://github.com/lenzhq/n8n-nodes-lenz.git"
-    },
-    "scripts": {
-        "build": "n8n-node build",
-        "build:watch": "tsc --watch",
-        "dev": "n8n-node dev",
-        "lint": "n8n-node lint",
-        "lint:fix": "n8n-node lint --fix",
-        "release": "n8n-node release",
-        "prepublishOnly": "n8n-node prerelease",
-        "prompt:build": "node scripts/generate-workflow-prompt.mjs",
-        "prompt:check": "node scripts/generate-workflow-prompt.mjs --check",
-        "test": "jest",
-        "test:ci": "jest --coverage",
-        "test:hooks": "jest --config jest.hooks.config.cjs"
-    },
-    "files": [
-        "dist",
-        "!dist/tsconfig.tsbuildinfo",
-        "!dist/package.json"
-    ],
-    "publishConfig": {
-        "access": "public"
-    },
-    "n8n": {
-        "n8nNodesApiVersion": 1,
-        "strict": true,
-        "credentials": [
-            "dist/credentials/LenzApi.credentials.js",
-            "dist/credentials/LenzOAuth2Api.credentials.js"
-        ],
-        "nodes": [
-            "dist/nodes/Lenz/Lenz.node.js"
-        ]
-    },
-    "devDependencies": {
-        "@n8n/node-cli": "^0.54.2",
-        "@types/jest": "^30.0.0",
-        "eslint": "9.32.0",
-        "jest": "^30.4.2",
-        "prettier": "3.6.2",
-        "release-it": "^21.1.3",
-        "ts-jest": "^29.4.11",
-        "typescript": "5.9.2"
-    },
-    "peerDependencies": {
-        "n8n-workflow": "*"
-    }
+    "nodes": [
+      "dist/nodes/Lenz/Lenz.node.js"
+    ]
+  },
+  "devDependencies": {
+    "@n8n/node-cli": "^0.54.2",
+    "@types/jest": "^30.0.0",
+    "eslint": "9.32.0",
+    "jest": "^30.4.2",
+    "prettier": "3.6.2",
+    "release-it": "^21.1.3",
+    "ts-jest": "^29.4.11",
+    "typescript": "5.9.2"
+  },
+  "peerDependencies": {
+    "n8n-workflow": "*"
+  }
 }
