@@ -81,7 +81,7 @@ Do not set narrowing or unverified-rewrite options silently — mention them if 
 
 - **`context` on `check`** (shared `context` or per-item `items.item[].context`): up to `1,000` characters on `fact` (disambiguates pronouns, dates, or named entities — never treated as evidence) and up to `10,000` characters on `math` and `logic`. Omit on `citation`.
 - **`excludeSources` on `check` (`fact` only)**: comma- or newline-separated URLs, DOIs, or bare domains (up to `20` entries) excluded from retrieval so the caller's own domain or prior drafts cannot verify a new draft.
-- **`reviewId` + `items.item[].review_index` on `check`**: links a check to an existing review (`review_id`), inheriting its context, language, excluded sources, and supplied sources and recording findings onto it — filter `review.unchecked[]` by `item.verifier` (`"fact"` vs `"citation"`) so each `check` call runs a single matching `verifier` on up to `20` `{ review_index: item.index }` entries.
+- **`reviewId` + `items.item[].review_index` on `check`**: links a check to an existing review (`review_id`), inheriting its context, language, excluded sources, and supplied sources and recording findings onto it — filter `review.unchecked[]` by `item.verifier` (`"fact"` or `"citation"`; skip `"visual"`, which is not supported on `check`) so each `check` call runs a single matching `verifier` on up to `20` `{ review_index: item.index }` entries, or pass `finding.review_index` from a parent review finding (`fact`, `citation`, `math`, or `logic`; not `visual`).
 - **`suggestRewrite` on `check` / `reviewOptions.suggestEdits` on `reviewDraft`** (`0` extra checks): adds proposed corrections (`suggestion.rewrite` and, on reviews, `suggestion.edits`). Proposed rewrites and edits are not independently re-verified — route them to a reviewer rather than overwriting text silently.
 - **`focus` on `extract`** (`0` extra checks, max `300` characters): keeps only extracted statements matching the hint. When none match, `status` is `"no_match"` with `statements: []` — unfocused statements are never substituted.
 - **`locate` on `extract`** ("Locate Claims", `0` extra checks): keeps only statements anchored in the input text and populates Unicode code-point offsets in `positions` (`start`, `end`, `passage`; `start` and `end` are `null` for URLs and files). In JavaScript Code nodes, slice with `Array.from(text).slice(start, end).join('')`, not `text.slice(start, end)`.
@@ -143,6 +143,7 @@ With `waitForCompletion: true` (the default), both return one item per input ite
   "findings": [
     {
       "index": 0,
+      "review_index": 0,
       "verifier": "fact",
       "status": "completed",
       "triage": "fix",
@@ -175,6 +176,7 @@ Canonical `result`, `findings[].triage`, `findings[].verdict`, and deprecated `o
 - **Citation verifier (`citation`):** `"Supported"` (`is_issue: false`), `"Partly supported"` (`is_issue: false`, or `true` when reference details differ), `"Contradicted"` and `"Unsupported"` (`is_issue: true`), `"Not checked"` (`is_issue: false`, with job `outcome` `"incomplete"` or `"unchecked"` so top-level `passed` is `false`).
 - **Internal verifiers (`math`, `visual`, `logic`):** clean checks pass silently and emit no finding; every surfaced finding has `is_issue: true`.
 - **`finding.fact.coverage`:** owner-only warranty status and signed certificate metadata on qualifying Pro and Scale `fact` findings (`null` or absent otherwise; never present on `citation`, `math`, `visual`, or `logic`).
+- **`finding.review_index` & `unchecked[].verifier`:** when present, `finding.review_index` is the 0-based index within the parent review for that verifier (usable as `items[].review_index` with `reviewId` on `check` for `fact`, `citation`, `math`, or `logic`, not `visual`; absent on older payloads or standalone checks without a parent review). `unchecked[]` entries carry `verifier` (`"fact"`, `"citation"`, or `"visual"`); only `"fact"` and `"citation"` can be passed to `check`.
 
 ### `extract`
 
