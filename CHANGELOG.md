@@ -1,4 +1,10 @@
-### Changelog
+### 0.13.1 (2026-12-10)
+
+### Features
+
+- Document optional `Finding.review_index` and `visual` unchecked verifier (#120).
+
+## Changelog
 
 All notable changes to this project will be documented in this file. Dates are displayed in UTC.
 
