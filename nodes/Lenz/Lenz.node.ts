@@ -1279,6 +1279,8 @@ function statedPollAfterMs(progress: unknown): number | undefined {
 	return Math.ceil(seconds) * 1000;
 }
 
+export type FindingVerifier = 'fact' | 'citation' | 'math' | 'visual' | 'logic';
+export type UncheckedVerifier = 'fact' | 'citation' | 'visual';
 export type FindingTriage = 'fix' | 'review' | 'ok' | 'not_checked';
 export type JobResult = 'clean' | 'needs_review' | 'issues_found' | 'incomplete' | 'unchecked';
 
@@ -1287,6 +1289,37 @@ export interface TriageCounts {
 	review: number;
 	ok: number;
 	not_checked: number;
+}
+
+export interface Finding extends IDataObject {
+	index: number;
+	/**
+	 * Optional 0-based index within the parent review for this verifier.
+	 * Usable as `review_index` when calling Check Statements with a `review_id`
+	 * for `fact`, `citation`, `math`, or `logic` (not `visual`).
+	 */
+	review_index?: number | null;
+	verifier: FindingVerifier;
+	status: 'completed' | 'failed';
+	triage?: FindingTriage;
+	is_issue?: boolean;
+	statement?: string | null;
+	positions?: IDataObject[] | null;
+	verdict?: string | null;
+	confidence?: string | null;
+	rationale?: string | null;
+	suggestion?: IDataObject | null;
+	fact?: IDataObject | null;
+	citation?: IDataObject | null;
+	failure?: IDataObject | null;
+}
+
+export interface UncheckedItem extends IDataObject {
+	verifier: UncheckedVerifier;
+	index: number;
+	statement?: string | null;
+	citation?: string | null;
+	positions?: IDataObject[] | null;
 }
 
 const VALID_TRIAGE_VALUES: ReadonlySet<FindingTriage> = new Set<FindingTriage>([
@@ -2433,7 +2466,7 @@ export class Lenz implements INodeType {
 								default: '',
 								placeholder: '0',
 								description:
-									'Optional 0-based statement or citation index in the parent review (with Review ID)',
+									'Optional 0-based index within the parent review for this verifier (from unchecked[].index or finding.review_index; with Review ID)',
 							},
 							{
 								displayName: 'Source Text',

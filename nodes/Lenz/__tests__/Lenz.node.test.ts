@@ -25,6 +25,7 @@ import {
 	isPassingVerdict,
 	normalizeUploadFile,
 } from '../Lenz.node';
+import type { Finding, UncheckedItem } from '../Lenz.node';
 
 // A responder receives the httpRequest options and returns the mocked response
 // body (or throws to simulate an API/transport error).
@@ -6860,5 +6861,133 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				{ typeVersion: 2 },
 			),
 		).rejects.toThrow(/Invalid Triage Filter value\(s\): bogus/);
+	});
+
+	it('preserves findings[].review_index (priority-ordered, null, or omitted) and unchecked[].verifier including visual', async () => {
+		const priorityFindings: Finding[] = [
+			{
+				index: 0,
+				review_index: 4,
+				verifier: 'fact',
+				statement: 'Claim at review_index 4.',
+				status: 'completed',
+				verdict: 'Inaccurate',
+				confidence: 'high',
+				triage: 'fix',
+				is_issue: true,
+			},
+			{
+				index: 1,
+				review_index: 0,
+				verifier: 'visual',
+				statement: 'Chart axis mismatch.',
+				status: 'completed',
+				verdict: 'Inaccurate',
+				confidence: 'high',
+				triage: 'fix',
+				is_issue: true,
+			},
+			{
+				index: 2,
+				review_index: 1,
+				verifier: 'fact',
+				statement: 'Claim at review_index 1.',
+				status: 'completed',
+				verdict: 'Accurate',
+				confidence: 'high',
+				triage: 'ok',
+				is_issue: false,
+			},
+		];
+		const visualOnlyUnchecked: UncheckedItem[] = [
+			{
+				verifier: 'visual',
+				index: 2,
+				statement: 'Figure 3 revenue chart.',
+				citation: null,
+				positions: null,
+			},
+		];
+
+		// 1. getReview preserves priority-ordered findings with review_index and visual unchecked items
+		//    without falsely setting claim_limit_reached or citation_limit_reached.
+		const reviewOut = await runNode(
+			{ operation: 'getReview', reviewId: 'rev_ridx_1' },
+			() => ({
+				review_id: 'rev_ridx_1',
+				status: 'completed',
+				result: 'issues_found',
+				findings: priorityFindings,
+				unchecked: visualOnlyUnchecked,
+			}),
+			false,
+			1,
+			{ typeVersion: 2 },
+		);
+		expect(reviewOut.output[0].json).toMatchObject({
+			passed: false,
+			review_id: 'rev_ridx_1',
+			findings: priorityFindings,
+			unchecked: visualOnlyUnchecked,
+			claim_limit_reached: false,
+			citation_limit_reached: false,
+		});
+
+		// 2. getCheck preserves findings[].review_index when present (linked check) and stays
+		//    backwards-compatible when review_index is absent (standalone or older payload).
+		const linkedFinding: Finding = {
+			index: 0,
+			review_index: 4,
+			verifier: 'fact',
+			statement: 'Claim at review_index 4.',
+			status: 'completed',
+			verdict: 'Accurate',
+			confidence: 'high',
+			triage: 'ok',
+			is_issue: false,
+		};
+		const legacyFinding: Finding = {
+			index: 0,
+			verifier: 'fact',
+			statement: 'Standalone claim.',
+			status: 'completed',
+			verdict: 'Accurate',
+			confidence: 'high',
+			triage: 'ok',
+			is_issue: false,
+		};
+
+		const linkedCheck = await runNode(
+			{ operation: 'getCheck', checkId: 'chk_ridx_linked' },
+			() => ({
+				check_id: 'chk_ridx_linked',
+				verifier: 'fact',
+				status: 'completed',
+				result: 'clean',
+				findings: [linkedFinding],
+			}),
+			false,
+			1,
+			{ typeVersion: 2 },
+		);
+		expect((linkedCheck.output[0].json.findings as Finding[])[0].review_index).toBe(4);
+		expect(linkedCheck.output[0].json.passed).toBe(true);
+
+		const standaloneCheck = await runNode(
+			{ operation: 'getCheck', checkId: 'chk_ridx_standalone' },
+			() => ({
+				check_id: 'chk_ridx_standalone',
+				verifier: 'fact',
+				status: 'completed',
+				result: 'clean',
+				findings: [legacyFinding],
+			}),
+			false,
+			1,
+			{ typeVersion: 2 },
+		);
+		const returnedStandalone = (standaloneCheck.output[0].json.findings as Finding[])[0];
+		expect(returnedStandalone).not.toHaveProperty('review_index');
+		expect(standaloneCheck.output[0].json.passed).toBe(true);
 	});
 });
