@@ -1,3 +1,16 @@
+### 1.0.0 (2026-12-24)
+
+### Breaking Changes
+
+- Clean-slate node `version: 3` exposing only the five canonical resources (**Review**, **Extract**, **Check**, **Certificate**, and **Account**) and removing retired 1.x versions/operations (#139).
+- All optional parameters are now nested in operation **Options** collections (`reviewOptions`, `extractOptions`, `checkOptions`, `getReviewOptions`), with `verifier` and `inputSource` marked required — resolving all 27 `@n8n/community-nodes/non-required-fields-in-collection` warnings from n8n Creators Portal review.
+- Saved node versions `< 3` now fail fast with an upgrade error before making any request instead of running with reset options; delete and re-add the Lenz node in any existing workflow after updating.
+
+### Fixes & CI
+
+- Reject non-text expressions on `extractOptions.focus` and `webhookUrl`, and preserve URLs containing commas in `checkOptions.excludeSources`.
+- Add `@n8n/scan-community-package` zero-findings, zero-warnings gate to CI and npm publish workflows.
+
 ### 0.14.5 (2026-12-19)
 
 - Release with refreshed npm OIDC Trusted Publisher binding (includes the `0.14.1` n8n Creator Portal fixes).
