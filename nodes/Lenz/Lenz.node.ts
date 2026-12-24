@@ -2793,12 +2793,13 @@ export class Lenz implements INodeType {
 				);
 			}
 			const { filename, contentType } = normalizeUploadFile(binaryMeta.fileName, binaryMeta.mimeType);
-			// A .txt or .md link answered with a web page or a JSON error is not the
-			// file that was asked for. (For .html the two look the same.)
-			if (/\.(txt|md|markdown)$/i.test(filename) && /^(text\/html|application\/(xhtml\+xml|json))$/.test(contentType)) {
+			// A .txt or .md link answered with a web page is not the file that was
+			// asked for. (For .html the two look the same.) `application/json` is not
+			// refused: n8n's own nodes can label plain text that way.
+			if (/\.(txt|md|markdown)$/i.test(filename) && /^(text\/html|application\/xhtml\+xml)$/.test(contentType)) {
 				throw new NodeOperationError(
 					this.getNode(),
-					`"${filename}" in binary field "${binaryPropertyName}" is ${contentType}, not a text file. The link it came from may have expired or need a sign-in.`,
+					`"${filename}" in binary field "${binaryPropertyName}" is a web page (${contentType}), not a text file. If it was downloaded from a link, the link may have expired or need a sign-in. To review the page itself, name the file .html.`,
 					{ itemIndex },
 				);
 			}

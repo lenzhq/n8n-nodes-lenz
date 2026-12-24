@@ -2894,7 +2894,7 @@ describe('Lenz node - file upload and export', () => {
 
 		it.each([
 			['notes.txt', 'text/html'],
-			['notes.md', 'application/json'],
+			['notes.md', 'application/xhtml+xml'],
 		])('refuses %s that is really %s, before any request', async (fileName, mimeType) => {
 			await expect(
 				runNode(
@@ -2906,6 +2906,24 @@ describe('Lenz node - file upload and export', () => {
 					[{ file: { buffer: Buffer.from('<html>Sign in</html>'), fileName, mimeType } }],
 				),
 			).rejects.toThrow(/not a text file/);
+		});
+
+		it('sends a text file that an n8n node labelled application/json', async () => {
+			const { calls } = await runNode(
+				{
+					operation: 'reviewDraft',
+					inputSource: 'binary',
+					binaryPropertyName: 'file',
+					reviewOptions: { waitForCompletion: false },
+				},
+				() => ({ review_id: 'rev_1', status: 'queued' }),
+				false,
+				1,
+				{ typeVersion: 3 },
+				[{ file: { buffer: Buffer.from('Paris is in France.'), fileName: 'notes.txt', mimeType: 'application/json' } }],
+			);
+			expect(calls[0].url).toBe('/review/file');
+			expect((calls[0].body as Buffer).toString('utf8')).toContain('filename="notes.txt"');
 		});
 
 		it('exportReview: handles 409 error with binary response body', async () => {

@@ -7,7 +7,7 @@
 
 ### Features
 
-- Review Draft and Extract accept `.html`, `.htm`, `.md`, `.markdown` and `.txt` files. A `.txt` or `.md` file that is really a web page or a JSON error, as an expired link gives, is refused.
+- Review Draft and Extract accept `.html`, `.htm`, `.md`, `.markdown` and `.txt` files. A `.txt` or `.md` file that is really a web page, as an expired link often gives, is refused.
 - **Export** can return a PDF sign-off report (**Export Format**). Word is still the default. A review of a URL can only be exported as PDF.
 
 ### 1.0.0 (2026-12-24)
