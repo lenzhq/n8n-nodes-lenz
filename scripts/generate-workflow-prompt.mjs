@@ -42,9 +42,8 @@ try {
 const description = new Lenz().description;
 const properties = description.properties;
 
-// The node ships two layouts: a flat operation list on node version 1, and the
-// Resource + Operation layout from 1.1 on. New workflows always get the highest
-// version, so the prompt only ever describes the highest one.
+// New workflows always get the highest node version, so the prompt describes
+// the node's current `typeVersion`.
 const versions = Array.isArray(description.version) ? description.version : [description.version];
 const typeVersion = Math.max(...versions);
 const nodeType = `${pkg.name}.${description.name}`;
@@ -114,6 +113,7 @@ function parametersFor(operationValue) {
 							name: child.name,
 							showInputSource: child.displayOptions?.show?.['/inputSource'],
 							hideInputSource: child.displayOptions?.hide?.['/inputSource'],
+							showVerifier: child.displayOptions?.show?.['/verifier'],
 						}))
 					: [],
 		}));
@@ -166,7 +166,20 @@ for (const opProp of operationProps) {
 							return `\`${p.name}\`${req} *(when \`inputSource: "text"\`)*`;
 						}
 						if (p.children.length > 0) {
-							const childList = p.children.map((c) => `\`${c.name}\``).join(', ');
+							const childList = p.children
+								.map((c) => {
+									if (Array.isArray(c.showInputSource) && c.showInputSource.includes('binary')) {
+										return `\`${c.name}\` *(binary only)*`;
+									}
+									if (Array.isArray(c.hideInputSource) && c.hideInputSource.includes('binary')) {
+										return `\`${c.name}\` *(text only)*`;
+									}
+									if (Array.isArray(c.showVerifier) && c.showVerifier.length > 0) {
+										return `\`${c.name}\` *(${c.showVerifier.join('/')} only)*`;
+									}
+									return `\`${c.name}\``;
+								})
+								.join(', ');
 							return `\`${p.name}\` (${childList})`;
 						}
 						return `\`${p.name}\`${req}`;

@@ -24,15 +24,13 @@ Follow the [installation guide](https://docs.n8n.io/integrations/community-nodes
 
 **An installed copy does not update itself.** Updates reach your workflows once you update the package under **Settings → Community Nodes**, then **Update** on `n8n-nodes-lenz`.
 
-Updating keeps existing Lenz nodes on the node version they were added with, so saved workflows continue running unchanged:
-
-- **New Lenz nodes start on node version 2**, exposing five resources: **Review**, **Extract**, **Check**, **Certificate**, and **Account**. Add a fresh Lenz node after updating whenever you build a new workflow or template.
-- **Nodes already saved in a workflow (`1` to `1.4`) stay on their saved version.** Their parameters, resource pickers, and backward-compatible output keys remain intact (see [Legacy node versions](#legacy-node-versions-1-to-14)).
+- **Node version 3** exposes five canonical resources — **Review**, **Extract**, **Check**, **Certificate**, and **Account** — with optional settings grouped inside **Options** collections (`reviewOptions`, `extractOptions`, `checkOptions`, `getReviewOptions`).
+- **Breaking upgrade from node versions `1`–`2`:** Earlier node versions are no longer supported in version 3 (saved v1/v2 nodes fail with an upgrade error instead of running with reset options). Delete and re-add the Lenz node in any existing workflow after updating.
 - **Every Lenz node requests API version `2026-10-11`.** Any **Webhook URL** configured on a Lenz node receives `2026-10-11` webhook payloads.
 
 ## Operations
 
-New nodes (node version 2) organize operations under five resources in canonical workflow order: **Review** for a whole document, **Extract** + **Check** as composable pipeline steps, **Certificate** for warranty certificates, and **Account** for usage and OAuth webhook secrets.
+Operations are organized under five resources in canonical workflow order: **Review** for a whole document, **Extract** + **Check** as composable pipeline steps, **Certificate** for warranty certificates, and **Account** for usage and OAuth webhook secrets.
 
 ### Review — check a whole document
 
@@ -101,7 +99,7 @@ Verdicts are directional, not absolute. **Confidence** (`high`, `medium`, `low`)
 
 ### Canonical `findings[].verdict` labels
 
-On node version 2, top-level `result` and `passed` summarize the whole review or check (`passed` is `true` only when `status === "completed"` and `result === "clean"`, `false` on `"needs_review"`, `"issues_found"`, `"incomplete"`, or `"unchecked"`, and `null` only while running or after `timeout`, `failed`, or `cancelled`). Individual entries in `findings[]` expose `triage` and `verdict` rather than a per-finding `passed` field. `triage` combines the verdict with its confidence: `fix` needs a correction, `review` needs a reviewer's judgment, `ok` checks out, and `not_checked` could not be checked.
+Top-level `result` and `passed` summarize the whole review or check (`passed` is `true` only when `status === "completed"` and `result === "clean"`, `false` on `"needs_review"`, `"issues_found"`, `"incomplete"`, or `"unchecked"`, and `null` only while running or after `timeout`, `failed`, or `cancelled`). Individual entries in `findings[]` expose `triage` and `verdict` rather than a per-finding `passed` field. `triage` combines the verdict with its confidence: `fix` needs a correction, `review` needs a reviewer's judgment, `ok` checks out, and `not_checked` could not be checked.
 
 | Verifier | `findings[].verdict` values | `finding.triage` |
 |---|---|---|
@@ -156,7 +154,7 @@ Built against `n8n-workflow` (n8n nodes API version 1) with zero runtime depende
 - **Waiting and `Max Wait (Seconds)`.** With **Wait for Completion** enabled (the default on **Review Draft** and **Check Statements**), the node polls until the job finishes, up to **Options → Max Wait (Seconds)** (default **600** seconds). `Max Wait` is a ceiling per input item, not a fixed delay: jobs return as soon as they settle. If the ceiling is reached first, the node emits `status: "timeout"` with `review_id` or `check_id` and `passed: null`. Nothing is cancelled server-side — fetch the completed result later with **Get** (Review or Check resource), stop it with **Cancel** (same resource), or disable **Wait for Completion** and pass a **Webhook URL** (`review.completed`, `review.failed`, `check.completed`, `check.failed`, `check.cancelled`, `certificate.timestamped`). Transient poll errors (`5xx`, `429`, `408`, `425`) are retried until `Max Wait` expires; if the window ends on a failed poll, `last_error` and `last_error_status` name it.
 - **In-flight concurrency.** Lenz runs at most **3 reviews** and, separately, **3 checks** concurrently per account. When all 3 slots are busy, a fourth submission waits inside the node for up to five minutes until a slot opens before submitting, at no charge. If a multi-item run fails mid-way on a later item, the error lists the `review_id` / `check_id` values already accepted for earlier items so paid work is never lost.
 - **Retry safety (`Idempotency-Key`).** Billable submissions (**Review Draft**, **Extract Statements**, **Check Statements**) send an `Idempotency-Key` derived from the execution ID, hashed node identity, item index, request path, and normalized body. If n8n retries a dropped request inside the same execution (**Retry On Fail**, **Loop Over Items**, or repeated **AI Agent** tool calls), Lenz replays the original receipt instead of charging twice.
-- **Language.** Defaults to English. On node versions `1.4` and `2`, **Language** is a dropdown of all 39 supported ISO 639-1 languages plus **Auto (Detect From Input)** (`"auto"`) on **Review Draft**, **Extract Statements**, and **Check Statements** (answering in the language of the draft, extracted source, or submitted statements; switch the field to **Expression** to map a dynamic code).
+- **Language.** Defaults to English. Under **Options → Language**, pick from all 39 supported ISO 639-1 languages plus **Auto (Detect From Input)** (`"auto"`) on **Review Draft**, **Extract Statements**, and **Check Statements** (answering in the language of the draft, extracted source, or submitted statements; switch the field to **Expression** to map a dynamic code).
 - **AI Agent tool support.** The node sets `usableAsTool: true`, so an n8n **AI Agent** node can invoke Lenz directly as a tool.
 
 New to n8n? See the [Try it out](https://docs.n8n.io/try-it-out/) guide in the n8n docs.

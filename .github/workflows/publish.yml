@@ -135,6 +135,17 @@ jobs:
           fi
           npm run lint
           npm run build
+          npx --yes @n8n/scan-community-package . --output "$RUNNER_TEMP/n8n-scan.json"
+          SCAN_REPORT="$RUNNER_TEMP/n8n-scan.json" node -e '
+            const fs = require("node:fs");
+            const report = JSON.parse(fs.readFileSync(process.env.SCAN_REPORT, "utf8"));
+            const findings = report.findings ?? [];
+            const warnings = report.warnings ?? [];
+            if (report.status !== "passed" || findings.length > 0 || warnings.length > 0) {
+              console.error("n8n community-package scan failed:", JSON.stringify({ status: report.status, findings, warnings }, null, 2));
+              process.exit(1);
+            }
+          '
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             RELEASE_MODE=true npm publish --dry-run --access public --provenance --loglevel verbose
           else

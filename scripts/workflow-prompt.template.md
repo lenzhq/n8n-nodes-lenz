@@ -287,6 +287,6 @@ Read your own JSON back and confirm all five — fix any violation before output
 
 1. Does every Lenz node set `"type": "n8n-nodes-lenz.lenz"` and `"typeVersion": 3`, using only `review`, `extract`, `check`, `certificate`, or `account` operations and parameters from the generated table?
 2. If the workflow ends in `reviewDraft`, `getReview`, `check`, or `getCheck` (with `waitForCompletion` on), does an **IF** node check `status === "completed"` before branching on `passed`, with both branches wired to real nodes?
-3. Are you reading the canonical v2 output fields (`findings[]`, `unchecked[]`, `statements[]`, `passed`) rather than retired v1 shapes, and chunking `statements` to `<= 20` items if feeding `extract` into `check`?
+3. Are you reading the canonical output fields (`findings[]`, `unchecked[]`, `statements[]`, `passed`) rather than retired v1 shapes, and chunking `statements` to `<= 20` items if feeding `extract` into `check`?
 4. Is the `credentials` block omitted from every node?
 5. Does the JSON parse cleanly, with every `connections` target matching an existing node `name`?

@@ -1,7 +1,7 @@
 // Imported, not read off disk: the community-node lint bans `node:fs`,
 // `node:path` and `__dirname` in this package, tests included.
 import packageJson from '../../../package.json';
-import { NodeApiError, NodeOperationError, sleep } from 'n8n-workflow';
+import { NodeApiError, NodeHelpers, NodeOperationError, sleep } from 'n8n-workflow';
 import type {
 	IDataObject,
 	IExecuteFunctions,
@@ -60,7 +60,7 @@ function apiError(statusCode: number, body?: Record<string, unknown>, message?: 
 }
 
 function createContext(
-	rawParams: Record<string, unknown>,
+	params: Record<string, unknown>,
 	responder: Responder,
 	continueOnFail = false,
 	itemCount = 1,
@@ -69,36 +69,6 @@ function createContext(
 	nodeIdentity: { name?: string; id?: string; typeVersion?: number } = {},
 	binaryDataByItem?: Array<Record<string, { buffer: Buffer; fileName?: string; mimeType?: string }>>,
 ): { ctx: IExecuteFunctions; httpMock: jest.Mock; calls: IHttpRequestOptions[] } {
-	const params: Record<string, unknown> = { ...rawParams };
-	const op = params.operation as string | undefined;
-	if (op === 'reviewDraft') {
-		const opts: Record<string, unknown> = { ...((params.reviewOptions as Record<string, unknown>) ?? {}) };
-		for (const k of ['waitForCompletion', 'visibility', 'language', 'startPage', 'endPage']) {
-			if (k in params && !(k in opts)) { opts[k] = params[k]; delete params[k]; }
-		}
-		if (Object.keys(opts).length > 0) params.reviewOptions = opts;
-	} else if (op === 'extract') {
-		const opts: Record<string, unknown> = { ...((params.extractOptions as Record<string, unknown>) ?? {}) };
-		for (const k of ['focus', 'locate', 'context', 'language', 'startPage', 'endPage']) {
-			if (k in params && !(k in opts)) { opts[k] = params[k]; delete params[k]; }
-		}
-		if (Object.keys(opts).length > 0) params.extractOptions = opts;
-	} else if (op === 'getReview') {
-		const opts: Record<string, unknown> = { ...((params.getReviewOptions as Record<string, unknown>) ?? {}) };
-		for (const k of ['issuesOnly', 'triage']) {
-			if (k in params && !(k in opts)) { opts[k] = params[k]; delete params[k]; }
-		}
-		if (Object.keys(opts).length > 0) params.getReviewOptions = opts;
-	} else if (op === 'check') {
-		const opts: Record<string, unknown> = {
-			...((params.citationOptions as Record<string, unknown>) ?? {}),
-			...((params.checkOptions as Record<string, unknown>) ?? {}),
-		};
-		for (const k of ['reviewId', 'context', 'excludeSources', 'suggestRewrite', 'language', 'visibility', 'waitForCompletion']) {
-			if (k in params && !(k in opts)) { opts[k] = params[k]; delete params[k]; }
-		}
-		if (Object.keys(opts).length > 0) params.checkOptions = opts;
-	}
 	const typeVersion = nodeIdentity.typeVersion ?? 3;
 	const items = Array.from({ length: itemCount }, () => ({ json: {} }));
 	const calls: IHttpRequestOptions[] = [];
@@ -290,7 +260,7 @@ describe('Lenz node - Extract Claims', () => {
 
 	it('sends the focus hint, with its whitespace collapsed', async () => {
 		const { calls } = await runNode(
-			{ operation: 'extract', text: 'Some text', focus: '  market size,\n  growth  ' },
+			{ operation: 'extract', text: 'Some text', extractOptions: { focus: '  market size,\n  growth  ' }},
 			() => ({ status: 'ready' }),
 		);
 		expect(calls[0].body).toEqual({ text: 'Some text', focus: 'market size, growth' });
@@ -302,7 +272,7 @@ describe('Lenz node - Extract Claims', () => {
 		// user correctly counted as under the limit.
 		const padded = 'a'.repeat(250) + ' '.repeat(200) + 'b';
 		const { calls } = await runNode(
-			{ operation: 'extract', text: 'Some text', focus: padded },
+			{ operation: 'extract', text: 'Some text', extractOptions: { focus: padded }},
 			() => ({ status: 'ready' }),
 		);
 		expect(((calls[0].body as IDataObject).focus as string).length).toBe(252);
@@ -312,7 +282,7 @@ describe('Lenz node - Extract Claims', () => {
 		// Refused, never truncated: a silently shortened focus returns a
 		// subset of the claims with nothing to show that it happened.
 		const { ctx, httpMock } = createContext(
-			{ operation: 'extract', text: 'Some text', focus: 'a '.repeat(200) },
+			{ operation: 'extract', text: 'Some text', extractOptions: { focus: 'a '.repeat(200) }},
 			noCall,
 		);
 		const node = new Lenz();
@@ -323,7 +293,7 @@ describe('Lenz node - Extract Claims', () => {
 
 	it('explains a no_match instead of returning a bare empty list', async () => {
 		const { output } = await runNode(
-			{ operation: 'extract', text: 'Some text', focus: 'unrelated topic' },
+			{ operation: 'extract', text: 'Some text', extractOptions: { focus: 'unrelated topic' }},
 			() => ({ status: 'no_match', statements: [] }),
 		);
 		const json = output[0].json as IDataObject;
@@ -386,7 +356,7 @@ describe('Lenz node - Extract Claims', () => {
 
 		it('asks for locate and lists every claim with its positions', async () => {
 			const { calls, output } = await runNode(
-				{ operation: 'extract', text: 'Alpha rose 5% in 2024. Beta fell 3% last year.', locate: true },
+				{ operation: 'extract', text: 'Alpha rose 5% in 2024. Beta fell 3% last year.', extractOptions: { locate: true }},
 				() => located,
 			);
 			expect(calls[0].body).toEqual({ text: 'Alpha rose 5% in 2024. Beta fell 3% last year.', locate: true });
@@ -397,7 +367,7 @@ describe('Lenz node - Extract Claims', () => {
 		});
 
 		it('says [] when every claim was dropped for not being in the text', async () => {
-			const { output } = await runNode({ operation: 'extract', text: 'x', locate: true }, () => ({
+			const { output } = await runNode({ operation: 'extract', text: 'x', extractOptions: { locate: true }}, () => ({
 				status: 'no_checkable_claim',
 				statements: [],
 			}));
@@ -405,7 +375,7 @@ describe('Lenz node - Extract Claims', () => {
 		});
 
 		it('keeps locations null when Lenz could not locate the claims', async () => {
-			const { output } = await runNode({ operation: 'extract', text: 'x', locate: true }, () => ({
+			const { output } = await runNode({ operation: 'extract', text: 'x', extractOptions: { locate: true }}, () => ({
 				status: 'ready',
 				statements: [
 					{ statement: 'Alpha rose 5% in 2024.', positions: null },
@@ -420,7 +390,7 @@ describe('Lenz node - Extract Claims', () => {
 		it('puts positions back on the field as written when it starts with blank lines', async () => {
 			// The node sends the trimmed text; Lenz counts from its first character.
 			const field = '\n\n  Alpha rose 5% in 2024. 🚀 Beta fell 3%.';
-			const { calls, output } = await runNode({ operation: 'extract', text: field, locate: true }, () => ({
+			const { calls, output } = await runNode({ operation: 'extract', text: field, extractOptions: { locate: true }}, () => ({
 				status: 'ready',
 				statements: [
 					{ statement: 'Alpha rose 5% in 2024.', positions: [{ start: 0, end: 22, text: 'Alpha rose 5% in 2024.' }] },
@@ -443,7 +413,7 @@ describe('Lenz node - Extract Claims', () => {
 
 		it('leaves null offsets null when shifting (a URL answer)', async () => {
 			const { output } = await runNode(
-				{ operation: 'extract', text: '  https://example.com/article', locate: true },
+				{ operation: 'extract', text: '  https://example.com/article', extractOptions: { locate: true }},
 				() => ({ status: 'ready', statements: [{ statement: 'A', positions: [{ start: null, end: null, text: 'A' }] }] }),
 			);
 			expect((output[0].json as IDataObject).locations).toEqual([
@@ -453,7 +423,7 @@ describe('Lenz node - Extract Claims', () => {
 
 		it('keeps locations null on a Focus no_match, which is not about locating', async () => {
 			const { output } = await runNode(
-				{ operation: 'extract', text: 'Some text', focus: 'unrelated', locate: true },
+				{ operation: 'extract', text: 'Some text', extractOptions: { focus: 'unrelated', locate: true }},
 				() => ({ status: 'no_match', statements: [] }),
 			);
 			expect(output[0].json).toMatchObject({ status: 'no_match', locations: null });
@@ -503,8 +473,13 @@ describe('Lenz node - Language "auto"', () => {
 		}
 	});
 
-	it.each(cases)('sends auto unchanged as body.language on %s', async (_op, params, responder, url) => {
-		const { calls } = await runNode({ ...params, language: 'auto' }, responder);
+	const withLanguage = (op: string, params: Record<string, unknown>, language: string): Record<string, unknown> => {
+		const col = op === 'extract' ? 'extractOptions' : op === 'reviewDraft' ? 'reviewOptions' : 'checkOptions';
+		return { ...params, [col]: { language } };
+	};
+
+	it.each(cases)('sends auto unchanged as body.language on %s', async (op, params, responder, url) => {
+		const { calls } = await runNode(withLanguage(op, params, 'auto'), responder);
 		const submit = calls.find((c) => c.method === 'POST' && c.url === url);
 		expect((submit?.body as IDataObject).language).toBe('auto');
 	});
@@ -517,8 +492,8 @@ describe('Lenz node - Language "auto"', () => {
 		expect(output[0].json.language).toBe('de');
 	});
 
-	it.each(cases)('sends no language key on %s when the field is empty', async (_op, params, responder, url) => {
-		const { calls } = await runNode({ ...params, language: '' }, responder);
+	it.each(cases)('sends no language key on %s when the field is empty', async (op, params, responder, url) => {
+		const { calls } = await runNode(withLanguage(op, params, ''), responder);
 		const submit = calls.find((c) => c.method === 'POST' && c.url === url);
 		expect(submit?.body).toBeDefined();
 		expect(submit?.body as IDataObject).not.toHaveProperty('language');
@@ -1416,9 +1391,7 @@ describe('Lenz node - Review', () => {
 			{
 				operation: 'reviewDraft',
 				draft: '  The Eiffel Tower opened in 1887.  ',
-				language: 'en',
-				visibility: 'unlisted',
-				reviewOptions: { maxVerifications: 2, depth: 'low', suggestEdits: true },
+				reviewOptions: { maxVerifications: 2, depth: 'low', suggestEdits: true , language: 'en', visibility: 'unlisted'},
 			},
 			(options) => {
 				if (options.method === 'POST') {
@@ -1489,15 +1462,14 @@ describe('Lenz node - Review', () => {
 
 		it('trims and attaches context to POST /review and differentiates Idempotency-Key', async () => {
 			const withoutCtx = await runNode(
-				{ operation: 'reviewDraft', draft: 'Revenue grew 12%.', waitForCompletion: false },
+				{ operation: 'reviewDraft', draft: 'Revenue grew 12%.', reviewOptions: { waitForCompletion: false }},
 				acceptReview,
 			);
 			const withCtxA = await runNode(
 				{
 					operation: 'reviewDraft',
 					draft: 'Revenue grew 12%.',
-					waitForCompletion: false,
-					reviewOptions: { context: '  Acme Corp Q4 2025 Report  ' },
+					reviewOptions: { context: '  Acme Corp Q4 2025 Report  ' , waitForCompletion: false},
 				},
 				acceptReview,
 			);
@@ -1505,8 +1477,7 @@ describe('Lenz node - Review', () => {
 				{
 					operation: 'reviewDraft',
 					draft: 'Revenue grew 12%.',
-					waitForCompletion: false,
-					reviewOptions: { context: 'Beta Corp Q4 2025 Report' },
+					reviewOptions: { context: 'Beta Corp Q4 2025 Report' , waitForCompletion: false},
 				},
 				acceptReview,
 			);
@@ -1526,15 +1497,14 @@ describe('Lenz node - Review', () => {
 			'omits context when blank or absent (%p) and preserves Idempotency-Key',
 			async (context) => {
 				const baseline = await runNode(
-					{ operation: 'reviewDraft', draft: 'Revenue grew 12%.', waitForCompletion: false },
+					{ operation: 'reviewDraft', draft: 'Revenue grew 12%.', reviewOptions: { waitForCompletion: false }},
 					acceptReview,
 				);
 				const run = await runNode(
 					{
 						operation: 'reviewDraft',
 						draft: 'Revenue grew 12%.',
-						waitForCompletion: false,
-						reviewOptions: context === undefined ? {} : { context },
+						reviewOptions: context === undefined ? { waitForCompletion: false } : { context, waitForCompletion: false },
 					},
 					acceptReview,
 				);
@@ -1553,8 +1523,7 @@ describe('Lenz node - Review', () => {
 				{
 					operation: 'reviewDraft',
 					draft: 'It launched last year.',
-					waitForCompletion: false,
-					reviewOptions: { context: ` ${exactEmoji} ` },
+					reviewOptions: { context: ` ${exactEmoji} ` , waitForCompletion: false},
 				},
 				acceptReview,
 			);
@@ -1596,13 +1565,12 @@ describe('Lenz node - Review', () => {
 					operation: 'reviewDraft',
 					inputSource: 'binary',
 					binaryPropertyName: 'file',
-					waitForCompletion: false,
-					reviewOptions: { context: 'Background title' },
+					reviewOptions: { context: 'Background title' , waitForCompletion: false},
 				},
 				noCall,
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 				[{ file: { buffer: dummyPdf, fileName: 'report.pdf', mimeType: 'application/pdf' } }],
 			);
 			await expect(new Lenz().execute.call(ctx.ctx)).rejects.toThrow(
@@ -1619,8 +1587,7 @@ describe('Lenz node - Review', () => {
 					operation: 'reviewDraft',
 					inputSource: 'binary',
 					binaryPropertyName: 'file',
-					waitForCompletion: false,
-					reviewOptions: { context: '   ' },
+					reviewOptions: { context: '   ' , waitForCompletion: false},
 				},
 				(options) => {
 					captured = options;
@@ -1628,7 +1595,7 @@ describe('Lenz node - Review', () => {
 				},
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 				[{ file: { buffer: dummyPdf, fileName: 'report.pdf', mimeType: 'application/pdf' } }],
 			);
 			expect(captured?.url).toBe('/review/file');
@@ -1644,8 +1611,7 @@ describe('Lenz node - Review', () => {
 					{
 						operation: 'reviewDraft',
 						draft: 'Revenue grew 12% in Q4.',
-						waitForCompletion: false,
-						reviewOptions,
+						reviewOptions: { ...reviewOptions, waitForCompletion: false },
 					},
 					(options) => {
 						captured.push({
@@ -1656,11 +1622,11 @@ describe('Lenz node - Review', () => {
 					},
 					false,
 					1,
-					{ typeVersion: 2 },
+					{ typeVersion: 3 },
 				);
 
 			await run({});
-			await run({ excludeSources: '  , ,  ' });
+			await run({ excludeSources: '  ,  ' });
 			await run({ excludeSources: ' acme.com, https://example.com/self, 10.1038/nature12373 ' });
 			await run({ excludeSources: 'other.org' });
 
@@ -1686,8 +1652,7 @@ describe('Lenz node - Review', () => {
 					{
 						operation: 'reviewDraft',
 						draft: 'Paris, Texas was released in 1984.',
-						waitForCompletion: false,
-						reviewOptions: { excludeSources },
+						reviewOptions: { excludeSources , waitForCompletion: false},
 					},
 					(options) => {
 						captured.push((options.body as IDataObject).exclude_sources as string[]);
@@ -1695,7 +1660,7 @@ describe('Lenz node - Review', () => {
 					},
 					false,
 					1,
-					{ typeVersion: 2 },
+					{ typeVersion: 3 },
 				);
 
 			// Multiline: splits on newlines only, keeping literal commas intact.
@@ -1724,8 +1689,7 @@ describe('Lenz node - Review', () => {
 						operation: 'reviewDraft',
 						inputSource: 'binary',
 						binaryPropertyName: 'file',
-						waitForCompletion: false,
-						reviewOptions,
+						reviewOptions: { ...reviewOptions, waitForCompletion: false },
 					},
 					(options) => {
 						captured.push({
@@ -1737,7 +1701,7 @@ describe('Lenz node - Review', () => {
 					},
 					false,
 					1,
-					{ typeVersion: 2 },
+					{ typeVersion: 3 },
 					[{ file: { buffer: dummyPdf, fileName: 'report.pdf', mimeType: 'application/pdf' } }],
 				);
 
@@ -1761,13 +1725,12 @@ describe('Lenz node - Review', () => {
 				{
 					operation: 'reviewDraft',
 					draft: 'Draft text.',
-					waitForCompletion: false,
-					reviewOptions: { excludeSources: twenty },
+					reviewOptions: { excludeSources: twenty , waitForCompletion: false},
 				},
 				() => ({ review_id: 'rev_20', status: 'queued' }),
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 			);
 			expect((ok.calls[0].body as IDataObject).exclude_sources).toHaveLength(20);
 
@@ -1776,13 +1739,12 @@ describe('Lenz node - Review', () => {
 				{
 					operation: 'reviewDraft',
 					draft: 'Draft text.',
-					waitForCompletion: false,
-					reviewOptions: { excludeSources: twentyOne },
+					reviewOptions: { excludeSources: twentyOne , waitForCompletion: false},
 				},
 				noCall,
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 			);
 			await expect(new Lenz().execute.call(overText.ctx)).rejects.toThrow(
 				/Exclude Sources can hold at most 20 entries, got 21/,
@@ -1794,13 +1756,12 @@ describe('Lenz node - Review', () => {
 					operation: 'reviewDraft',
 					inputSource: 'binary',
 					binaryPropertyName: 'file',
-					waitForCompletion: false,
-					reviewOptions: { excludeSources: twentyOne },
+					reviewOptions: { excludeSources: twentyOne , waitForCompletion: false},
 				},
 				noCall,
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 				[{ file: { buffer: Buffer.from('%PDF-1.4 x'), fileName: 'a.pdf', mimeType: 'application/pdf' } }],
 			);
 			await expect(new Lenz().execute.call(overBinary.ctx)).rejects.toThrow(
@@ -1817,13 +1778,12 @@ describe('Lenz node - Review', () => {
 					{
 						operation: 'reviewDraft',
 						draft: 'Draft text.',
-						waitForCompletion: false,
-						reviewOptions: { excludeSources: bad },
+						reviewOptions: { excludeSources: bad , waitForCompletion: false},
 					},
 					noCall,
 					false,
 					1,
-					{ typeVersion: 2 },
+					{ typeVersion: 3 },
 				);
 				await expect(new Lenz().execute.call(badCtx.ctx)).rejects.toThrow(
 					new RegExp(`Exclude Sources must be text, but the expression returned ${label}`),
@@ -1842,7 +1802,7 @@ describe('Lenz node - Review', () => {
 					{
 						operation: 'extract',
 						text: 'It grew 12% in Q4.',
-						...(context !== undefined ? { context } : {}),
+						...(context !== undefined ? { extractOptions: { context } } : {}),
 					},
 					(options) => {
 						captured.push({
@@ -1856,7 +1816,7 @@ describe('Lenz node - Review', () => {
 					},
 					false,
 					1,
-					{ typeVersion: 2 },
+					{ typeVersion: 3 },
 				);
 
 			await run(undefined);
@@ -1879,21 +1839,21 @@ describe('Lenz node - Review', () => {
 			const maxEmoji = '🙂'.repeat(1500);
 			expect(maxEmoji.length).toBe(3000);
 			const ok = await runNode(
-				{ operation: 'extract', text: 'Revenue grew 12%.', context: maxEmoji },
+				{ operation: 'extract', text: 'Revenue grew 12%.', extractOptions: { context: maxEmoji }},
 				() => ({ status: 'ready', statements: [{ statement: 'Revenue grew 12%.', positions: null }] }),
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 			);
 			expect((ok.calls[0].body as IDataObject).context).toBe(maxEmoji);
 
 			const overEmoji = '🙂'.repeat(1501);
 			const overCtx = createContext(
-				{ operation: 'extract', text: 'Revenue grew 12%.', context: overEmoji },
+				{ operation: 'extract', text: 'Revenue grew 12%.', extractOptions: { context: overEmoji }},
 				noCall,
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 			);
 			await expect(new Lenz().execute.call(overCtx.ctx)).rejects.toThrow(
 				/Context can be at most 1500 characters, got 1501/,
@@ -1906,11 +1866,11 @@ describe('Lenz node - Review', () => {
 				[123, 'number'],
 			] as const) {
 				const badCtx = createContext(
-					{ operation: 'extract', text: 'Revenue grew 12%.', context: bad },
+					{ operation: 'extract', text: 'Revenue grew 12%.', extractOptions: { context: bad }},
 					noCall,
 					false,
 					1,
-					{ typeVersion: 2 },
+					{ typeVersion: 3 },
 				);
 				await expect(new Lenz().execute.call(badCtx.ctx)).rejects.toThrow(
 					new RegExp(`Context must be text, but the expression returned ${label}`),
@@ -1926,12 +1886,11 @@ describe('Lenz node - Review', () => {
 					operation: 'extract',
 					inputSource: 'binary',
 					binaryPropertyName: 'file',
-					context: 'Background title',
-				},
+				 extractOptions: { context: 'Background title' }},
 				noCall,
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 				[{ file: { buffer: dummyPdf, fileName: 'report.pdf', mimeType: 'application/pdf' } }],
 			);
 			await expect(new Lenz().execute.call(badCtx.ctx)).rejects.toThrow(
@@ -1945,15 +1904,14 @@ describe('Lenz node - Review', () => {
 					operation: 'extract',
 					inputSource: 'binary',
 					binaryPropertyName: 'file',
-					context: '   ',
-				},
+				 extractOptions: { context: '   ' }},
 				(options) => {
 					captured = options;
 					return { status: 'ready', statements: [] };
 				},
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 				[{ file: { buffer: dummyPdf, fileName: 'report.pdf', mimeType: 'application/pdf' } }],
 			);
 			expect(captured?.url).toBe('/extract/file');
@@ -1963,11 +1921,11 @@ describe('Lenz node - Review', () => {
 		it('rejects bare HTTP(S) URL + non-empty context before submission while allowing prose containing URLs', async () => {
 			for (const urlText of ['https://example.com/article', '  HTTP://EXAMPLE.COM/page  ']) {
 				const badCtx = createContext(
-					{ operation: 'extract', text: urlText, context: 'Acme Corp Q4' },
+					{ operation: 'extract', text: urlText, extractOptions: { context: 'Acme Corp Q4' }},
 					noCall,
 					false,
 					1,
-					{ typeVersion: 2 },
+					{ typeVersion: 3 },
 				);
 				await expect(new Lenz().execute.call(badCtx.ctx)).rejects.toThrow(
 					/Context is only supported for text extractions, not bare URLs/,
@@ -1977,11 +1935,11 @@ describe('Lenz node - Review', () => {
 
 			// Bare URL with blank context is still allowed.
 			const blankUrl = await runNode(
-				{ operation: 'extract', text: 'https://example.com/article', context: '   ' },
+				{ operation: 'extract', text: 'https://example.com/article', extractOptions: { context: '   ' }},
 				() => ({ status: 'ready', statements: [] }),
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 			);
 			expect((blankUrl.calls[0].body as IDataObject).text).toBe('https://example.com/article');
 			expect(blankUrl.calls[0].body as IDataObject).not.toHaveProperty('context');
@@ -1991,12 +1949,11 @@ describe('Lenz node - Review', () => {
 				{
 					operation: 'extract',
 					text: 'See https://example.com/article for Q4 revenue numbers.',
-					context: 'Acme Corp Q4 2025 Earnings',
-				},
+				 extractOptions: { context: 'Acme Corp Q4 2025 Earnings' }},
 				() => ({ status: 'ready', statements: [] }),
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 			);
 			expect((prose.calls[0].body as IDataObject).context).toBe('Acme Corp Q4 2025 Earnings');
 		});
@@ -2049,7 +2006,7 @@ describe('Lenz node - Review', () => {
 
 	it('returns the review_id at once without waiting', async () => {
 		const { output, calls } = await runNode(
-			{ operation: 'reviewDraft', draft: 'x', waitForCompletion: false },
+			{ operation: 'reviewDraft', draft: 'x', reviewOptions: { waitForCompletion: false }},
 			() => ({ review_id: 'rev_9', status: 'queued' }),
 		);
 		expect(calls).toHaveLength(1);
@@ -2128,7 +2085,7 @@ describe('Lenz node - Review', () => {
 
 	it('Get Review fetches by id, using repeatable canonical ?triage= params when Issues Only is enabled', async () => {
 		const { output, calls } = await runNode(
-			{ operation: 'getReview', reviewId: ' rev/1 ', issuesOnly: true },
+			{ operation: 'getReview', reviewId: ' rev/1 ', getReviewOptions: { issuesOnly: true }},
 			() => completedReview('clean'),
 		);
 		expect(calls[0].url).toBe('/reviews/rev%2F1');
@@ -2354,7 +2311,7 @@ describe('Lenz node - Review hardening', () => {
 	it('names the reviews already accepted when a later item fails for good', async () => {
 		let posts = 0;
 		const ctx = createContext(
-			{ operation: 'reviewDraft', draft: 'x', waitForCompletion: false },
+			{ operation: 'reviewDraft', draft: 'x', reviewOptions: { waitForCompletion: false }},
 			(options) => {
 				if (options.method !== 'POST') return done;
 				posts += 1;
@@ -2476,7 +2433,7 @@ describe('Lenz node - second review fixes', () => {
 	it('lists every earlier job: the note is the only place they survive', async () => {
 		let posts = 0;
 		const ctx = createContext(
-			{ operation: 'reviewDraft', draft: 'x', waitForCompletion: false },
+			{ operation: 'reviewDraft', draft: 'x', reviewOptions: { waitForCompletion: false }},
 			(options) => {
 				if (options.method !== 'POST') return done;
 				posts += 1;
@@ -2572,22 +2529,17 @@ describe('Lenz node - No Public Record', () => {
 			findings: [{ index: 0, verifier: 'fact', statement: 'A', status: 'completed', verdict: 'No Public Record', confidence: 'medium', triage: 'review' }],
 		});
 
-		it.each([1.2, 1.3])(
-			'follows clean exactly as before on a version %s node, and passes the No Public Record finding row on',
-			async (typeVersion) => {
-				for (const [result, passed] of [
-					['clean', true],
-					['needs_review', false],
-					['issues_found', false],
-					['incomplete', false],
-				] as const) {
-					const { output } = await runNode(
-						{ operation: 'getReview', reviewId: 'rev_1' },
-						() => review(result),
-						false,
-						1,
-						{ typeVersion },
-					);
+		it('follows clean and passes the No Public Record finding row on', async () => {
+			for (const [result, passed] of [
+				['clean', true],
+				['needs_review', false],
+				['issues_found', false],
+				['incomplete', false],
+			] as const) {
+				const { output } = await runNode(
+					{ operation: 'getReview', reviewId: 'rev_1' },
+					() => review(result),
+				);
 					const json = output[0].json as IDataObject;
 					expect(json.passed).toBe(passed);
 					expect((json.findings as IDataObject[])[0].verdict).toBe('No Public Record');
@@ -2609,9 +2561,7 @@ describe('Lenz node - file upload and export', () => {
 					operation: 'extract',
 					inputSource: 'binary',
 					binaryPropertyName: 'data',
-					focus: 'financial figures',
-					language: 'en',
-				},
+				 extractOptions: { focus: 'financial figures', language: 'en' }},
 				(options) => {
 					capturedOptions = options;
 					return {
@@ -2622,7 +2572,7 @@ describe('Lenz node - file upload and export', () => {
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 				[{ data: { buffer: dummyDocx, fileName: 'report.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' } }],
 			);
 
@@ -2651,7 +2601,7 @@ describe('Lenz node - file upload and export', () => {
 		it('extract: Locate Claims sends the multipart field locate as the string "true"', async () => {
 			let capturedOptions: IHttpRequestOptions | undefined;
 			const { output } = await runNode(
-				{ operation: 'extract', inputSource: 'binary', binaryPropertyName: 'data', locate: true },
+				{ operation: 'extract', inputSource: 'binary', binaryPropertyName: 'data', extractOptions: { locate: true }},
 				(options) => {
 					capturedOptions = options;
 					return {
@@ -2661,7 +2611,7 @@ describe('Lenz node - file upload and export', () => {
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 				[{ data: { buffer: Buffer.from('%PDF-1.7 test'), fileName: 'report.pdf', mimeType: 'application/pdf' } }],
 			);
 			const bodyString = (capturedOptions!.body as Buffer).toString('utf8');
@@ -2688,7 +2638,7 @@ describe('Lenz node - file upload and export', () => {
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 				[{ data: { buffer: dummyDocx, mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' } }],
 			);
 
@@ -2710,7 +2660,7 @@ describe('Lenz node - file upload and export', () => {
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 			);
 
 			expect(capturedOptions!.url).toBe('/extract');
@@ -2728,12 +2678,10 @@ describe('Lenz node - file upload and export', () => {
 					operation: 'reviewDraft',
 					inputSource: 'binary',
 					binaryPropertyName: 'attachment',
-					waitForCompletion: true,
-					visibility: 'private',
 					reviewOptions: {
 						maxWaitSeconds: 300,
 						webhookUrl: 'https://webhook.example/review',
-					},
+					 waitForCompletion: true, visibility: 'private'},
 				},
 				(options) => {
 					if (options.method === 'POST' && options.url === '/review/file') {
@@ -2753,7 +2701,7 @@ describe('Lenz node - file upload and export', () => {
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 				[{ attachment: { buffer: dummyPdf, fileName: 'paper.pdf', mimeType: 'application/pdf' } }],
 			);
 
@@ -2782,8 +2730,7 @@ describe('Lenz node - file upload and export', () => {
 				{
 					operation: 'reviewDraft',
 					inputSource: 'binary',
-					waitForCompletion: false,
-				},
+				 reviewOptions: { waitForCompletion: false }},
 				(options) => {
 					if (options.method === 'POST' && options.url === '/review/file') {
 						attempts++;
@@ -2798,7 +2745,7 @@ describe('Lenz node - file upload and export', () => {
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 				[{ data: { buffer: dummyDocx, fileName: 'doc.docx' } }],
 			);
 
@@ -2820,7 +2767,7 @@ describe('Lenz node - file upload and export', () => {
 					noCall,
 					false,
 					1,
-					{ typeVersion: 1.3 },
+					{ typeVersion: 3 },
 					[{ data: { buffer: emptyBuffer, fileName: 'empty.docx' } }],
 				),
 			).rejects.toThrow('Binary field "data" is empty (0 bytes)');
@@ -2838,7 +2785,7 @@ describe('Lenz node - file upload and export', () => {
 					noCall,
 					false,
 					1,
-					{ typeVersion: 1.3 },
+					{ typeVersion: 3 },
 					[{ data: { buffer: oversizedBuffer, fileName: 'big.docx' } }],
 				),
 			).rejects.toThrow('exceeds the 10 MB (10,485,760 bytes) limit');
@@ -2867,7 +2814,7 @@ describe('Lenz node - file upload and export', () => {
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 			);
 
 			expect(capturedOptions).toBeDefined();
@@ -2914,7 +2861,7 @@ describe('Lenz node - file upload and export', () => {
 				},
 				true,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 			);
 
 			// Under continueOnFail, error output is returned
@@ -2938,16 +2885,15 @@ describe('Lenz node - file upload and export', () => {
 				},
 				true,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 			);
 
 			const json = output[0].json as IDataObject;
 			expect(json.code).toBe('not_ready');
 		});
 
-		it.each([1.2, 1.3])(
-			'exportReview: hydrates binary error body at typeVersion %s for thrown error description and continueOnFail output',
-			async (typeVersion) => {
+		it('exportReview: hydrates binary error body for thrown error description and continueOnFail output', async () => {
+			const typeVersion = 3;
 				const errorDetail = 'URL-sourced reviews cannot be exported as DOCX.';
 				const errorBuf = Buffer.from(
 					JSON.stringify({
@@ -3030,7 +2976,7 @@ describe('Lenz node - file upload and export', () => {
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 				[{ file: { buffer: bufA, fileName: 'doc.pdf', mimeType: 'application/pdf' } }],
 			);
 
@@ -3046,7 +2992,7 @@ describe('Lenz node - file upload and export', () => {
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 				[{ file: { buffer: bufB, fileName: 'doc.pdf', mimeType: 'application/pdf' } }],
 			);
 
@@ -3064,12 +3010,11 @@ describe('Lenz node - file upload and export', () => {
 					operation: 'reviewDraft',
 					inputSource: 'binary',
 					binaryPropertyName: 'file',
-					waitForCompletion: false,
 					reviewOptions: {
 						depth: 'deep',
 						maxVerifications: 2,
 						suggestEdits: true,
-					},
+					 waitForCompletion: false},
 					additionalFields: {
 						supplied_sources: {
 							sources: [
@@ -3084,7 +3029,7 @@ describe('Lenz node - file upload and export', () => {
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 				[{ file: { buffer: dummyDocx, fileName: 'brief.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' } }],
 			);
 
@@ -3125,7 +3070,7 @@ describe('Lenz node - file upload and export', () => {
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 				[{ file: { buffer: Buffer.from('test-tmp'), fileName: 'export.tmp', mimeType: docxMime } }],
 			);
 
@@ -3186,7 +3131,7 @@ describe('Lenz node - file upload and export', () => {
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 				[{ data: { buffer: dummyAudio, fileName, mimeType: mime } }],
 			);
 
@@ -3218,8 +3163,7 @@ describe('Lenz node - file upload and export', () => {
 					operation: 'reviewDraft',
 					inputSource: 'binary',
 					binaryPropertyName: 'data',
-					waitForCompletion: true,
-				},
+				 reviewOptions: { waitForCompletion: true }},
 				(options) => {
 					if (options.method === 'POST' && options.url === '/review/file') {
 						submitOptions = options;
@@ -3238,7 +3182,7 @@ describe('Lenz node - file upload and export', () => {
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 				[{ data: { buffer: dummyAudio, fileName, mimeType: mime } }],
 			);
 
@@ -3263,14 +3207,13 @@ describe('Lenz node - file upload and export', () => {
 					operation: 'extract',
 					inputSource: 'text',
 					text: '   ',
-					focus: longFocus,
-				},
+				 extractOptions: { focus: longFocus }},
 				() => {
 					throw new Error('Should not be called');
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 			);
 
 			expect(output).toHaveLength(1);
@@ -3295,7 +3238,7 @@ describe('Lenz node - file upload and export', () => {
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 			);
 
 			expect(output).toHaveLength(1);
@@ -3321,7 +3264,7 @@ describe('Lenz node - file upload and export', () => {
 					}),
 					false,
 					1,
-					{ typeVersion: 1.3 },
+					{ typeVersion: 3 },
 				),
 			).rejects.toThrow('Lenz returned an empty document export.');
 		});
@@ -3337,16 +3280,14 @@ describe('Lenz node - file upload and export', () => {
 					operation: 'extract',
 					inputSource: 'binary',
 					binaryPropertyName: 'data',
-					startPage: 2,
-					endPage: 6,
-				},
+				 extractOptions: { startPage: 2, endPage: 6 }},
 				(options) => {
 					extractSubmit = options;
 					return { status: 'ready', claims: [], identified_claims: [], language: 'en' };
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 				[{ data: { buffer: dummyPdf, fileName: 'paper.pdf', mimeType: 'application/pdf' } }],
 			);
 			const extractBody = (extractSubmit!.body as Buffer).toString('utf8');
@@ -3358,17 +3299,14 @@ describe('Lenz node - file upload and export', () => {
 					operation: 'reviewDraft',
 					inputSource: 'binary',
 					binaryPropertyName: 'data',
-					waitForCompletion: false,
-					startPage: 3,
-					endPage: 8,
-				},
+				 reviewOptions: { waitForCompletion: false, startPage: 3, endPage: 8 }},
 				(options) => {
 					reviewSubmit = options;
 					return { review_id: 'rev_pdf_range', status: 'queued' };
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 				[{ data: { buffer: dummyPdf, fileName: 'paper.pdf', mimeType: 'application/pdf' } }],
 			);
 			const reviewBody = (reviewSubmit!.body as Buffer).toString('utf8');
@@ -3381,13 +3319,11 @@ describe('Lenz node - file upload and export', () => {
 						operation: 'reviewDraft',
 						inputSource: 'binary',
 						binaryPropertyName: 'data',
-						startPage: 1,
-						endPage: 3,
-					},
+					 reviewOptions: { startPage: 1, endPage: 3 }},
 					noCall,
 					false,
 					1,
-					{ typeVersion: 1.3 },
+					{ typeVersion: 3 },
 					[{ data: { buffer: dummyDocx, fileName: 'report.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' } }],
 				),
 			).rejects.toThrow('only supported for PDF (.pdf) files');
@@ -3398,13 +3334,11 @@ describe('Lenz node - file upload and export', () => {
 						operation: 'extract',
 						inputSource: 'binary',
 						binaryPropertyName: 'data',
-						startPage: 10,
-						endPage: 3,
-					},
+					 extractOptions: { startPage: 10, endPage: 3 }},
 					noCall,
 					false,
 					1,
-					{ typeVersion: 1.3 },
+					{ typeVersion: 3 },
 					[{ data: { buffer: dummyPdf, fileName: 'paper.pdf', mimeType: 'application/pdf' } }],
 				),
 			).rejects.toThrow('Start Page (PDF) must be less than or equal to End Page (PDF)');
@@ -3519,7 +3453,7 @@ describe('Lenz node - canonical check, certificate, and review verifiers capabil
 			},
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(calls).toHaveLength(2);
 		expect(calls[0].url).toBe('/checks');
@@ -3555,7 +3489,7 @@ describe('Lenz node - canonical check, certificate, and review verifiers capabil
 			},
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(calls).toHaveLength(2);
 		expect(calls[0].url).toBe('/certificates');
@@ -3566,40 +3500,40 @@ describe('Lenz node - canonical check, certificate, and review verifiers capabil
 
 	it('reviewDraft validates verifiers on v2 and omits verifiers when empty', async () => {
 		const omitRun = await runNode(
-			{ operation: 'reviewDraft', draft: 'Draft.', waitForCompletion: false, reviewOptions: { verifiers: [] } },
+			{ operation: 'reviewDraft', draft: 'Draft.', reviewOptions: { verifiers: [] , waitForCompletion: false} },
 			() => ({ review_id: 'rev_all', status: 'queued' }),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(omitRun.calls[0].body).not.toHaveProperty('verifiers');
 
 		const csvRun = await runNode(
-			{ operation: 'reviewDraft', draft: 'Draft.', waitForCompletion: false, reviewOptions: { verifiers: 'logic, fact, logic' } },
+			{ operation: 'reviewDraft', draft: 'Draft.', reviewOptions: { verifiers: 'logic, fact, logic' , waitForCompletion: false} },
 			() => ({ review_id: 'rev_csv', status: 'queued' }),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect((csvRun.calls[0].body as IDataObject).verifiers).toEqual(['fact', 'logic']);
 
 		await expect(
 			runNode(
-				{ operation: 'reviewDraft', draft: 'Draft.', waitForCompletion: false, reviewOptions: { verifiers: ['bogus'] } },
+				{ operation: 'reviewDraft', draft: 'Draft.', reviewOptions: { verifiers: ['bogus'] , waitForCompletion: false} },
 				noCall,
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 			),
 		).rejects.toThrow(/Invalid Verifiers value/);
 
 		await expect(
 			runNode(
-				{ operation: 'reviewDraft', draft: 'Draft.', waitForCompletion: false, reviewOptions: { verifiers: 123 } },
+				{ operation: 'reviewDraft', draft: 'Draft.', reviewOptions: { verifiers: 123 , waitForCompletion: false} },
 				noCall,
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 			),
 		).rejects.toThrow(/Verifiers must be a list/);
 	});
@@ -3734,12 +3668,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				items: {
 					item: [{ statement: 'The Eiffel Tower is 330 metres tall.', context: 'Paris landmarks' }],
 				},
-				context: 'Shared disambiguation',
-				excludeSources: 'acme.com, https://example.com/self\n10.1038/nature12373',
-				suggestRewrite: true,
-				language: 'en',
-				visibility: 'private',
-				waitForCompletion: true,
+				checkOptions: { context: 'Shared disambiguation', excludeSources: 'acme.com\nhttps://example.com/self\n10.1038/nature12373', suggestRewrite: true, language: 'en', visibility: 'private', waitForCompletion: true },
 			},
 			(opts) => {
 				if (opts.method === 'POST' && opts.url === '/check') {
@@ -3772,7 +3701,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			},
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 
 		expect(calls).toHaveLength(3);
@@ -3803,7 +3732,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			() => ({ check_id: 'chk_456', status: 'completed', result: 'issues_found', findings: [] }),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(getRun.calls[0].method).toBe('GET');
 		expect(getRun.calls[0].url).toBe('/checks/chk_456');
@@ -3814,7 +3743,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			() => ({ check_id: 'chk_456', status: 'cancelled', result: null, findings: [] }),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(cancelRun.calls[0].method).toBe('POST');
 		expect(cancelRun.calls[0].url).toBe('/checks/chk_456/cancel');
@@ -3840,12 +3769,11 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				operation: 'check',
 				verifier: 'math',
 				items: { item: [{ statement: '10% of 200 is 20.' }] },
-				waitForCompletion: false,
-			},
+			 checkOptions: { waitForCompletion: false }},
 			() => ({ check_id: 'chk_mw', status: 'queued' }),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(noWait.calls[0].body).toEqual({
 			verifier: 'math',
@@ -3864,8 +3792,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				operation: 'check',
 				verifier: 'citation',
 				items: { item: [{ statement: 'According to [1].', url: 'https://example.com/1' }] },
-				waitForCompletion: true,
-				citationOptions: { maxWaitSeconds: 10 },
+				checkOptions: { maxWaitSeconds: 10 , waitForCompletion: true},
 			},
 			(opts) => {
 				if (opts.method === 'POST' && opts.url === '/check') {
@@ -3883,7 +3810,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			},
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(attempts).toBe(2);
 		expect(inFlightAndTimeout.output[0].json).toMatchObject({
@@ -3907,7 +3834,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				noCall,
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 			),
 		).rejects.toThrow(/at most 20 items/);
 
@@ -3917,12 +3844,11 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 					operation: 'check',
 					verifier: 'fact',
 					items: { item: [{ statement: 'Stmt 1' }] },
-					excludeSources: Array.from({ length: 21 }, (_, i) => `ex${i}.com`).join(', '),
-				},
+				 checkOptions: { excludeSources: Array.from({ length: 21 }, (_, i) => `ex${i}.com`).join(', ') }},
 				noCall,
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 			),
 		).rejects.toThrow(/at most 20 entries/);
 	});
@@ -3932,14 +3858,12 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			{
 				operation: 'check',
 				verifier: 'fact',
-				reviewId: '  rev_abc123  ',
 				items: { item: [{ statement: 'Claim A', review_index: '3' }, { review_index: '7' }] },
-				waitForCompletion: false,
-			},
+			 checkOptions: { reviewId: '  rev_abc123  ', waitForCompletion: false }},
 			() => ({ check_id: 'chk_rev_fact', status: 'queued' }),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(factLinked.calls[0].body).toEqual({
 			verifier: 'fact',
@@ -3953,14 +3877,12 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			{
 				operation: 'check',
 				verifier: 'citation',
-				reviewId: 'rev_abc123',
 				items: { item: [{ review_index: '0' }, { review_index: '2' }] },
-				waitForCompletion: false,
-			},
+			 checkOptions: { reviewId: 'rev_abc123', waitForCompletion: false }},
 			() => ({ check_id: 'chk_rev_cit', status: 'queued' }),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(citLinked.calls[0].body).toEqual({
 			verifier: 'citation',
@@ -3981,7 +3903,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				noCall,
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 			),
 		).rejects.toThrow(/Review Index requires a Review ID/);
 
@@ -3990,13 +3912,12 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				{
 					operation: 'check',
 					verifier: 'fact',
-					reviewId: 'rev_abc123',
 					items: { item: [{ statement: 'Claim A', review_index: '-2' }] },
-				},
+				 checkOptions: { reviewId: 'rev_abc123' }},
 				noCall,
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 			),
 		).rejects.toThrow(/Review Index must be a non-negative whole number/);
 	});
@@ -4028,7 +3949,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(output[0].json.unchecked).toEqual([
 			{
@@ -4054,8 +3975,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				operation: 'extract',
 				inputSource: 'text',
 				text: '   Revenue grew 12%.',
-				locate: true,
-			},
+			 extractOptions: { locate: true }},
 			() => ({
 				status: 'ok',
 				statements: [
@@ -4067,7 +3987,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(output[0].json.statement).toBe('Revenue grew 12%.');
 		expect(output[0].json.claim).toBe('Revenue grew 12%.');
@@ -4091,12 +4011,11 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			{
 				operation: 'reviewDraft',
 				draft: '  The Eiffel Tower is 330 metres tall.  ',
-				waitForCompletion: false,
-			},
+			 reviewOptions: { waitForCompletion: false }},
 			() => ({ review_id: 'rev_v2_default', status: 'queued' }),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(defaultRun.calls[0].body).toEqual({
 			text: 'The Eiffel Tower is 330 metres tall.',
@@ -4109,13 +4028,12 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			{
 				operation: 'reviewDraft',
 				draft: 'A custom budget draft.',
-				waitForCompletion: false,
-				reviewOptions: { maxChecks: 50, suggestEdits: true },
+				reviewOptions: { maxChecks: 50, suggestEdits: true , waitForCompletion: false},
 			},
 			() => ({ review_id: 'rev_v2_custom', status: 'queued' }),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(customRun.calls[0].body).toEqual({
 			text: 'A custom budget draft.',
@@ -4128,13 +4046,12 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			{
 				operation: 'reviewDraft',
 				draft: 'Zero budget draft.',
-				waitForCompletion: false,
-				reviewOptions: { maxChecks: 0 },
+				reviewOptions: { maxChecks: 0 , waitForCompletion: false},
 			},
 			() => ({ review_id: 'rev_v2_zero', status: 'queued' }),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(zeroRun.calls[0].body).toEqual({
 			text: 'Zero budget draft.',
@@ -4153,7 +4070,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 					noCall,
 					false,
 					1,
-					{ typeVersion: 2 },
+					{ typeVersion: 3 },
 				),
 			).rejects.toThrow(/Max Checks must be a whole number from 0 to 100/);
 		}
@@ -4168,8 +4085,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				operation: 'reviewDraft',
 				inputSource: 'binary',
 				binaryPropertyName: 'file',
-				waitForCompletion: false,
-				reviewOptions: { maxChecks: 40, suggestEdits: true },
+				reviewOptions: { maxChecks: 40, suggestEdits: true , waitForCompletion: false},
 			},
 			(options) => {
 				capturedOptions = options;
@@ -4177,7 +4093,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			},
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 			[
 				{
 					file: {
@@ -4209,7 +4125,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			() => ({ ...usageBody }),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(v2Usage.output[0].json).not.toHaveProperty('ask');
 		expect(v2Usage.output[0].json.verify).toMatchObject({
@@ -4243,7 +4159,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			},
 			true,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(errOut[0].json).toMatchObject({
 			status_code: 402,
@@ -4270,7 +4186,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			},
 			true,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(pluralOut[0].json.error_description).toContain('This call costs 5 checks and you have 2 left.');
 	});
@@ -4410,7 +4326,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 		sleepMock.mockClear();
 		let pollCount = 0;
 		const draftRun = await runNode(
-			{ operation: 'reviewDraft', draft: 'Draft text with facts.', waitForCompletion: true },
+			{ operation: 'reviewDraft', draft: 'Draft text with facts.', reviewOptions: { waitForCompletion: true }},
 			(opts) => {
 				if (opts.method === 'POST' && opts.url === '/review') {
 					return { review_id: 'rev_psw_1', status: 'queued' };
@@ -4452,7 +4368,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			},
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 
 		expect(sleepMock.mock.calls[0][0]).toBe(7000);
@@ -4479,7 +4395,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(getRunning.output[0].json).toMatchObject({
 			passed: null,
@@ -4514,7 +4430,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(listed.output.map((item) => item.json)).toEqual([
 			{
@@ -4572,8 +4488,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				operation: 'check',
 				verifier: 'fact',
 				items: { item: [{ statement: 'The Eiffel Tower is 330 metres tall.' }] },
-				waitForCompletion: true,
-			},
+			 checkOptions: { waitForCompletion: true }},
 			(opts) => {
 				if (opts.method === 'POST' && opts.url === '/check') {
 					return { check_id: 'chk_psw_1', status: 'queued' };
@@ -4614,7 +4529,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			},
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(polledCheck.output[0].json).toMatchObject({
 			passed: true,
@@ -4629,8 +4544,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				operation: 'check',
 				verifier: 'math',
 				items: { item: [{ statement: '2 + 2 = 4' }] },
-				waitForCompletion: false,
-			},
+			 checkOptions: { waitForCompletion: false }},
 			() => ({
 				check_id: 'chk_psw_sync',
 				verifier: 'math',
@@ -4643,7 +4557,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(syncCheck.output[0].json).toMatchObject({
 			passed: true,
@@ -4667,7 +4581,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(fetchedCheck.output[0].json).toMatchObject({
 			passed: null,
@@ -4691,7 +4605,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(cancelledCheck.output[0].json).toMatchObject({
 			passed: null,
@@ -4763,7 +4677,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				}),
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 			);
 			expect(res.output[0].json).toMatchObject({
 				passed: expectedPassed,
@@ -4787,7 +4701,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(okOnly.output[0].json.passed).toBe(true);
 
@@ -4804,7 +4718,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(reviewOnly.output[0].json.passed).toBe(false);
 
@@ -4825,7 +4739,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(listed.output[0].json).toMatchObject({
 			passed: false,
@@ -4838,7 +4752,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 
 	it('getReview sends repeated triage query params and rejects invalid or conflicting filter combinations', async () => {
 		const multi = await runNode(
-			{ operation: 'getReview', reviewId: 'rev_triage_1', triage: ['fix', 'review', 'fix'] },
+			{ operation: 'getReview', reviewId: 'rev_triage_1', getReviewOptions: { triage: ['fix', 'review', 'fix'] }},
 			() => ({
 				review_id: 'rev_triage_1',
 				status: 'completed',
@@ -4848,14 +4762,14 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(multi.calls[0].url).toBe('/reviews/rev_triage_1');
 		expect(multi.calls[0].qs).toEqual({ triage: ['fix', 'review'] });
 		expect(multi.calls[0].arrayFormat).toBe('repeat');
 
 		const singleExpr = await runNode(
-			{ operation: 'getReview', reviewId: 'rev_triage_2', triage: 'ok' },
+			{ operation: 'getReview', reviewId: 'rev_triage_2', getReviewOptions: { triage: 'ok' }},
 			() => ({
 				review_id: 'rev_triage_2',
 				status: 'completed',
@@ -4865,28 +4779,28 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(singleExpr.calls[0].qs).toEqual({ triage: ['ok'] });
 		expect(singleExpr.calls[0].arrayFormat).toBe('repeat');
 
 		await expect(
 			runNode(
-				{ operation: 'getReview', reviewId: 'rev_triage_3', issuesOnly: true, triage: ['fix'] },
+				{ operation: 'getReview', reviewId: 'rev_triage_3', getReviewOptions: { issuesOnly: true, triage: ['fix'] }},
 				() => ({}),
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 			),
 		).rejects.toThrow(/Cannot combine Issues Only with Triage Filter/);
 
 		await expect(
 			runNode(
-				{ operation: 'getReview', reviewId: 'rev_triage_4', triage: ['fix', 'bogus'] },
+				{ operation: 'getReview', reviewId: 'rev_triage_4', getReviewOptions: { triage: ['fix', 'bogus'] }},
 				() => ({}),
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 			),
 		).rejects.toThrow(/Invalid Triage Filter value\(s\): bogus/);
 	});
@@ -4950,7 +4864,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(reviewOut.output[0].json).toMatchObject({
 			passed: false,
@@ -4996,7 +4910,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect((linkedCheck.output[0].json.findings as Finding[])[0].review_index).toBe(4);
 		expect(linkedCheck.output[0].json.passed).toBe(true);
@@ -5012,10 +4926,144 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		const returnedStandalone = (standaloneCheck.output[0].json.findings as Finding[])[0];
 		expect(returnedStandalone).not.toHaveProperty('review_index');
 		expect(standaloneCheck.output[0].json.passed).toBe(true);
+	});
+});
+
+describe('Lenz node - v3 upgrade guard, option validation, and real n8n parameter resolution', () => {
+	it.each([1, 1.4, 2])('rejects saved node version %s before making any HTTP call', async (typeVersion) => {
+		const ctx = createContext(
+			{ operation: 'reviewDraft', draft: 'Draft text.' },
+			noCall,
+			false,
+			1,
+			{ typeVersion },
+		);
+		await expect(new Lenz().execute.call(ctx.ctx)).rejects.toThrow(/no longer supported in node version 3/);
+		expect(ctx.httpMock).not.toHaveBeenCalled();
+	});
+
+	it('rejects non-text focus and webhookUrl expressions instead of coercing them to [object Object]', async () => {
+		const focusCtx = createContext(
+			{ operation: 'extract', text: 'Revenue grew 12%.', extractOptions: { focus: { topic: 'revenue' } } },
+			noCall,
+		);
+		await expect(new Lenz().execute.call(focusCtx.ctx)).rejects.toThrow(/"focus" must be text or a number/);
+		expect(focusCtx.httpMock).not.toHaveBeenCalled();
+
+		const reviewHookCtx = createContext(
+			{
+				operation: 'reviewDraft',
+				draft: 'Revenue grew 12%.',
+				reviewOptions: { waitForCompletion: false, webhookUrl: { url: 'https://hooks.example' } },
+			},
+			noCall,
+		);
+		await expect(new Lenz().execute.call(reviewHookCtx.ctx)).rejects.toThrow(/"webhookUrl" must be text or a number/);
+		expect(reviewHookCtx.httpMock).not.toHaveBeenCalled();
+
+		const checkHookCtx = createContext(
+			{
+				operation: 'check',
+				verifier: 'fact',
+				items: { item: [{ statement: 'Water boils at 100C.' }] },
+				checkOptions: { waitForCompletion: false, webhookUrl: ['https://hooks.example'] },
+			},
+			noCall,
+		);
+		await expect(new Lenz().execute.call(checkHookCtx.ctx)).rejects.toThrow(/"webhookUrl" must be text or a number/);
+		expect(checkHookCtx.httpMock).not.toHaveBeenCalled();
+	});
+
+	it('check preserves URLs containing commas in checkOptions.excludeSources and forwards visibility: unlisted', async () => {
+		const { calls } = await runNode(
+			{
+				operation: 'check',
+				verifier: 'fact',
+				items: { item: [{ statement: 'Paris, Texas is in Lamar County.' }] },
+				checkOptions: {
+					waitForCompletion: false,
+					visibility: 'unlisted',
+					excludeSources: 'https://en.wikipedia.org/wiki/Paris,_Texas, example.com',
+				},
+			},
+			() => ({ check_id: 'chk_comma', status: 'queued' }),
+		);
+		expect(calls[0].body).toMatchObject({
+			visibility: 'unlisted',
+			exclude_sources: ['https://en.wikipedia.org/wiki/Paris,_Texas', 'example.com'],
+		});
+	});
+
+	it('hydrates v3 nested collections cleanly through n8n NodeHelpers.getNodeParameters', () => {
+		const desc = new Lenz().description;
+		const props = desc.properties;
+
+		const checkFact = NodeHelpers.getNodeParameters(
+			props,
+			{
+				resource: 'check',
+				operation: 'check',
+				verifier: 'fact',
+				checkOptions: {
+					context: 'Disambiguation',
+					excludeSources: 'example.com',
+					waitForCompletion: false,
+					visibility: 'unlisted',
+				},
+			},
+			true,
+			false,
+			{ typeVersion: 3 } as never,
+			desc,
+		);
+		expect(checkFact?.checkOptions).toEqual({
+			context: 'Disambiguation',
+			excludeSources: 'example.com',
+			waitForCompletion: false,
+			visibility: 'unlisted',
+		});
+
+		const checkCitation = NodeHelpers.getNodeParameters(
+			props,
+			{
+				resource: 'check',
+				operation: 'check',
+				verifier: 'citation',
+				checkOptions: {
+					context: 'Should be hidden on citation',
+					excludeSources: 'should-be-hidden.com',
+					waitForCompletion: false,
+				},
+			},
+			true,
+			false,
+			{ typeVersion: 3 } as never,
+			desc,
+		);
+		expect(checkCitation?.checkOptions).toEqual({ waitForCompletion: false });
+
+		const extractBinary = NodeHelpers.getNodeParameters(
+			props,
+			{
+				resource: 'extract',
+				operation: 'extract',
+				inputSource: 'binary',
+				extractOptions: {
+					context: 'Should be hidden on binary',
+					startPage: 2,
+					endPage: 5,
+				},
+			},
+			true,
+			false,
+			{ typeVersion: 3 } as never,
+			desc,
+		);
+		expect(extractBinary?.extractOptions).toEqual({ startPage: 2, endPage: 5 });
 	});
 });

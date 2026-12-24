@@ -2637,6 +2637,14 @@ export class Lenz implements INodeType {
 	};
 
 	async execute(this: IExecuteFunctions): Promise<INodeExecutionData[][]> {
+		const node = this.getNode();
+		const nodeTypeVersion = node.typeVersion ?? 3;
+		if (nodeTypeVersion < 3) {
+			throw new NodeOperationError(
+				node,
+				`This Lenz node was saved on version ${nodeTypeVersion}, which is no longer supported in node version 3. Delete and re-add the Lenz node so your options are stored under the Options collections.`,
+			);
+		}
 		const items = this.getInputData();
 		const returnData: INodeExecutionData[] = [];
 
@@ -2657,9 +2665,7 @@ export class Lenz implements INodeType {
 		// position alone, the second run would reuse the first run's key with
 		// different text and the API would reject it (422, or 409 while the first
 		// is still in flight). The path belongs in the fingerprint for the same
-		// reason the body does: Select Claims carries the thing it acts on in the
-		// URL, so selecting claims across different tasks produces identical bodies
-		// that must not share one key.
+		// reason the body does.
 		// The node's identity is HASHED into the key, never written into it raw.
 		// Node refuses to send a header value containing anything above U+00FF —
 		// verified: `Prüfung` and `Vérification` are accepted (Latin-1 passes),
@@ -2677,7 +2683,6 @@ export class Lenz implements INodeType {
 		// empty-string id must fall through to the name, or two nodes would
 		// collapse onto one key — the collision 0.2.0 was released to fix.
 		const executionId = this.getExecutionId();
-		const node = this.getNode();
 		const nodeKey = bodyFingerprint({ node: node.id || node.name });
 		// The fingerprint covers the PATH as well as the body so two different
 		// endpoints with similar bodies never share an idempotency key.
@@ -3033,7 +3038,7 @@ export class Lenz implements INodeType {
 					: '';
 			return (
 				`Earlier items in this run were already accepted and charged: ${shown}${more}. ` +
-				'Some may have finished; fetch them by ID (Get Status, Get on the Review resource, Get Citation Check) rather than resubmitting.'
+				'Some may have finished; fetch them by ID (Get on the Review or Check resource) rather than resubmitting.'
 			);
 		};
 
@@ -3162,9 +3167,7 @@ export class Lenz implements INodeType {
 					// the statements with nothing to show that it happened. Length is the
 					// only rule mirrored here; the API's other rejections still arrive
 					// as its own 422.
-					const focus = String(extractOptions.focus ?? '')
-						.trim()
-						.replace(/\s+/g, ' ');
+					const focus = readOptionText(extractOptions, 'focus', itemIndex).replace(/\s+/g, ' ');
 					if (focus.length > MAX_FOCUS_CHARS) {
 						throw new NodeOperationError(
 							this.getNode(),
@@ -3290,7 +3293,7 @@ export class Lenz implements INodeType {
 					const waitSeconds = wait ? readWaitSeconds(itemIndex, jobWait(options.maxWaitSeconds)) : 0;
 					const language = readOptionText(options, 'language', itemIndex) || undefined;
 					const visibility = readOptionText(options, 'visibility', itemIndex) || 'private';
-					const webhookUrl = String(options.webhookUrl ?? '').trim();
+					const webhookUrl = readOptionText(options, 'webhookUrl', itemIndex);
 					const failOption = (message: string): never => {
 						throw new NodeOperationError(this.getNode(), message, { itemIndex });
 					};
@@ -3668,10 +3671,7 @@ export class Lenz implements INodeType {
 					if (verifier === 'fact') {
 						const rawExclude = readOptionText(options, 'excludeSources', itemIndex);
 						if (rawExclude) {
-							const excludeList = rawExclude
-								.split(/[\n,]+/)
-								.map((s) => s.trim())
-								.filter(Boolean);
+							const excludeList = parseExcludeSourcesList(rawExclude);
 							if (excludeList.length > MAX_EXCLUDE_SOURCES) {
 								throw new NodeOperationError(
 									this.getNode(),
@@ -3690,7 +3690,7 @@ export class Lenz implements INodeType {
 					}
 					const visibility = readOptionText(options, 'visibility', itemIndex) || 'private';
 					body.visibility = visibility;
-					const webhookUrl = String(options.webhookUrl ?? '').trim();
+					const webhookUrl = readOptionText(options, 'webhookUrl', itemIndex);
 					if (webhookUrl) {
 						body.webhook_url = webhookUrl;
 					}

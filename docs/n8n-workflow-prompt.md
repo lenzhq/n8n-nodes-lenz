@@ -43,7 +43,7 @@ Generated from `n8n-nodes-lenz`. Do not hand-edit.
 | `operation` | What it does | Parameters |
 |---|---|---|
 | `cancelCheck` | Stop a running check. You pay only for the items it completed; the rest is refunded. A check that already finished is returned unchanged. | `checkId`**\*** |
-| `check` | Run the fact, citation, math, or logic verifier on up to 20 statements | `verifier`**\***, `items`, `checkOptions` (`context`, `excludeSources`, `language`, `maxWaitSeconds`, `reviewId`, `suggestRewrite`, `visibility`, `waitForCompletion`, `webhookUrl`), `additionalFields` (`supplied_sources`) |
+| `check` | Run the fact, citation, math, or logic verifier on up to 20 statements | `verifier`**\***, `items`, `checkOptions` (`context` *(fact/math/logic only)*, `excludeSources` *(fact only)*, `language`, `maxWaitSeconds`, `reviewId`, `suggestRewrite`, `visibility`, `waitForCompletion`, `webhookUrl`), `additionalFields` (`supplied_sources`) |
 | `deleteCheck` | Permanently delete a check and its stored statements and findings | `checkId`**\*** |
 | `getCheck` | Retrieve a check by its ID | `checkId`**\*** |
 | `listChecks` | Retrieve the checks stored in your Lenz account | `returnAll`, `limit`, `checkFilters` (`createdAfter`, `reviewId`, `status`, `verifier`) |
@@ -52,7 +52,7 @@ Generated from `n8n-nodes-lenz`. Do not hand-edit.
 
 | `operation` | What it does | Parameters |
 |---|---|---|
-| `extract` | Pull verifiable statements out of text, an uploaded file (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm), or a public web page, Google Doc, PDF, YouTube video, image, or audio URL. 1 check per call that returns at least one statement (a call that finds none, or is answered from the cache, costs nothing), capped at 1,000 calls per account per day, shared across your API keys (resets 00:00 UTC). | `inputSource`**\***, `binaryPropertyName`**\*** *(when `inputSource: "binary"`)*, `text`**\*** *(when `inputSource: "text"`)*, `extractOptions` (`context`, `endPage`, `focus`, `language`, `locate`, `startPage`) |
+| `extract` | Pull verifiable statements out of text, an uploaded file (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm), or a public web page, Google Doc, PDF, YouTube video, image, or audio URL. 1 check per call that returns at least one statement (a call that finds none, or is answered from the cache, costs nothing), capped at 1,000 calls per account per day, shared across your API keys (resets 00:00 UTC). | `inputSource`**\***, `binaryPropertyName`**\*** *(when `inputSource: "binary"`)*, `text`**\*** *(when `inputSource: "text"`)*, `extractOptions` (`context` *(text only)*, `endPage` *(binary only)*, `focus`, `language`, `locate`, `startPage` *(binary only)*) |
 
 ### `resource: "review"` — Review
 
@@ -62,7 +62,7 @@ Generated from `n8n-nodes-lenz`. Do not hand-edit.
 | `exportReview` | Download an annotated Word document (.docx) with inline verification comments for a completed text or file review | `reviewId`**\***, `binaryPropertyName`**\*** |
 | `getReview` | Retrieve a review by its ID | `reviewId`**\***, `getReviewOptions` (`issuesOnly`, `triage`) |
 | `listReviews` | Retrieve the reviews stored in your Lenz account | `returnAll`, `limit`, `reviewFilters` (`createdAfter`, `status`) |
-| `reviewDraft` | Review a whole draft, URL, or uploaded file (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm): find its statements and run the fact, citation, math, and logic checks on them (plus visual checks on .pdf and .docx files) | `inputSource`**\***, `binaryPropertyName`**\*** *(when `inputSource: "binary"`)*, `draft`**\*** *(when `inputSource: "text"`)*, `reviewOptions` (`context`, `endPage`, `excludeSources`, `language`, `maxChecks`, `maxWaitSeconds`, `startPage`, `suggestEdits`, `verifiers`, `visibility`, `waitForCompletion`, `webhookUrl`), `additionalFields` (`supplied_sources`) |
+| `reviewDraft` | Review a whole draft, URL, or uploaded file (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm): find its statements and run the fact, citation, math, and logic checks on them (plus visual checks on .pdf and .docx files) | `inputSource`**\***, `binaryPropertyName`**\*** *(when `inputSource: "binary"`)*, `draft`**\*** *(when `inputSource: "text"`)*, `reviewOptions` (`context` *(text only)*, `endPage` *(binary only)*, `excludeSources`, `language`, `maxChecks`, `maxWaitSeconds`, `startPage` *(binary only)*, `suggestEdits`, `verifiers`, `visibility`, `waitForCompletion`, `webhookUrl`), `additionalFields` (`supplied_sources`) |
 
 `*` = required. Parameters not listed for an operation are not shown by the node and
 must not appear in the workflow JSON for it.
@@ -343,6 +343,6 @@ Read your own JSON back and confirm all five — fix any violation before output
 
 1. Does every Lenz node set `"type": "n8n-nodes-lenz.lenz"` and `"typeVersion": 3`, using only `review`, `extract`, `check`, `certificate`, or `account` operations and parameters from the generated table?
 2. If the workflow ends in `reviewDraft`, `getReview`, `check`, or `getCheck` (with `waitForCompletion` on), does an **IF** node check `status === "completed"` before branching on `passed`, with both branches wired to real nodes?
-3. Are you reading the canonical v2 output fields (`findings[]`, `unchecked[]`, `statements[]`, `passed`) rather than retired v1 shapes, and chunking `statements` to `<= 20` items if feeding `extract` into `check`?
+3. Are you reading the canonical output fields (`findings[]`, `unchecked[]`, `statements[]`, `passed`) rather than retired v1 shapes, and chunking `statements` to `<= 20` items if feeding `extract` into `check`?
 4. Is the `credentials` block omitted from every node?
 5. Does the JSON parse cleanly, with every `connections` target matching an existing node `name`?

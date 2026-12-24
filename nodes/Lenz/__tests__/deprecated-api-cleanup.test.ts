@@ -350,7 +350,7 @@ describe('Canonical API capabilities (v3)', () => {
 				page: 1,
 				page_size: 5,
 			}),
-			2,
+			3,
 		);
 		expect(checksRes.calls[0].url).toBe('/checks');
 		expect(checksRes.calls[0].qs).toEqual({
@@ -367,7 +367,7 @@ describe('Canonical API capabilities (v3)', () => {
 		const delRes = await runNode(
 			{ operation: 'deleteCheck', checkId: 'chk_10' },
 			() => ({ ok: true }),
-			2,
+			3,
 		);
 		expect(delRes.calls[0].method).toBe('DELETE');
 		expect(delRes.calls[0].url).toBe('/checks/chk_10');
@@ -385,7 +385,7 @@ describe('Canonical API capabilities (v3)', () => {
 				page: 1,
 				page_size: 10,
 			}),
-			2,
+			3,
 		);
 		expect(certsRes.calls[0].url).toBe('/certificates');
 		expect(certsRes.calls[0].qs).toEqual({
@@ -401,7 +401,7 @@ describe('Canonical API capabilities (v3)', () => {
 		const certRes = await runNode(
 			{ operation: 'getCertificate', certificateId: 'cert_1' },
 			() => ({ certificate_id: 'cert_1', signature: 'sig_abc', verdict: 'Accurate' }),
-			2,
+			3,
 		);
 		expect(certRes.calls[0].method).toBe('GET');
 		expect(certRes.calls[0].url).toBe('/certificates/cert_1');
@@ -460,7 +460,7 @@ describe('Canonical API capabilities (v3)', () => {
 				page: 1,
 				page_size: 10,
 			}),
-			2,
+			3,
 		);
 		expect(calls[0].url).toBe('/reviews');
 		expect(calls[0].qs).toEqual({
