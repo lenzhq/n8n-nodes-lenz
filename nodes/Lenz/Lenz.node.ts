@@ -1013,7 +1013,7 @@ function statedPollAfterMs(progress: unknown): number | undefined {
 	return Math.ceil(seconds) * 1000;
 }
 
-export type FindingVerifier = 'fact' | 'citation' | 'math' | 'visual' | 'logic';
+export type FindingVerifier = 'fact' | 'citation' | 'math' | 'visual' | 'logic' | 'reference';
 export type UncheckedVerifier = 'fact' | 'citation' | 'visual';
 export type FindingTriage = 'fix' | 'review' | 'ok' | 'not_checked';
 export type JobResult = 'clean' | 'needs_review' | 'issues_found' | 'incomplete' | 'unchecked';
@@ -1068,6 +1068,7 @@ const VALID_REVIEW_VERIFIERS: readonly FindingVerifier[] = [
 	'math',
 	'visual',
 	'logic',
+	'reference',
 ];
 const VALID_REVIEW_VERIFIER_SET: ReadonlySet<FindingVerifier> = new Set<FindingVerifier>(
 	VALID_REVIEW_VERIFIERS,
@@ -2294,13 +2295,18 @@ export class Lenz implements INodeType {
 								description: 'Check arithmetic, percentages, totals, and unit conversions',
 							},
 							{
+								name: 'Reference',
+								value: 'reference',
+								description: 'Check internal document cross-references (sections, tables, figures, appendices)',
+							},
+							{
 								name: 'Visual',
 								value: 'visual',
 								description: 'Check figures, charts, and tables in uploaded PDF and Word documents',
 							},
 						],
 						default: [],
-						description: 'Optional subset of verifiers to run. Leave empty to run all five verifiers.',
+						description: 'Optional subset of verifiers to run. Leave empty to run all six verifiers.',
 					},
 					{
 						displayName: 'Visibility',

@@ -3602,6 +3602,15 @@ describe('Lenz node - canonical check, certificate, and review verifiers capabil
 		);
 		expect((csvRun.calls[0].body as IDataObject).verifiers).toEqual(['fact', 'logic']);
 
+		const refRun = await runNode(
+			{ operation: 'reviewDraft', draft: 'Draft.', reviewOptions: { verifiers: ['reference'] , waitForCompletion: false} },
+			() => ({ review_id: 'rev_ref', status: 'queued' }),
+			false,
+			1,
+			{ typeVersion: 3 },
+		);
+		expect((refRun.calls[0].body as IDataObject).verifiers).toEqual(['reference']);
+
 		await expect(
 			runNode(
 				{ operation: 'reviewDraft', draft: 'Draft.', reviewOptions: { verifiers: ['bogus'] , waitForCompletion: false} },
