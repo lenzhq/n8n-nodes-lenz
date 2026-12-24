@@ -34,7 +34,7 @@ describe('Lenz v3 canonical parameter schema', () => {
 		['getReview', ['reviewId', 'getReviewOptions']],
 		['listReviews', ['returnAll', 'limit', 'reviewFilters']],
 		['cancelReview', ['reviewId']],
-		['exportReview', ['reviewId', 'binaryPropertyName']],
+		['exportReview', ['reviewId', 'exportFormat', 'binaryPropertyName']],
 		['check', ['verifier', 'items', 'checkOptions', 'additionalFields']],
 		['getCheck', ['checkId']],
 		['listChecks', ['returnAll', 'limit', 'checkFilters']],

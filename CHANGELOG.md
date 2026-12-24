@@ -1,3 +1,15 @@
+### Unreleased
+
+### Fixes
+
+- **Check** said Math and Logic cost 0 checks when clean. They cost 1 check per statement, clean or not. (Inside **Review Draft**, clean ones are still 0.)
+- **Max Checks** on Review Draft accepts any whole number from 0 up; it refused more than 100. The default is still 30.
+
+### Features
+
+- Review Draft and Extract accept `.html`, `.htm`, `.md`, `.markdown` and `.txt` files.
+- **Export** can return a PDF sign-off report (**Export Format**). Word is still the default. A review of a URL can only be exported as PDF.
+
 ### 1.0.0 (2026-12-24)
 
 ### Breaking Changes

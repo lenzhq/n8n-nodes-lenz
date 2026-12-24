@@ -2347,11 +2347,27 @@ describe('Lenz node - Review hardening', () => {
 	});
 
 	it.each([
-		[{ maxChecks: 101 }, /Max Checks/],
+		[{ maxChecks: -1 }, /Max Checks/],
 	])('refuses option %j before anything is charged', async (options, message) => {
 		const ctx = createContext({ operation: 'reviewDraft', draft: 'x', reviewOptions: options }, noCall);
 		await expect(new Lenz().execute.call(ctx.ctx)).rejects.toThrow(message);
 		expect(ctx.httpMock).not.toHaveBeenCalled();
+	});
+
+	it('sends a Max Checks above 100 as entered', async () => {
+		const { calls } = await runNode({ operation: 'reviewDraft', draft: 'x', reviewOptions: { maxChecks: 250 } }, (options) =>
+			options.method === 'POST' ? { review_id: 'rev_1', status: 'queued' } : { ...done, result: 'clean' },
+		);
+		expect((calls[0].body as IDataObject).max_checks).toBe(250);
+	});
+
+	it('states a cost for Math and Logic, which POST /check charges clean or not', () => {
+		const verifier = new Lenz().description.properties.find((p) => p.name === 'verifier');
+		for (const value of ['math', 'logic']) {
+			const option = (verifier!.options as Array<{ value: string; description: string }>).find((o) => o.value === value);
+			expect(option!.description).toContain('1 check per statement');
+			expect(option!.description).not.toMatch(/0 checks/);
+		}
 	});
 
 	it('sends the Webhook URL from Options', async () => {
@@ -2477,9 +2493,9 @@ describe('Lenz node - second review fixes', () => {
 		expect(String(json.error_description)).toMatch(/Nothing new was charged/);
 	});
 
-	it.each(['', null, -1, 101, 2.5])('refuses an invalid Max Checks expression (%p) before submitting', async (maxChecks) => {
+	it.each(['', null, -1, 2.5])('refuses an invalid Max Checks expression (%p) before submitting', async (maxChecks) => {
 		const ctx = createContext({ operation: 'reviewDraft', draft: 'x', reviewOptions: { maxChecks } }, noCall);
-		await expect(new Lenz().execute.call(ctx.ctx)).rejects.toThrow(/Max Checks must be a whole number from 0 to 100/);
+		await expect(new Lenz().execute.call(ctx.ctx)).rejects.toThrow(/Max Checks must be a whole number, 0 or more/);
 		expect(ctx.httpMock).not.toHaveBeenCalled();
 	});
 
@@ -2839,6 +2855,41 @@ describe('Lenz node - file upload and export', () => {
 				'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 			);
 			expect(Buffer.from(item.binary!.exportedDoc.data, 'base64')).toEqual(docxBytes);
+		});
+
+		it('exportReview: downloads the PDF report when Export Format is PDF', async () => {
+			const { calls, output } = await runNode(
+				{ operation: 'exportReview', reviewId: 'rev_123', binaryPropertyName: 'data', exportFormat: 'pdf' },
+				() => ({ statusCode: 200, headers: {}, body: Buffer.from('%PDF-1.7') }),
+			);
+			expect(calls[0].qs).toEqual({ format: 'pdf' });
+			expect(output[0].json).toEqual({
+				review_id: 'rev_123',
+				format: 'pdf',
+				file_name: 'lenz-check-rev_123.pdf',
+				export_source: null,
+			});
+			expect(output[0].binary!.data.mimeType).toBe('application/pdf');
+		});
+
+		it('exportReview: refuses an unknown Export Format before any request', async () => {
+			const ctx = createContext({ operation: 'exportReview', reviewId: 'rev_123', exportFormat: 'constructor' }, noCall);
+			await expect(new Lenz().execute.call(ctx.ctx)).rejects.toThrow(/Export Format must be docx or pdf/);
+			expect(ctx.httpMock).not.toHaveBeenCalled();
+		});
+
+		it('normalizeUploadFile: accepts HTML, Markdown and text by name, never by type alone', () => {
+			expect(normalizeUploadFile('page.html')).toEqual({ filename: 'page.html', contentType: 'text/html' });
+			expect(normalizeUploadFile('notes.markdown')).toEqual({ filename: 'notes.markdown', contentType: 'text/markdown' });
+			expect(normalizeUploadFile('NOTES.TXT', 'text/plain; charset=utf-8')).toEqual({
+				filename: 'NOTES.TXT',
+				contentType: 'text/plain',
+			});
+			expect(normalizeUploadFile(undefined, 'text/html').filename).toBe('upload');
+			expect(normalizeUploadFile('export.html', 'application/pdf')).toEqual({
+				filename: 'export.html.pdf',
+				contentType: 'application/pdf',
+			});
 		});
 
 		it('exportReview: handles 409 error with binary response body', async () => {
@@ -4059,7 +4110,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			max_checks: 0,
 		});
 
-		for (const bad of ['', 'five', -1, 101, 2.5]) {
+		for (const bad of ['', 'five', -1, 2.5]) {
 			await expect(
 				runNode(
 					{
@@ -4072,7 +4123,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 					1,
 					{ typeVersion: 3 },
 				),
-			).rejects.toThrow(/Max Checks must be a whole number from 0 to 100/);
+			).rejects.toThrow(/Max Checks must be a whole number, 0 or more/);
 		}
 	});
 
