@@ -769,8 +769,8 @@ export const EXT_TO_MIME: Record<string, string> = {
 };
 
 // Text files are accepted by their name only, as the API does, so they are not
-// in MIME_TO_EXT: a nameless `text/html` body is what an expired link or a
-// sign-in page gives, and must not be reviewed as if it were the draft.
+// in MIME_TO_EXT: `text/html` alone is what an expired link or a sign-in page
+// gives, and does not make a file a draft.
 const TEXT_EXTENSIONS = new Set(['.html', '.htm', '.md', '.markdown', '.txt']);
 
 export const SUPPORTED_UPLOAD_EXTENSIONS = EXT_TO_MIME;
@@ -1535,8 +1535,9 @@ function reviewBudget(options: IDataObject, fail: (message: string) => never): I
 	} else {
 		// An empty or non-numeric expression is refused, never defaulted: the
 		// user may have meant 0.
-		const n = Number(raw);
-		if (raw === '' || raw === null || !Number.isSafeInteger(n) || n < 0) {
+		const text = typeof raw === 'number' || typeof raw === 'string' ? String(raw).trim() : '';
+		const n = Number(text);
+		if (text === '' || !Number.isSafeInteger(n) || n < 0) {
 			fail('Max Checks must be a whole number, 0 or more');
 		}
 		budget.max_checks = n;
@@ -2792,6 +2793,15 @@ export class Lenz implements INodeType {
 				);
 			}
 			const { filename, contentType } = normalizeUploadFile(binaryMeta.fileName, binaryMeta.mimeType);
+			// A .txt or .md link answered with a web page or a JSON error is not the
+			// file that was asked for. (For .html the two look the same.)
+			if (/\.(txt|md|markdown)$/i.test(filename) && /^(text\/html|application\/(xhtml\+xml|json))$/.test(contentType)) {
+				throw new NodeOperationError(
+					this.getNode(),
+					`"${filename}" in binary field "${binaryPropertyName}" is ${contentType}, not a text file. The link it came from may have expired or need a sign-in.`,
+					{ itemIndex },
+				);
+			}
 			return { filename, contentType, content: buffer };
 		};
 

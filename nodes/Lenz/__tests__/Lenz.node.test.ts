@@ -2493,7 +2493,7 @@ describe('Lenz node - second review fixes', () => {
 		expect(String(json.error_description)).toMatch(/Nothing new was charged/);
 	});
 
-	it.each(['', null, -1, 2.5])('refuses an invalid Max Checks expression (%p) before submitting', async (maxChecks) => {
+	it.each(['', '   ', null, [], true, -1, 2.5])('refuses an invalid Max Checks expression (%p) before submitting', async (maxChecks) => {
 		const ctx = createContext({ operation: 'reviewDraft', draft: 'x', reviewOptions: { maxChecks } }, noCall);
 		await expect(new Lenz().execute.call(ctx.ctx)).rejects.toThrow(/Max Checks must be a whole number, 0 or more/);
 		expect(ctx.httpMock).not.toHaveBeenCalled();
@@ -2890,6 +2890,22 @@ describe('Lenz node - file upload and export', () => {
 				filename: 'export.html.pdf',
 				contentType: 'application/pdf',
 			});
+		});
+
+		it.each([
+			['notes.txt', 'text/html'],
+			['notes.md', 'application/json'],
+		])('refuses %s that is really %s, before any request', async (fileName, mimeType) => {
+			await expect(
+				runNode(
+					{ operation: 'reviewDraft', inputSource: 'binary', binaryPropertyName: 'file', reviewOptions: {} },
+					noCall,
+					false,
+					1,
+					{ typeVersion: 3 },
+					[{ file: { buffer: Buffer.from('<html>Sign in</html>'), fileName, mimeType } }],
+				),
+			).rejects.toThrow(/not a text file/);
 		});
 
 		it('exportReview: handles 409 error with binary response body', async () => {
