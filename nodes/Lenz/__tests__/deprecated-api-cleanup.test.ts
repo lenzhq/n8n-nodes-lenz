@@ -66,7 +66,7 @@ type Responder = (options: IHttpRequestOptions) => unknown;
 async function runNode(
 	params: Record<string, unknown>,
 	responder: Responder,
-	typeVersion = 2,
+	typeVersion = 3,
 	binaryItems?: Array<Record<string, { buffer: Buffer; fileName?: string; mimeType?: string }>>,
 ) {
 	const calls: IHttpRequestOptions[] = [];
@@ -107,34 +107,27 @@ async function runNode(
 }
 
 describe('Phase 4: stripped-deprecated behavioral tests (canonical operations)', () => {
-	describe('reviewDraft outgoing requests omit escalate and max_citations across all node versions', () => {
-		it.each([1, 1.4, 2])(
-			'version %s POST /review sends top-level max_checks (and suggest_edits) and never escalate or max_citations',
-			async (typeVersion) => {
-				const { calls } = await runNode(
-					{
-						operation: 'reviewDraft',
-						draft: 'Sample draft.',
+	describe('reviewDraft outgoing requests omit escalate and max_citations', () => {
+		it('POST /review sends top-level max_checks (and suggest_edits) and never escalate or max_citations', async () => {
+			const { calls } = await runNode(
+				{
+					operation: 'reviewDraft',
+					draft: 'Sample draft.',
+					reviewOptions: {
 						waitForCompletion: false,
-						reviewOptions: {
-							maxVerifications: 2,
-							maxCitations: 0,
-							depth: 'low',
-							suggestEdits: true,
-						},
+						suggestEdits: true,
 					},
-					() => ({ review_id: 'rev_canon', status: 'queued' }),
-					typeVersion,
-				);
+				},
+				() => ({ review_id: 'rev_canon', status: 'queued' }),
+			);
 
-				const body = calls[0].body as IDataObject;
-				// Legacy maxCitations: 0 MUST NOT map to max_checks: 0
-				expect(body.max_checks).toBe(30);
-				expect(body.suggest_edits).toBe(true);
-				expect(body).not.toHaveProperty('escalate');
-				expect(body).not.toHaveProperty('max_citations');
-			},
-		);
+			const body = calls[0].body as IDataObject;
+			expect(body.max_checks).toBe(30);
+			expect(body.suggest_edits).toBe(true);
+			expect(body.visibility).toBe('private');
+			expect(body).not.toHaveProperty('escalate');
+			expect(body).not.toHaveProperty('max_citations');
+		});
 
 		it('POST /review/file sends max_checks and suggest_edits without escalate or max_citations', async () => {
 			const { calls } = await runNode(
@@ -142,11 +135,10 @@ describe('Phase 4: stripped-deprecated behavioral tests (canonical operations)',
 					operation: 'reviewDraft',
 					inputSource: 'binary',
 					binaryPropertyName: 'file',
-					waitForCompletion: false,
-					reviewOptions: { maxCitations: 0, maxVerifications: 3, suggestEdits: true },
+					reviewOptions: { waitForCompletion: false, suggestEdits: true },
 				},
 				() => ({ review_id: 'rev_file_canon', status: 'queued' }),
-				1.4,
+				3,
 				[{ file: { buffer: Buffer.from('%PDF-1.4 x'), fileName: 'doc.pdf', mimeType: 'application/pdf' } }],
 			);
 
@@ -281,7 +273,7 @@ describe('Phase 4: stripped-deprecated behavioral tests (canonical operations)',
 			);
 
 			const { output } = await runNode(
-				{ operation: 'extract', text: 'First statement. Second statement.', locate: true },
+				{ operation: 'extract', text: 'First statement. Second statement.', extractOptions: { locate: true } },
 				() => payload,
 			);
 			expect(output[0]).toMatchObject({
@@ -317,180 +309,16 @@ describe('Phase 4: stripped-deprecated behavioral tests (canonical operations)',
 	});
 });
 
-describe('Canonical API finalization: legacy rerouting and new canonical capabilities', () => {
-	it('legacy assess routes to POST /check (verifier=fact) and polls GET /checks/{id} on 202', async () => {
-		let polls = 0;
-		const { calls, output } = await runNode(
-			{ operation: 'assess', text: 'Paris is in France.', suggestRewrite: true },
-			(options) => {
-				if (options.method === 'POST') {
-					return { check_id: 'chk_assess', status: 'queued' };
-				}
-				polls += 1;
-				return stripCheckDeprecated({
-					check_id: 'chk_assess',
-					verifier: 'fact',
-					status: 'completed',
-					result: 'clean',
-					language: 'en',
-					stats: { completed: 1, failed: 0, unchecked: 0, triage: { fix: 0, review: 0, ok: 1, not_checked: 0 }, sources: 2, domains: 2 },
-					findings: [
-						{
-							index: 0,
-							verifier: 'fact',
-							status: 'completed',
-							triage: 'ok',
-							statement: 'Paris is in France.',
-							verdict: 'Accurate',
-							confidence: 'high',
-							rationale: 'Confirmed by geographic records.',
-							suggestion: { rewrite: null },
-							fact: {
-								url: 'https://lenz.io/workbench/chk_assess',
-								sources: [{ title: 'France', url: 'https://example.org/france' }],
-							},
-						},
-					],
-				});
-			},
-			1.4,
-		);
-		expect(polls).toBe(1);
-		expect(calls[0].url).toBe('/check');
-		expect(calls[0].body).toEqual({
-			verifier: 'fact',
-			items: [{ statement: 'Paris is in France.' }],
-			suggest_edits: true,
-		});
-		expect(calls[0].body).not.toHaveProperty('suggest_rewrite');
-		expect(calls[1].url).toBe('/checks/chk_assess');
-		expect(output[0]).toMatchObject({
-			status: 'ok',
-			not_a_claim: false,
-			claims: [
-				{
-					claim: 'Paris is in France.',
-					verdict: 'True',
-					confidence: 'high',
-					passed: true,
-					verification_url: 'https://lenz.io/workbench/chk_assess',
-					rationale: 'Confirmed by geographic records.',
-					searched_pages: [{ title: 'France', url: 'https://example.org/france' }],
-					suggested_rewrite: null,
-				},
-			],
-		});
-	});
-
-	it('legacy verify, verifyBatch, checkCitations, getCitationCheck, cancelCitationCheck, listVerifications, deleteVerification route strictly to canonical endpoints', async () => {
-		const verifyAsync = await runNode(
-			{ operation: 'verify', claim: 'Water boils at 100C.', waitForCompletion: false },
-			() => ({ check_id: 'chk_v1', status: 'queued' }),
-			1.4,
-		);
-		expect(verifyAsync.calls[0].url).toBe('/check');
-		expect(verifyAsync.calls[0].body).toEqual({
-			verifier: 'fact',
-			items: [{ statement: 'Water boils at 100C.' }],
-			suggest_edits: true,
-			wait: false,
-		});
-		expect(verifyAsync.calls[0].body).not.toHaveProperty('suggest_rewrite');
-		expect(verifyAsync.output[0]).toMatchObject({
-			status: 'queued',
-			task_id: 'chk_v1',
-			check_id: 'chk_v1',
-		});
-
-		const batchRes = await runNode(
-			{ operation: 'verifyBatch', batchClaims: { claim: [{ text: 'Claim A' }, { text: 'Claim B' }] } },
-			() => ({ check_id: 'chk_b1', status: 'queued' }),
-			1.4,
-		);
-		expect(batchRes.calls[0].url).toBe('/check');
-		expect(batchRes.calls[0].body).toEqual({
-			verifier: 'fact',
-			items: [{ statement: 'Claim A' }, { statement: 'Claim B' }],
-			wait: false,
-			suggest_edits: true,
-		});
-		expect(batchRes.calls[0].body).not.toHaveProperty('suggest_rewrite');
-		expect(batchRes.output).toHaveLength(2);
-		expect(batchRes.output[0]).toMatchObject({ batch_id: 'chk_b1', check_id: 'chk_b1', task_id: 'chk_b1:0', claim_text: 'Claim A' });
-		expect(batchRes.output[1]).toMatchObject({ batch_id: 'chk_b1', check_id: 'chk_b1', task_id: 'chk_b1:1', claim_text: 'Claim B' });
-
-		const citText = await runNode(
-			{ operation: 'checkCitations', citationInput: 'text', citationText: 'See https://example.com', maxCitations: 5, waitForCompletion: false },
-			() => ({ review_id: 'rev_cit', status: 'queued' }),
-			1.4,
-		);
-		expect(citText.calls[0].url).toBe('/review');
-		expect(citText.calls[0].body).toEqual({
-			text: 'See https://example.com',
-			verifiers: ['citation'],
-			max_checks: 5,
-		});
-		expect(citText.calls[0].body).not.toHaveProperty('max_citations');
-
-		const citPairs = await runNode(
-			{
-				operation: 'checkCitations',
-				citationInput: 'pairs',
-				citationPairs: { pair: [{ statement: 'Claim', url: 'https://example.com' }] },
-				waitForCompletion: false,
-			},
-			() => ({ check_id: 'chk_cit', status: 'queued' }),
-			1.4,
-		);
-		expect(citPairs.calls[0].url).toBe('/check');
-		expect(citPairs.calls[0].body).toEqual({
-			verifier: 'citation',
-			items: [{ statement: 'Claim', url: 'https://example.com' }],
-			wait: false,
-		});
-
-		const listV = await runNode(
-			{ operation: 'listVerifications', limit: 10 },
-			() => ({ items: [{ check_id: 'chk_1', verifier: 'fact', status: 'completed', result: 'clean' }], total: 1, page: 1, page_size: 10 }),
-			1.4,
-		);
-		expect(listV.calls[0].url).toBe('/checks');
-		expect(listV.calls[0].qs).toEqual({ page: 1, page_size: 10, verifier: 'fact' });
-		expect(listV.output[0]).toMatchObject({ check_id: 'chk_1', verification_id: 'chk_1', passed: true });
-
-		const delV = await runNode(
-			{ operation: 'deleteVerification', verificationId: 'chk_1' },
-			() => ({ ok: true }),
-			1.4,
-		);
-		expect(delV.calls[0].method).toBe('DELETE');
-		expect(delV.calls[0].url).toBe('/checks/chk_1');
-		expect(delV.output[0]).toEqual({ ok: true });
-	});
-
-	it('retired select and listRelated operations throw actionable errors without making HTTP calls', async () => {
-		const responder = jest.fn(() => {
-			throw new Error('should not call API');
-		});
-		await expect(
-			runNode({ operation: 'select', taskId: 't1', selectedClaims: ['A'] }, responder, 1.4),
-		).rejects.toThrow(/Select Claims has been retired/);
-		await expect(
-			runNode({ operation: 'listRelated', verificationId: 'v1' }, responder, 1.4),
-		).rejects.toThrow(/List Related has been retired/);
-		expect(responder).not.toHaveBeenCalled();
-	});
-
+describe('Canonical API capabilities (v3)', () => {
 	it('reviewDraft sends optional verifiers on POST /review and POST /review/file', async () => {
 		const jsonRun = await runNode(
 			{
 				operation: 'reviewDraft',
 				draft: 'Sample draft.',
-				waitForCompletion: false,
-				reviewOptions: { verifiers: ['citation', 'fact'] },
+				reviewOptions: { waitForCompletion: false, verifiers: ['citation', 'fact'] },
 			},
 			() => ({ review_id: 'rev_vf', status: 'queued' }),
-			2,
+			3,
 		);
 		expect((jsonRun.calls[0].body as IDataObject).verifiers).toEqual(['fact', 'citation']);
 
@@ -499,11 +327,10 @@ describe('Canonical API finalization: legacy rerouting and new canonical capabil
 				operation: 'reviewDraft',
 				inputSource: 'binary',
 				binaryPropertyName: 'file',
-				waitForCompletion: false,
-				reviewOptions: { verifiers: ['math', 'visual'] },
+				reviewOptions: { waitForCompletion: false, verifiers: ['math', 'visual'] },
 			},
 			() => ({ review_id: 'rev_file_vf', status: 'queued' }),
-			2,
+			3,
 			[{ file: { buffer: Buffer.from('%PDF-1.4 x'), fileName: 'doc.pdf', mimeType: 'application/pdf' } }],
 		);
 		const bodyString = (fileRun.calls[0].body as Buffer).toString('utf8');
@@ -583,14 +410,14 @@ describe('Canonical API finalization: legacy rerouting and new canonical capabil
 
 	it('getReview issuesOnly sends repeatable triage array (fix, review, not_checked) with arrayFormat=repeat and never view=issues', async () => {
 		const { calls } = await runNode(
-			{ operation: 'getReview', reviewId: 'rev_issues', issuesOnly: true },
+			{ operation: 'getReview', reviewId: 'rev_issues', getReviewOptions: { issuesOnly: true } },
 			() => ({
 				review_id: 'rev_issues',
 				status: 'completed',
 				result: 'issues_found',
 				findings: [],
 			}),
-			2,
+			3,
 		);
 		expect(calls[0].url).toBe('/reviews/rev_issues');
 		expect(calls[0].qs).toEqual({ triage: ['fix', 'review', 'not_checked'] });
@@ -598,17 +425,16 @@ describe('Canonical API finalization: legacy rerouting and new canonical capabil
 		expect(calls[0].arrayFormat).toBe('repeat');
 	});
 
-	it('canonical check sends suggest_edits (never suggest_rewrite) when saved suggestRewrite parameter is enabled', async () => {
+	it('canonical check sends suggest_edits (never suggest_rewrite) and defaults visibility to private', async () => {
 		const { calls } = await runNode(
 			{
 				operation: 'check',
 				verifier: 'fact',
 				items: { item: [{ statement: 'Water boils at 100C.' }] },
-				suggestRewrite: true,
-				waitForCompletion: false,
+				checkOptions: { suggestRewrite: true, waitForCompletion: false },
 			},
 			() => ({ check_id: 'chk_edits', status: 'queued' }),
-			2,
+			3,
 		);
 		expect(calls[0].url).toBe('/check');
 		expect(calls[0].body).toEqual({
@@ -616,6 +442,7 @@ describe('Canonical API finalization: legacy rerouting and new canonical capabil
 			items: [{ statement: 'Water boils at 100C.' }],
 			wait: false,
 			suggest_edits: true,
+			visibility: 'private',
 		});
 		expect(calls[0].body).not.toHaveProperty('suggest_rewrite');
 	});

@@ -28,7 +28,7 @@ void sleep;
 // Every place `actual` lacks a key `expected` has, or holds another value.
 // Paths read like `[0].claims[1].verdict`. Keys only `actual` has are allowed,
 // and retired output fields are excluded.
-const RETIRED_FIELDS = new Set(['domain', 'entities', 'key_entities']);
+const RETIRED_FIELDS = new Set(['domain', 'entities', 'key_entities', 'ask']);
 // Deprecated review compat mutations retired in Phase 4 (reviews now read only
 // canonical `result`, `triage`, `stats`, `warnings`, `findings`, `unchecked` and
 // expose top-level `claim_limit_reached` / `citation_limit_reached`).
@@ -107,6 +107,12 @@ const KNOWN: Record<string, Record<string, string>> = {
 		'[0].error': UNREADABLE_PAGE,
 		'[0].status_code': UNREADABLE_PAGE,
 	},
+	review__402_no_credits: {
+		'[0].error_description': 'v3 names the billing unit "checks" instead of "credits"',
+	},
+	review__402_no_credits_exhausted: {
+		'[0].error_description': 'v3 names the billing unit "checks" instead of "credits"',
+	},
 	verify__idempotency_key_replay: { '[0].chain_id': CHAIN_ID },
 	verify__implicit_repeat_replay: { '[0].chain_id': CHAIN_ID },
 	verify__submit_202: { '[0].chain_id': CHAIN_ID },
@@ -139,7 +145,7 @@ const KNOWN: Record<string, Record<string, string>> = {
 	verify__stored_progress_failed_insufficient_evidence: { '[0].message': PROSE },
 };
 
-const VERSIONS = [1, 1.1, 1.2, 1.3, 1.4];
+const VERSIONS = [3];
 
 // Operations whose recorded responses come from surviving canonical endpoints.
 // Legacy operations now route internally onto canonical /check, /checks, and /review

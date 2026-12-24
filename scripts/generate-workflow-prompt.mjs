@@ -53,7 +53,10 @@ const nodeType = `${pkg.name}.${description.name}`;
 // version, mapped through the credentials' displayOptions. Taking the first
 // credential named the API-key one while a new node defaults to OAuth.
 const authCopy = properties.find(
-	(p) => p.name === 'authentication' && (p.displayOptions?.show?.['@version'] ?? []).includes(typeVersion),
+	(p) =>
+		p.name === 'authentication' &&
+		(p.displayOptions?.show?.['@version'] === undefined ||
+			p.displayOptions.show['@version'].includes(typeVersion)),
 );
 const credentialFor = (value) =>
 	(description.credentials ?? []).find((c) => (c.displayOptions?.show?.authentication ?? []).includes(value))
@@ -105,6 +108,14 @@ function parametersFor(operationValue) {
 			default: p.default,
 			showInputSource: show(p).inputSource,
 			hideInputSource: p.displayOptions?.hide?.inputSource,
+			children:
+				p.type === 'collection' && Array.isArray(p.options)
+					? p.options.map((child) => ({
+							name: child.name,
+							showInputSource: child.displayOptions?.show?.['/inputSource'],
+							hideInputSource: child.displayOptions?.hide?.['/inputSource'],
+						}))
+					: [],
 		}));
 }
 
@@ -154,6 +165,10 @@ for (const opProp of operationProps) {
 						if (Array.isArray(p.hideInputSource) && p.hideInputSource.includes('binary')) {
 							return `\`${p.name}\`${req} *(when \`inputSource: "text"\`)*`;
 						}
+						if (p.children.length > 0) {
+							const childList = p.children.map((c) => `\`${c.name}\``).join(', ');
+							return `\`${p.name}\` (${childList})`;
+						}
 						return `\`${p.name}\`${req}`;
 					})
 					.join(', ')
@@ -168,11 +183,18 @@ lines.push('`*` = required. Parameters not listed for an operation are not shown
 lines.push('must not appear in the workflow JSON for it.');
 
 // The `language` values a new node accepts, read from the dropdown shown at
-// `typeVersion`, so the prompt cannot name a code the node would flag.
+// `typeVersion` (whether top-level or inside an Options collection), so the
+// prompt cannot name a code the node would flag.
+const languageProps = properties.filter(shownAtTypeVersion).flatMap((p) => {
+	if (p.name === 'language' && p.type === 'options') return [p];
+	if (p.type === 'collection' && Array.isArray(p.options)) {
+		return p.options.filter((c) => c.name === 'language' && c.type === 'options');
+	}
+	return [];
+});
 const languageCodes = [
 	...new Set(
-		properties
-			.filter((p) => p.name === 'language' && p.type === 'options' && shownAtTypeVersion(p))
+		languageProps
 			.flatMap((p) => p.options.map((o) => o.value))
 			.filter((v) => v !== '' && v !== 'auto'),
 	),

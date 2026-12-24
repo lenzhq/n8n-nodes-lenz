@@ -117,7 +117,7 @@ On node version 2, top-level `result` and `passed` summarize the whole review or
 
 *(In the Workbench UI, `Unsupported` expands into specific labels: `Quote not found`, `Not in source`, `Details differ`, `Page not found`, and `DOI not found`.)*
 
-`No Public Record` means no public record in the evidence settles the statement — it is a completed answer, not an error and not a verdict of `Inaccurate`. On both **Review Draft** and **Check Statements**, a `No Public Record` finding sets `triage: "review"` (`result: "needs_review"`, or `"issues_found"` alongside `fix` findings; top-level `passed: false`) so uncorroborated assertions do not slip past sign-off; inspect `finding.verdict === "No Public Record"` when looping over `findings[]` to route uncorroborated statements separately from inaccurate ones. *(Only legacy v1–1.4 `Verify (Deep)` and `Assess (Fast)` attach a per-claim `passed` where `No Public Record` maps to `null`.)*
+`No Public Record` means no public record in the evidence settles the statement — it is a completed answer, not an error and not a verdict of `Inaccurate`. On both **Review Draft** and **Check Statements**, a `No Public Record` finding sets `triage: "review"` (`result: "needs_review"`, or `"issues_found"` alongside `fix` findings; top-level `passed: false`) so uncorroborated assertions do not slip past sign-off; inspect `finding.verdict === "No Public Record"` when looping over `findings[]` to route uncorroborated statements separately from inaccurate ones.
 
 ### `finding.fact`: Sources, full report link, and warranty coverage
 
@@ -130,10 +130,6 @@ Completed `fact` findings include `finding.fact`:
 ### Verdict cache TTL
 
 Verdict caching is strictly scoped per account (never shared across customers): **24 hours** by default, and **1 hour** for time-sensitive statements. Within that window, repeating the same statement returns a near-instant cached result for **0 checks** (unless a fresh warranted certificate is minted, or `supplied_sources` are attached).
-
-### Legacy node versions (1 to 1.4)
-
-Workflows saved on node versions `1` through `1.4` continue to show and run their original resources — **Claim** (`Verify (Deep)`, `Assess (Fast)`, `Extract`), **Verification** (`Get Status`, `Select Claims`, `Submit Batch`, `Get`, `Get Many`, `List Related`, `Delete`, `Cancel`), **Review** (`Review Draft` with legacy `escalate` options, `Check Citations`, `Get Citation Check`, `Cancel Citation Check`), and **Account**. These operations now route internally onto the canonical `/check` and `/review` endpoints, while saved workflow parameters and output keys stay the same; fields the canonical endpoints do not return, such as `lenz_score`, come back empty or `null`. Two operations are retired and return an error naming their replacement: `Select Claims` and `List Related`. Claim and verification operations keep the legacy verdict labels (`True`, `Mostly True`, `Mixed`, `Mostly False`, `False`, `No Public Record`), and every legacy check draws from the same unified check pool at **1 check** per checked claim or citation.
 
 ## Credentials
 

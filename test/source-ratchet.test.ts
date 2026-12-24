@@ -13,24 +13,6 @@ describe('Phase 4: repo-local endpoint ratchet (targeting n8n 1.0)', () => {
 		expect(src).toContain('export class Lenz implements INodeType');
 	});
 
-	// Explicit, enumerated allowlist of legacy operations targeting n8n 1.0 removal.
-	// Do NOT add new operations here.
-	const LEGACY_OPERATIONS = new Set([
-		'assess',
-		'verify',
-		'verifyStatus',
-		'cancelVerification',
-		'verifyBatch',
-		'select',
-		'getVerification',
-		'deleteVerification',
-		'listVerifications',
-		'listRelated',
-		'checkCitations',
-		'getCitationCheck',
-		'cancelCitationCheck',
-	]);
-
 	const CANONICAL_OPERATIONS = new Set([
 		'reviewDraft',
 		'getReview',
@@ -91,25 +73,20 @@ describe('Phase 4: repo-local endpoint ratchet (targeting n8n 1.0)', () => {
 		expect(fillExtractBlock).not.toMatch(/s\.claim\b/);
 	});
 
-	it('every operation in Lenz.node.ts is either canonical or in the explicit legacy allowlist, and legacy operations carry deprecation notes', () => {
+	it('every operation in Lenz.node.ts is canonical (zero legacy operations remain)', () => {
 		const desc = new Lenz().description;
 		const opProps = desc.properties.filter((p) => p.name === 'operation');
-		const seenLegacy = new Set<string>();
+		const seen = new Set<string>();
 		for (const prop of opProps) {
 			const options = (prop.options ?? []) as Array<{ value: string; description?: string }>;
 			for (const opt of options) {
-				const isCanonical = CANONICAL_OPERATIONS.has(opt.value);
-				const isLegacy = LEGACY_OPERATIONS.has(opt.value);
-				expect({ op: opt.value, known: isCanonical || isLegacy }).toEqual({
+				expect({ op: opt.value, canonical: CANONICAL_OPERATIONS.has(opt.value) }).toEqual({
 					op: opt.value,
-					known: true,
+					canonical: true,
 				});
-				if (isLegacy) {
-					seenLegacy.add(opt.value);
-					expect(opt.description ?? '').toMatch(/^Deprecated:/);
-				}
+				seen.add(opt.value);
 			}
 		}
-		expect(seenLegacy.size).toBe(LEGACY_OPERATIONS.size);
+		expect(seen.size).toBe(CANONICAL_OPERATIONS.size);
 	});
 });
