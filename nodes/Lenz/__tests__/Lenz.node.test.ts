@@ -1,13 +1,11 @@
 // Imported, not read off disk: the community-node lint bans `node:fs`,
 // `node:path` and `__dirname` in this package, tests included.
 import packageJson from '../../../package.json';
-import { NodeApiError, NodeOperationError, sleep } from 'n8n-workflow';
+import { NodeApiError, NodeHelpers, NodeOperationError, sleep } from 'n8n-workflow';
 import type {
 	IDataObject,
 	IExecuteFunctions,
 	IHttpRequestOptions,
-	INodePropertyCollection,
-	INodePropertyOptions,
 } from 'n8n-workflow';
 
 // sleep is used for verify polling backoff; make it instant in tests.
@@ -19,7 +17,6 @@ jest.mock('n8n-workflow', () => ({
 import {
 	API_VERSION,
 	Lenz,
-	POLL_TIMEOUT_MS,
 	fillExtractOutputKeys,
 	fillReviewOutputKeys,
 	isPassingVerdict,
@@ -57,7 +54,7 @@ function apiError(statusCode: number, body?: Record<string, unknown>, message?: 
 		},
 	);
 	return new NodeApiError(
-		{ name: 'Lenz', type: 'lenz', typeVersion: 1, position: [0, 0] } as never,
+		{ name: 'Lenz', type: 'lenz', typeVersion: 3, position: [0, 0] } as never,
 		transport as never,
 	);
 }
@@ -72,7 +69,7 @@ function createContext(
 	nodeIdentity: { name?: string; id?: string; typeVersion?: number } = {},
 	binaryDataByItem?: Array<Record<string, { buffer: Buffer; fileName?: string; mimeType?: string }>>,
 ): { ctx: IExecuteFunctions; httpMock: jest.Mock; calls: IHttpRequestOptions[] } {
-	const typeVersion = nodeIdentity.typeVersion ?? 1;
+	const typeVersion = nodeIdentity.typeVersion ?? 3;
 	const items = Array.from({ length: itemCount }, () => ({ json: {} }));
 	const calls: IHttpRequestOptions[] = [];
 	const httpMock = jest.fn(async (_credType: string, options: IHttpRequestOptions) => {
@@ -171,385 +168,13 @@ const noCall: Responder = (options) => {
 	throw new Error(`unexpected request: ${options.method} ${options.url}`);
 };
 
-describe('Lenz node - Assess (Fast)', () => {
-	const checkCompleted = (findings: IDataObject[], extra: IDataObject = {}): IDataObject => ({
-		check_id: 'chk_assess_1',
-		verifier: 'fact',
-		status: 'completed',
-		result: 'clean',
-		language: 'en',
-		findings,
-		...extra,
-	});
-
-	it('derives passed=true for Accurate/True verdicts and passed=false for Inaccurate/False verdicts via POST /check', async () => {
-		const responder: Responder = (options) => {
-			expect(options.method).toBe('POST');
-			expect(options.url).toBe('/check');
-			expect(options.body).toEqual({ verifier: 'fact', items: [{ statement: 'some text' }] });
-			return checkCompleted([
-				{ index: 0, verifier: 'fact', status: 'completed', statement: 'A', verdict: 'Accurate', confidence: 'high' },
-				{ index: 1, verifier: 'fact', status: 'completed', statement: 'B', verdict: 'Inaccurate', confidence: 'high' },
-				{ index: 2, verifier: 'fact', status: 'completed', statement: 'C', verdict: 'Mostly accurate', confidence: 'medium' },
-				{ index: 3, verifier: 'fact', status: 'completed', statement: 'D', verdict: 'Mostly inaccurate', confidence: 'medium' },
-				{ index: 4, verifier: 'fact', status: 'completed', statement: 'E', verdict: 'Mixed', confidence: 'low' },
-			]);
-		};
-
-		const { output } = await runNode({ operation: 'assess', text: 'some text' }, responder);
-
-		expect(output[0].json.status).toBe('ok');
-		const claims = (output[0].json as IDataObject).claims as IDataObject[];
-		expect(claims[0].passed).toBe(true);
-		expect(claims[1].passed).toBe(false);
-		expect(claims[2].passed).toBe(true);
-		expect(claims[3].passed).toBe(false);
-		expect(claims[4].passed).toBe(false);
-	});
-
-	it('echoes the check language the API returned', async () => {
-		const responder: Responder = () =>
-			checkCompleted(
-				[{ index: 0, verifier: 'fact', status: 'completed', statement: 'A', verdict: 'Accurate', confidence: 'high' }],
-				{ language: 'es' },
-			);
-		const { output } = await runNode({ operation: 'assess', text: 'texto' }, responder);
-		const claims = (output[0].json as IDataObject).claims as IDataObject[];
-		expect(claims[0].language).toBe('es');
-	});
-
-	it('passes on the finding rationale, null when a row has none, and never a dissent', async () => {
-		const responder: Responder = () =>
-			checkCompleted([
-				{ index: 0, verifier: 'fact', status: 'completed', statement: 'A', verdict: 'Accurate', confidence: 'high', rationale: 'Agrees.' },
-				{ index: 1, verifier: 'fact', status: 'completed', statement: 'B', verdict: 'Inaccurate', confidence: 'high', rationale: 'Refuted.' },
-				{ index: 2, verifier: 'fact', status: 'completed', statement: 'C', verdict: 'Mixed', confidence: 'low' },
-				{ index: 3, verifier: 'fact', status: 'failed', statement: 'D', verdict: null, confidence: null, rationale: null },
-			]);
-		const { output } = await runNode({ operation: 'assess', text: 'some text' }, responder);
-		const claims = (output[0].json as IDataObject).claims as IDataObject[];
-		expect(claims[0].rationale).toBe('Agrees.');
-		expect(claims[1].rationale).toBe('Refuted.');
-		expect(claims[2].rationale).toBeNull();
-		expect(claims[3].rationale).toBeNull();
-		for (const row of claims) expect('dissent' in row).toBe(false);
-	});
-
-	it('passes through error_code, identified_claims, and hint on Assess rows', async () => {
-		const responder: Responder = () =>
-			checkCompleted([
-				{
-					index: 0,
-					verifier: 'fact',
-					statement: 'Primary claim.',
-					status: 'completed',
-					verdict: 'Accurate',
-					confidence: 'high',
-					failure: null,
-				},
-				{
-					index: 1,
-					verifier: 'fact',
-					statement: 'hello',
-					status: 'failed',
-					verdict: null,
-					confidence: null,
-					failure: {
-						code: 'no_checkable_claim',
-						detail: 'No claim in the input could be checked against public evidence.',
-						hint: 'Send one factual claim.',
-						failure_class: 'invalid_input',
-						retryable: false,
-					},
-				},
-				{
-					index: 2,
-					verifier: 'fact',
-					statement: 'vendor down',
-					status: 'failed',
-					verdict: null,
-					confidence: null,
-					failure: {
-						code: 'future_cause',
-						hint: 123,
-					},
-				},
-			]);
-		const { output } = await runNode({ operation: 'assess', text: 'some text' }, responder);
-		const claims = (output[0].json as IDataObject).claims as IDataObject[];
-		expect(claims[0]).toMatchObject({
-			verdict: 'True',
-			error_code: null,
-			identified_claims: [],
-			hint: null,
-		});
-		expect(claims[1]).toMatchObject({
-			verdict: 'Error',
-			confidence: 'low',
-			error_code: 'no_claim',
-			identified_claims: [],
-			hint: 'Send one factual claim.',
-		});
-		expect(claims[2]).toMatchObject({
-			verdict: 'Error',
-			confidence: 'low',
-			error_code: 'future_cause',
-			identified_claims: [],
-			hint: null,
-		});
-		for (const row of claims) expect('candidate_claims' in row).toBe(false);
-	});
-
-	describe('Suggest Rewrite', () => {
-		const rows = checkCompleted([
-			{
-				index: 0,
-				verifier: 'fact',
-				status: 'completed',
-				statement: 'The Eiffel Tower is in Berlin.',
-				verdict: 'Inaccurate',
-				confidence: 'high',
-				suggestion: { rewrite: 'The Eiffel Tower is in Paris.' },
-			},
-			{
-				index: 1,
-				verifier: 'fact',
-				status: 'completed',
-				statement: 'Water boils at 100 C at sea level.',
-				verdict: 'Accurate',
-				confidence: 'high',
-				suggestion: { rewrite: null },
-			},
-			{ index: 2, verifier: 'fact', status: 'completed', statement: 'C', verdict: 'Mixed', confidence: 'low' },
-		]);
-
-		it('sends nothing new and adds no key while it is off', async () => {
-			const { calls, output } = await runNode({ operation: 'assess', text: 'some text' }, () => rows);
-			expect(calls[0].body).toEqual({ verifier: 'fact', items: [{ statement: 'some text' }] });
-			const claims = (output[0].json as IDataObject).claims as IDataObject[];
-			for (const row of claims) expect('suggested_rewrite' in row).toBe(false);
-		});
-
-		it('asks for suggest_edits and passes each row\'s rewrite on, null where there is none', async () => {
-			const { calls, output } = await runNode(
-				{ operation: 'assess', text: 'some text', suggestRewrite: true },
-				() => rows,
-			);
-			expect(calls[0].body).toEqual({
-				verifier: 'fact',
-				items: [{ statement: 'some text' }],
-				suggest_edits: true,
-			});
-			const claims = (output[0].json as IDataObject).claims as IDataObject[];
-			expect(claims.map((c) => c.suggested_rewrite)).toEqual(['The Eiffel Tower is in Paris.', null, null]);
-		});
-	});
-
-	describe('searched_pages', () => {
-		const rowsOf = async (searched: unknown, extra: IDataObject = {}) => {
-			const { output } = await runNode({ operation: 'assess', text: 'some text' }, () =>
-				checkCompleted([
-					{
-						index: 0,
-						verifier: 'fact',
-						status: 'completed',
-						statement: 'A',
-						verdict: 'Accurate',
-						confidence: 'high',
-						fact: { sources: searched },
-						...extra,
-					},
-				]),
-			);
-			return ((output[0].json as IDataObject).claims as IDataObject[])[0];
-		};
-
-		it('passes on the pages the reviewers looked at, title and url only, in the order sent', async () => {
-			const row = await rowsOf([
-				{ title: 'First page', url: 'https://example.org/a', extra: 'dropped' },
-				{ title: 'Second page', url: 'http://example.com/b?q=1#frag' },
-			]);
-			expect(row.searched_pages).toEqual([
-				{ title: 'First page', url: 'https://example.org/a' },
-				{ title: 'Second page', url: 'http://example.com/b?q=1#frag' },
-			]);
-		});
-
-		it('is an empty list when the row has none, or an older API sends no key', async () => {
-			expect((await rowsOf([])).searched_pages).toEqual([]);
-			expect((await rowsOf(undefined)).searched_pages).toEqual([]);
-			expect((await rowsOf(null)).searched_pages).toEqual([]);
-		});
-
-		it('is an empty list when the value is not a list', async () => {
-			for (const bad of ['https://example.org', { title: 'T', url: 'https://example.org' }, 7, true]) {
-				expect((await rowsOf(bad)).searched_pages).toEqual([]);
-			}
-		});
-
-		it('keeps an entry only with a non-empty string title and an http(s) url with a host and no credentials', async () => {
-			const row = await rowsOf([
-				{ title: 'Kept', url: 'HTTPS://Example.org/x' },
-				{ title: '', url: 'https://example.org/empty-title' },
-				{ title: '   ', url: 'https://example.org/blank-title' },
-				{ title: 42, url: 'https://example.org/number-title' },
-				{ url: 'https://example.org/no-title' },
-				{ title: 'No url' },
-				{ title: 'Number url', url: 7 },
-				{ title: 'Script', url: 'javascript:alert(1)' },
-				{ title: 'Data', url: 'data:text/html,<b>x</b>' },
-				{ title: 'File', url: 'file:///etc/passwd' },
-				{ title: 'Ftp', url: 'ftp://example.org/x' },
-				{ title: 'Relative', url: '/path/only' },
-				{ title: 'Scheme only', url: 'https://' },
-				{ title: 'No host', url: 'https:///path' },
-				{ title: 'Credentials', url: 'https://user:pass@example.org/x' },
-				{ title: 'User only', url: 'https://user@example.org/x' },
-				'https://example.org/a-string',
-				null,
-				7,
-				['https://example.org'],
-			]);
-			expect(row.searched_pages).toEqual([{ title: 'Kept', url: 'HTTPS://Example.org/x' }]);
-		});
-
-		it('turns control characters in a title into spaces and caps it at 200 characters', async () => {
-			const row = await rowsOf([
-				{ title: 'Line one\nline two\ttabbed\u0000nul\u001b[0m', url: 'https://example.org/a' },
-				{ title: 'x'.repeat(250), url: 'https://example.org/b' },
-			]);
-			const pages = row.searched_pages as IDataObject[];
-			expect(pages[0].title).toBe('Line one line two tabbed nul [0m');
-			expect((pages[1].title as string).length).toBe(200);
-		});
-
-		it('drops an entry whose url holds a space, newline, tab or other control character', async () => {
-			const row = await rowsOf([
-				{ title: 'Space', url: 'https://example.org/a b' },
-				{ title: 'Newline', url: 'https://example.org/a\nb' },
-				{ title: 'Tab', url: 'https://example.org/a\tb' },
-				{ title: 'Nul', url: 'https://example.org/a\u0000b' },
-				{ title: 'Trailing', url: 'https://example.org/a ' },
-				{ title: 'Line separator', url: 'https://example.org/a b' },
-				{ title: 'Kept', url: 'https://example.org/ab' },
-			]);
-			expect(row.searched_pages).toEqual([{ title: 'Kept', url: 'https://example.org/ab' }]);
-		});
-
-		it('drops an entry whose title is only whitespace or control characters, and collapses runs inside one', async () => {
-			const row = await rowsOf([
-				{ title: ' \n\t\u0000\u001b ', url: 'https://example.org/a' },
-				{ title: 'One \n\n two\t\tthree', url: 'https://example.org/b' },
-				{ title: `${'x'.repeat(199)} y`, url: 'https://example.org/c' },
-			]);
-			expect(row.searched_pages).toEqual([
-				{ title: 'One two three', url: 'https://example.org/b' },
-				{ title: 'x'.repeat(199), url: 'https://example.org/c' },
-			]);
-		});
-
-		it('leaves markup in a title as text and does not touch it', async () => {
-			const row = await rowsOf([{ title: '<img src=x onerror=alert(1)>', url: 'https://example.org/a' }]);
-			expect(row.searched_pages).toEqual([
-				{ title: '<img src=x onerror=alert(1)>', url: 'https://example.org/a' },
-			]);
-		});
-
-		it('is an empty list on an Error row', async () => {
-			const { output } = await runNode({ operation: 'assess', text: 'some text' }, () =>
-				checkCompleted([
-					{ index: 0, verifier: 'fact', statement: 'A', status: 'failed', verdict: null, confidence: null, fact: { sources: [] } },
-				]),
-			);
-			const row = ((output[0].json as IDataObject).claims as IDataObject[])[0];
-			expect(row.searched_pages).toEqual([]);
-		});
-	});
-
-	it('skips empty text input instead of failing the batch', async () => {
-		const { output, httpMock } = await runNode({ operation: 'assess', text: '   ' }, noCall);
-		expect(output[0].json).toEqual({ skipped: true, reason: 'empty_input' });
-		expect(httpMock).not.toHaveBeenCalled();
-	});
-
-	it('returns status "no_claim" when no verifiable claim is found', async () => {
-		const responder: Responder = () => ({
-			check_id: 'chk_nc',
-			verifier: 'fact',
-			status: 'failed',
-			findings: [],
-			failure: { code: 'no_checkable_claim', detail: 'No claim found' },
-		});
-		const { output } = await runNode({ operation: 'assess', text: 'just chatting' }, responder);
-		expect(output[0].json).toEqual({
-			status: 'no_claim',
-			message: 'No verifiable claim detected',
-			candidate_claims: [],
-			not_a_claim: true,
-		});
-	});
-
-	it('distinguishes operational failures and cancellations from no_claim on Assess', async () => {
-		const failedRun = await runNode({ operation: 'assess', text: 'vague text' }, () => ({
-			check_id: 'chk_fail',
-			verifier: 'fact',
-			status: 'failed',
-			findings: [],
-			failure: { code: 'upstream_unavailable', detail: 'Providers down', failure_class: 'upstream_unavailable', retryable: true },
-		}));
-		expect(failedRun.output[0].json).toMatchObject({
-			status: 'failed',
-			check_id: 'chk_fail',
-			failure_reason: 'upstream_unavailable',
-			failure_class: 'upstream_unavailable',
-			retryable: true,
-			not_a_claim: false,
-		});
-
-		const cancelledRun = await runNode({ operation: 'assess', text: 'vague text' }, () => ({
-			check_id: 'chk_cancel',
-			verifier: 'fact',
-			status: 'cancelled',
-			findings: [],
-		}));
-		expect(cancelledRun.output[0].json).toMatchObject({
-			status: 'cancelled',
-			check_id: 'chk_cancel',
-			failure_reason: 'cancelled',
-			failure_class: 'cancelled',
-			retryable: false,
-			not_a_claim: false,
-		});
-	});
-
-	it('records synchronously completed Assess check_ids so a later item failure still names them', async () => {
-		let posts = 0;
-		const ctx = createContext(
-			{ operation: 'assess', text: 'Paris is in France.' },
-			() => {
-				posts += 1;
-				if (posts === 1) {
-					return checkCompleted([
-						{ index: 0, verifier: 'fact', status: 'completed', statement: 'Paris is in France.', verdict: 'Accurate', confidence: 'high' },
-					]);
-				}
-				throw apiError(402, { code: 'no_credits', detail: 'No remaining credits.' });
-			},
-			false,
-			2,
-		);
-		const err = await new Lenz().execute.call(ctx.ctx).catch((e: Error) => e);
-		expect((err as { description?: string }).description ?? '').toMatch(/check_id chk_assess_1/);
-	});
-});
-
 describe('Lenz node - what an expression hands a text field', () => {
 	const ID_OPERATIONS: Array<[string, Record<string, unknown>]> = [
-		['verifyStatus', { taskId: undefined }],
-		['getVerification', { verificationId: undefined }],
-		['deleteVerification', { verificationId: undefined }],
 		['getReview', { reviewId: undefined }],
-		['getCitationCheck', { citecheckId: undefined }],
+		['cancelReview', { reviewId: undefined }],
+		['exportReview', { reviewId: undefined }],
+		['getCheck', { checkId: undefined }],
+		['cancelCheck', { checkId: undefined }],
 		['deleteCheck', { checkId: undefined }],
 		['getCertificate', { certificateId: undefined }],
 	];
@@ -566,8 +191,6 @@ describe('Lenz node - what an expression hands a text field', () => {
 	});
 
 	it.each([
-		['verify', 'claim'],
-		['assess', 'text'],
 		['extract', 'text'],
 		['reviewDraft', 'draft'],
 	])('%s skips a missing %s, without a request', async (operation, field) => {
@@ -579,23 +202,21 @@ describe('Lenz node - what an expression hands a text field', () => {
 	});
 
 	it('sends a number as its text', async () => {
-		const { calls } = await runNode({ operation: 'assess', text: 42 }, () => ({
-			check_id: 'chk_42',
-			verifier: 'fact',
-			status: 'completed',
-			findings: [{ index: 0, verifier: 'fact', status: 'completed', statement: '42', verdict: 'Accurate', confidence: 'high' }],
+		const { calls } = await runNode({ operation: 'extract', text: 42 }, () => ({
+			status: 'ready',
+			statements: [{ statement: '42' }],
 		}));
-		expect(calls[0].body).toMatchObject({ verifier: 'fact', items: [{ statement: '42' }] });
+		expect(calls[0].body).toMatchObject({ text: '42' });
 	});
 
-	it('reads a citation pair the same way on POST /check', async () => {
+	it('reads a citation item the same way on POST /check', async () => {
 		const pairs = await runNode(
 			{
-				operation: 'checkCitations',
-				citationInput: 'pairs',
-				waitForCompletion: false,
-				citationPairs: {
-					pair: [
+				operation: 'check',
+				verifier: 'citation',
+				checkOptions: { waitForCompletion: false },
+				items: {
+					item: [
 						{ statement: 42, cite: ' 42 U.S.C. § 1983 ', url: null, doi: undefined },
 						{ statement: 'Water boils at 100 °C.', url: 'https://example.com', cite: null },
 					],
@@ -614,828 +235,19 @@ describe('Lenz node - what an expression hands a text field', () => {
 	});
 
 	it('refuses an object with a message naming the field', async () => {
-		await expect(runNode({ operation: 'assess', text: { a: 1 } }, noCall)).rejects.toThrow(
+		await expect(runNode({ operation: 'extract', text: { a: 1 } }, noCall)).rejects.toThrow(
 			/"text" must be text or a number, but the expression returned an object/,
 		);
 	});
 
 	it.each([
-		['getVerification', { verificationId: 'a/b?c' }, '/checks/a%2Fb%3Fc'],
-		['deleteVerification', { verificationId: 'a/b' }, '/checks/a%2Fb'],
-		['verifyStatus', { taskId: 'a/b' }, '/checks/a%2Fb'],
+		['getCheck', { checkId: 'a/b?c' }, '/checks/a%2Fb%3Fc'],
 		['deleteCheck', { checkId: 'a/b' }, '/checks/a%2Fb'],
+		['getReview', { reviewId: 'a/b' }, '/reviews/a%2Fb'],
 		['getCertificate', { certificateId: 'a/b' }, '/certificates/a%2Fb'],
 	])('%s encodes the ID into the canonical path', async (operation, params, path) => {
 		const { calls } = await runNode({ operation, ...params }, () => ({ status: 'running' }), true);
 		expect(calls[0].url).toBe(path);
-	});
-});
-
-describe('Lenz node - Verify (Deep) routed onto POST /check', () => {
-	function verifyResponder(terminalStatus: IDataObject): Responder {
-		return (options) => {
-			if (options.method === 'POST' && options.url === '/check') {
-				return { check_id: 'chk_1', status: 'queued' };
-			}
-			if (options.method === 'GET' && options.url === '/checks/chk_1') {
-				return terminalStatus;
-			}
-			throw new Error(`unexpected request: ${options.method} ${options.url}`);
-		};
-	}
-
-	const completedStatus: IDataObject = {
-		check_id: 'chk_1',
-		verifier: 'fact',
-		status: 'completed',
-		result: 'issues_found',
-		warnings: [{ code: 'stale', message: 'stale source' }],
-		language: 'en',
-		created_at: '2026-08-01T00:00:00Z',
-		completed_at: '2026-08-01T00:01:00Z',
-		findings: [
-			{
-				index: 0,
-				verifier: 'fact',
-				status: 'completed',
-				triage: 'fix',
-				statement: 'Some claim',
-				verdict: 'Inaccurate',
-				confidence: 'high',
-				rationale: 'The figure is off by an order of magnitude.',
-				suggestion: { rewrite: 'The figure is closer to 4 million.' },
-				fact: {
-					url: 'https://lenz.io/workbench/ver_123',
-					sources: [
-						{
-							title: 'Source A',
-							url: 'https://a.example',
-							snippet: 'quote A',
-							source_name: 'A News',
-							date: '2026-01-01',
-						},
-						{ title: 'No URL source', url: '' },
-						{ title: 'Source B', url: 'https://b.example' },
-					],
-				},
-			},
-		],
-	};
-
-	it('returns the full branch-ready object on a completed verification', async () => {
-		const { output } = await runNode(
-			{ operation: 'verify', claim: 'Some claim' },
-			verifyResponder(completedStatus),
-		);
-		const json = output[0].json as IDataObject;
-
-		expect(json.status).toBe('completed');
-		expect(json.passed).toBe(false);
-		expect(json.verdict).toBe('False');
-		expect(json.lenz_score).toBeNull();
-		expect(json.verification_id).toBe('chk_1');
-		expect(json.check_id).toBe('chk_1');
-		expect(json.url).toBe('https://lenz.io/workbench/ver_123');
-		expect(json.citations).toEqual([
-			{
-				title: 'Source A',
-				url: 'https://a.example',
-				source_name: 'A News',
-				snippet: 'quote A',
-				date: '2026-01-01',
-			},
-			{ title: 'Source B', url: 'https://b.example', source_name: '', snippet: '', date: '' },
-		]);
-	});
-
-	it('handles synchronous 200 completion directly from POST /check without polling', async () => {
-		const { calls, output } = await runNode(
-			{ operation: 'verify', claim: 'Some claim' },
-			() => completedStatus,
-		);
-		expect(calls).toHaveLength(1);
-		expect(calls[0].url).toBe('/check');
-		expect(output[0].json.status).toBe('completed');
-		expect(output[0].json.verdict).toBe('False');
-	});
-
-	it('preserves source origin when present in citations', async () => {
-		const statusWithOrigin: IDataObject = {
-			check_id: 'chk_1',
-			verifier: 'fact',
-			status: 'completed',
-			result: 'clean',
-			findings: [
-				{
-					index: 0,
-					verifier: 'fact',
-					status: 'completed',
-					triage: 'ok',
-					statement: 'Some claim',
-					verdict: 'Accurate',
-					confidence: 'high',
-					rationale: 'Confirmed.',
-					fact: {
-						sources: [
-							{ title: 'Supplied Doc', url: 'https://supplied.example', origin: 'supplied' },
-							{ title: 'Web Source', url: 'https://web.example', origin: 'web' },
-							{ title: 'Legacy Source', url: 'https://legacy.example' },
-						],
-					},
-				},
-			],
-		};
-		const { output } = await runNode(
-			{ operation: 'verify', claim: 'Some claim' },
-			verifyResponder(statusWithOrigin),
-		);
-		const json = output[0].json as IDataObject;
-		expect(json.citations).toEqual([
-			{
-				title: 'Supplied Doc',
-				url: 'https://supplied.example',
-				source_name: '',
-				snippet: '',
-				date: '',
-				origin: 'supplied',
-			},
-			{
-				title: 'Web Source',
-				url: 'https://web.example',
-				source_name: '',
-				snippet: '',
-				date: '',
-				origin: 'web',
-			},
-			{
-				title: 'Legacy Source',
-				url: 'https://legacy.example',
-				source_name: '',
-				snippet: '',
-				date: '',
-			},
-		]);
-	});
-
-	it('submits supplied_sources from additionalFields with non-empty fields alongside items', async () => {
-		let submitBody: IDataObject | undefined;
-		await runNode(
-			{
-				operation: 'verify',
-				claim: 'Some claim',
-				additionalFields: {
-					supplied_sources: {
-						sources: [
-							{
-								text: 'Excerpts from report',
-								title: 'Annual Report',
-								url: 'https://report.example',
-								doi: '',
-								cite: '',
-								published_date: '2026-01-15',
-							},
-							{
-								text: 'Academic paper extract',
-								doi: '10.1038/s41586-026-0001-x',
-							},
-						],
-					},
-				},
-			},
-			(options) => {
-				if (options.method === 'POST' && options.url === '/check') {
-					submitBody = options.body as IDataObject;
-					return { check_id: 'chk_1', status: 'queued' };
-				}
-				return completedStatus;
-			},
-		);
-		expect(submitBody?.supplied_sources).toEqual([
-			{
-				text: 'Excerpts from report',
-				title: 'Annual Report',
-				url: 'https://report.example',
-				published_date: '2026-01-15',
-			},
-			{
-				text: 'Academic paper extract',
-				doi: '10.1038/s41586-026-0001-x',
-			},
-		]);
-	});
-
-	it('ignores supplied_sources with empty or whitespace-only text', async () => {
-		let submitBody: IDataObject | undefined;
-		await runNode(
-			{
-				operation: 'verify',
-				claim: 'Some claim',
-				additionalFields: {
-					supplied_sources: {
-						sources: [{ text: '   ', url: 'https://empty.example' }],
-					},
-				},
-			},
-			(options) => {
-				if (options.method === 'POST' && options.url === '/check') {
-					submitBody = options.body as IDataObject;
-					return { check_id: 'chk_1', status: 'queued' };
-				}
-				return completedStatus;
-			},
-		);
-		expect(submitBody?.supplied_sources).toBeUndefined();
-	});
-
-	it('surfaces key_finding, warnings, url, and language from canonical finding', async () => {
-		const { output } = await runNode(
-			{ operation: 'verify', claim: 'Some claim' },
-			verifyResponder(completedStatus),
-		);
-		const json = output[0].json as IDataObject;
-		expect(json.key_finding).toBe('The figure is off by an order of magnitude.');
-		expect(json.executive_summary).toBe('The figure is off by an order of magnitude.');
-		expect(json.domain).toBeUndefined();
-		expect(json.entities).toBeUndefined();
-		expect(json.warnings).toEqual([{ code: 'stale', message: 'stale source' }]);
-		expect(json.url).toBe('https://lenz.io/workbench/ver_123');
-		expect(json.language).toBe('en');
-	});
-
-	it('maps url on completed verifications (and null when absent)', async () => {
-		const withUrl = verifyResponder({
-			check_id: 'chk_1',
-			status: 'completed',
-			findings: [
-				{
-					index: 0,
-					verifier: 'fact',
-					status: 'completed',
-					verdict: 'Accurate',
-					confidence: 'high',
-					fact: { url: 'https://lenz.io/workbench/ver_url', sources: [] },
-				},
-			],
-		});
-		const { output: out1 } = await runNode({ operation: 'verify', claim: 'Claim' }, withUrl);
-		expect((out1[0].json as IDataObject).url).toBe('https://lenz.io/workbench/ver_url');
-
-		const withoutUrl = verifyResponder({
-			check_id: 'chk_1',
-			status: 'completed',
-			findings: [
-				{
-					index: 0,
-					verifier: 'fact',
-					status: 'completed',
-					verdict: 'Accurate',
-					confidence: 'high',
-					fact: { sources: [] },
-				},
-			],
-		});
-		const { output: out2 } = await runNode({ operation: 'verify', claim: 'Claim' }, withoutUrl);
-		expect((out2[0].json as IDataObject).url).toBeNull();
-	});
-
-	it('defaults key_finding to "" when rationale is absent', async () => {
-		const responder = verifyResponder({
-			check_id: 'chk_1',
-			status: 'completed',
-			findings: [
-				{ index: 0, verifier: 'fact', status: 'completed', verdict: 'Accurate', confidence: 'high', fact: { sources: [] } },
-			],
-		});
-		const { output } = await runNode({ operation: 'verify', claim: 'Some claim' }, responder);
-		expect((output[0].json as IDataObject).key_finding).toBe('');
-	});
-
-	describe('suggested_rewrite', () => {
-		const completed = (findingExtra: IDataObject) =>
-			verifyResponder({
-				check_id: 'chk_1',
-				status: 'completed',
-				findings: [
-					{ index: 0, verifier: 'fact', status: 'completed', verdict: 'Accurate', confidence: 'high', fact: { sources: [] }, ...findingExtra },
-				],
-			});
-
-		it('passes the rewrite through on an inaccurate claim', async () => {
-			const { output } = await runNode(
-				{ operation: 'verify', claim: 'Some claim' },
-				verifyResponder(completedStatus),
-			);
-			expect((output[0].json as IDataObject).suggested_rewrite).toBe('The figure is closer to 4 million.');
-		});
-
-		it('reads "" when rewrite is null', async () => {
-			const { output } = await runNode(
-				{ operation: 'verify', claim: 'Some claim' },
-				completed({ suggestion: { rewrite: null } }),
-			);
-			expect(output[0].json).toHaveProperty('suggested_rewrite', '');
-		});
-
-		it('reads "" when suggestion is absent', async () => {
-			const { output } = await runNode({ operation: 'verify', claim: 'Some claim' }, completed({}));
-			expect((output[0].json as IDataObject).suggested_rewrite).toBe('');
-		});
-
-		it('reads "" for anything that is not a string', async () => {
-			const { output } = await runNode(
-				{ operation: 'verify', claim: 'Some claim' },
-				completed({ suggestion: { rewrite: { text: 'x' } } }),
-			);
-			expect((output[0].json as IDataObject).suggested_rewrite).toBe('');
-		});
-	});
-
-	it('returns the verdict even when sources is not a list', async () => {
-		const served = {
-			check_id: 'chk_1',
-			status: 'completed',
-			findings: [
-				{ index: 0, verifier: 'fact', status: 'completed', verdict: 'Inaccurate', confidence: 'high', fact: { sources: 'not a list' } },
-			],
-		};
-		const { output } = await runNode({ operation: 'verify', claim: 'Some claim' }, verifyResponder(served));
-		const json = output[0].json as IDataObject;
-		expect(json.status).toBe('completed');
-		expect(json.citations).toEqual([]);
-	});
-
-	it('drops a null entry in sources instead of failing the item', async () => {
-		const served = {
-			check_id: 'chk_1',
-			status: 'completed',
-			findings: [
-				{
-					index: 0,
-					verifier: 'fact',
-					status: 'completed',
-					verdict: 'Inaccurate',
-					confidence: 'high',
-					fact: { sources: [null, { title: 'Real', url: 'https://real.example' }] },
-				},
-			],
-		};
-		const { output } = await runNode({ operation: 'verify', claim: 'Some claim' }, verifyResponder(served));
-		const citations = (output[0].json as IDataObject).citations as IDataObject[];
-		expect(citations).toHaveLength(1);
-		expect(citations[0].url).toBe('https://real.example');
-	});
-
-	it('omits audit by default and includes an empty object when requested', async () => {
-		const withoutAudit = await runNode(
-			{ operation: 'verify', claim: 'Some claim' },
-			verifyResponder(completedStatus),
-		);
-		expect((withoutAudit.output[0].json as IDataObject).audit).toBeUndefined();
-
-		const withAudit = await runNode(
-			{ operation: 'verify', claim: 'Some claim', includeAudit: true },
-			verifyResponder(completedStatus),
-		);
-		expect((withAudit.output[0].json as IDataObject).audit).toEqual({});
-	});
-
-	it('sends webhook_url and visibility on POST /check without deprecated depth or source_url', async () => {
-		const { calls } = await runNode(
-			{
-				operation: 'verify',
-				claim: 'Some claim',
-				sourceUrl: 'https://origin.example/article',
-				webhookUrl: 'https://hooks.example/lenz',
-				visibility: 'unlisted',
-				depth: 'low',
-			},
-			verifyResponder(completedStatus),
-		);
-		const submit = calls.find((c) => c.url === '/check');
-		expect(submit?.body).toEqual({
-			verifier: 'fact',
-			items: [{ statement: 'Some claim' }],
-			suggest_edits: true,
-			webhook_url: 'https://hooks.example/lenz',
-			visibility: 'unlisted',
-		});
-	});
-
-	it('returns the check_id / task_id without polling when Wait for Completion is off', async () => {
-		const { output, calls } = await runNode(
-			{ operation: 'verify', claim: 'Some claim', waitForCompletion: false },
-			(options) => {
-				if (options.url === '/check') {
-					return { check_id: 'chk_1', status: 'queued' };
-				}
-				throw new Error(`unexpected request: ${options.method} ${options.url}`);
-			},
-		);
-		const json = output[0].json as IDataObject;
-		expect(json.status).toBe('queued');
-		expect(json.task_id).toBe('chk_1');
-		expect(json.check_id).toBe('chk_1');
-		expect(json.chain_id).toBeNull();
-		expect(calls).toHaveLength(1);
-		expect((calls[0].body as IDataObject).wait).toBe(false);
-	});
-
-	it('skips empty claim input instead of failing the batch', async () => {
-		const { output, httpMock } = await runNode({ operation: 'verify', claim: '' }, noCall);
-		expect(output[0].json).toEqual({ skipped: true, reason: 'empty_input' });
-		expect(httpMock).not.toHaveBeenCalled();
-	});
-
-	it('maps a failed terminal state to a status: failed result, not a thrown error', async () => {
-		const responder = verifyResponder({
-			check_id: 'chk_1',
-			status: 'failed',
-			failure: {
-				code: 'upstream_unavailable',
-				detail: 'Model providers are temporarily unavailable.',
-				failure_class: 'upstream_unavailable',
-				retryable: true,
-			},
-		});
-		const { output } = await runNode({ operation: 'verify', claim: 'broken claim' }, responder);
-		const json = output[0].json as IDataObject;
-		expect(json.status).toBe('failed');
-		expect(json.task_id).toBe('chk_1');
-		expect(json.check_id).toBe('chk_1');
-		expect(json.failure_reason).toBe('upstream_unavailable');
-		expect(json.failure_class).toBe('upstream_unavailable');
-		expect(json.retryable).toBe(true);
-		expect(json.message).toContain('temporarily unavailable');
-	});
-
-	it('fails clearly when submit returns no check_id instead of polling a bad URL', async () => {
-		const { ctx, calls } = createContext({ operation: 'verify', claim: 'Some claim' }, (options) => {
-			if (options.url === '/check') {
-				return { status: 'queued' };
-			}
-			throw new Error(`should not poll: ${options.url}`);
-		});
-		const node = new Lenz();
-		await expect(node.execute.call(ctx)).rejects.toThrow(NodeOperationError);
-		expect(calls).toHaveLength(1);
-	});
-
-	it('wraps an API error from the submit call in NodeApiError rather than swallowing it', async () => {
-		const responder: Responder = () => {
-			throw new Error('Unauthorized');
-		};
-		const { ctx } = createContext({ operation: 'verify', claim: 'claim' }, responder);
-		const node = new Lenz();
-		await expect(node.execute.call(ctx)).rejects.toThrow(NodeApiError);
-	});
-});
-
-describe('Lenz node - Get Verify Status routed onto GET /checks/{id}', () => {
-	it('maps a completed check through the same shape as Verify (Deep)', async () => {
-		const responder: Responder = (options) => {
-			expect(options.method).toBe('GET');
-			expect(options.url).toBe('/checks/chk_9');
-			return {
-				check_id: 'chk_9',
-				verifier: 'fact',
-				status: 'completed',
-				findings: [
-					{
-						index: 0,
-						verifier: 'fact',
-						status: 'completed',
-						statement: 'It opened in 1888.',
-						verdict: 'Mostly inaccurate',
-						confidence: 'high',
-						rationale: 'Off by a year.',
-						suggestion: { rewrite: 'It opened in 1889.' },
-					},
-				],
-			};
-		};
-		const { output } = await runNode({ operation: 'verifyStatus', taskId: 'chk_9' }, responder);
-		const json = output[0].json as IDataObject;
-		expect(json.status).toBe('completed');
-		expect(json.passed).toBe(false);
-		expect(json.key_finding).toBe('Off by a year.');
-		expect(json.suggested_rewrite).toBe('It opened in 1889.');
-	});
-
-	it('reports an in-flight check as processing with its progress', async () => {
-		const responder: Responder = () => ({
-			check_id: 'chk_9',
-			status: 'running',
-			progress: { step: 'research', index: 3, total: 5, elapsed_seconds: 42, poll_after_seconds: 5 },
-		});
-		const { output } = await runNode({ operation: 'verifyStatus', taskId: 'chk_9' }, responder);
-		const json = output[0].json as IDataObject;
-		expect(json.status).toBe('processing');
-		expect(json.progress).toEqual({
-			step: 'research',
-			index: 3,
-			total: 5,
-			elapsed_seconds: 42,
-			poll_after_seconds: 5,
-		});
-	});
-
-	it('forwards only the whitelisted progress fields, never the evidence pool or cost', async () => {
-		const responder: Responder = () => ({
-			check_id: 'chk_9',
-			status: 'running',
-			progress: {
-				step: 'research',
-				index: 2,
-				total: 5,
-				content: { sources: [{ quote: 'a long untruncated quote' }] },
-				step_stats: { research: { cost_eur: 0.0412 } },
-				anything_new: 'must not pass either',
-			},
-		});
-		const { output } = await runNode({ operation: 'verifyStatus', taskId: 'chk_9' }, responder);
-		const progress = (output[0].json as IDataObject).progress as IDataObject;
-		expect(progress).toEqual({ step: 'research', index: 2, total: 5 });
-		expect(progress).not.toHaveProperty('content');
-		expect(progress).not.toHaveProperty('step_stats');
-		expect(progress).not.toHaveProperty('anything_new');
-	});
-
-	it('leaves an absent progress field absent rather than null', async () => {
-		const responder: Responder = () => ({
-			check_id: 'chk_9',
-			status: 'running',
-			progress: { step: 'framing' },
-		});
-		const { output } = await runNode({ operation: 'verifyStatus', taskId: 'chk_9' }, responder);
-		const progress = (output[0].json as IDataObject).progress as IDataObject;
-		expect(progress).toEqual({ step: 'framing' });
-		expect(progress).not.toHaveProperty('index');
-	});
-
-	it('tolerates a progress that is missing or not an object', async () => {
-		for (const progress of [undefined, null, 'research', 42, ['step']]) {
-			const responder: Responder = () => ({ check_id: 'chk_9', status: 'running', progress });
-			const { output } = await runNode({ operation: 'verifyStatus', taskId: 'chk_9' }, responder);
-			expect((output[0].json as IDataObject).progress).toEqual({});
-		}
-	});
-
-	it('skips an empty task ID', async () => {
-		const { output, httpMock } = await runNode({ operation: 'verifyStatus', taskId: '' }, noCall);
-		expect(output[0].json).toEqual({ skipped: true, reason: 'empty_input' });
-		expect(httpMock).not.toHaveBeenCalled();
-	});
-});
-
-describe('Lenz node - Submit Verify Batch routed onto POST /check', () => {
-	it('submits homogeneous batch to one POST /check and preserves per-claim identity on Get Status', async () => {
-		const responder: Responder = (options) => {
-			expect(options.method).toBe('POST');
-			expect(options.url).toBe('/check');
-			expect(options.body).toEqual({
-				verifier: 'fact',
-				items: [{ statement: 'Claim one' }, { statement: 'Claim two' }],
-				wait: false,
-				suggest_edits: true,
-			});
-			return { check_id: 'chk_batch_1', status: 'queued' };
-		};
-		const { output } = await runNode(
-			{
-				operation: 'verifyBatch',
-				batchClaims: {
-					claim: [{ text: 'Claim one' }, { text: 'Claim two' }],
-				},
-			},
-			responder,
-		);
-		expect(output).toHaveLength(2);
-		expect(output[0].json).toEqual({
-			batch_id: 'chk_batch_1',
-			check_id: 'chk_batch_1',
-			task_id: 'chk_batch_1:0',
-			claim_text: 'Claim one',
-			status: 'queued',
-			partial: false,
-		});
-		expect(output[1].json).toEqual({
-			batch_id: 'chk_batch_1',
-			check_id: 'chk_batch_1',
-			task_id: 'chk_batch_1:1',
-			claim_text: 'Claim two',
-			status: 'queued',
-			partial: false,
-		});
-
-		// Polling each returned task_id resolves its own finding even when findings[] is priority-sorted
-		const checkBody: IDataObject = {
-			check_id: 'chk_batch_1',
-			verifier: 'fact',
-			status: 'completed',
-			result: 'issues_found',
-			findings: [
-				{ index: 1, verifier: 'fact', status: 'completed', statement: 'Claim two', verdict: 'Inaccurate', confidence: 'high' },
-				{ index: 0, verifier: 'fact', status: 'completed', statement: 'Claim one', verdict: 'Accurate', confidence: 'high' },
-			],
-		};
-		const first = await runNode({ operation: 'verifyStatus', taskId: 'chk_batch_1:0' }, (opts) => {
-			expect(opts.url).toBe('/checks/chk_batch_1');
-			return checkBody;
-		});
-		const second = await runNode({ operation: 'verifyStatus', taskId: 'chk_batch_1:1' }, (opts) => {
-			expect(opts.url).toBe('/checks/chk_batch_1');
-			return checkBody;
-		});
-		expect(first.output[0].json).toMatchObject({
-			claim: 'Claim one',
-			verdict: 'True',
-			passed: true,
-			verification_id: 'chk_batch_1:0',
-			check_id: 'chk_batch_1',
-		});
-		expect(second.output[0].json).toMatchObject({
-			claim: 'Claim two',
-			verdict: 'False',
-			passed: false,
-			verification_id: 'chk_batch_1:1',
-			check_id: 'chk_batch_1',
-		});
-
-		// Passing the polled composite verification_id into getVerification resolves the exact claim
-		const fetchedSecond = await runNode({ operation: 'getVerification', verificationId: 'chk_batch_1:1' }, (opts) => {
-			expect(opts.url).toBe('/checks/chk_batch_1');
-			return checkBody;
-		});
-		expect(fetchedSecond.output[0].json).toMatchObject({
-			claim: 'Claim two',
-			verdict: 'False',
-			verification_id: 'chk_batch_1:1',
-		});
-
-		// Missing finding index does not substitute another claim's verdict
-		const partialFindings = await runNode({ operation: 'verifyStatus', taskId: 'chk_batch_1:0' }, () => ({
-			check_id: 'chk_batch_1',
-			status: 'completed',
-			findings: [{ index: 1, verifier: 'fact', status: 'completed', statement: 'Claim two', verdict: 'Inaccurate' }],
-		}));
-		expect(partialFindings.output[0].json).toMatchObject({ verdict: null, passed: null, claim: '' });
-
-		// Cancel Verification and Delete Verification refuse indexed multi-claim IDs instead of mutating sibling claims
-		await expect(
-			runNode({ operation: 'cancelVerification', taskId: 'chk_batch_1:1' }, noCall),
-		).rejects.toThrow(/Cannot cancel a single claim from a multi-claim check/);
-		await expect(
-			runNode({ operation: 'deleteVerification', verificationId: 'chk_batch_1:1' }, noCall),
-		).rejects.toThrow(/Cannot delete a single claim from a multi-claim check/);
-	});
-
-	it('splits batches when per-row visibility or language differs so private rows are never widened to unlisted', async () => {
-		let seq = 0;
-		const { calls, output } = await runNode(
-			{
-				operation: 'verifyBatch',
-				visibility: 'unlisted',
-				batchClaims: {
-					claim: [
-						{ text: 'Public-link claim' },
-						{ text: 'Confidential claim', visibility: 'private' },
-						{ text: 'Spanish claim', language: 'es' },
-					],
-				},
-			},
-			() => ({ check_id: `chk_g${++seq}`, status: 'queued' }),
-		);
-		expect(calls).toHaveLength(3);
-		expect(calls[0].body).toEqual({
-			verifier: 'fact',
-			items: [{ statement: 'Public-link claim' }],
-			wait: false,
-			suggest_edits: true,
-			visibility: 'unlisted',
-		});
-		expect(calls[1].body).toEqual({
-			verifier: 'fact',
-			items: [{ statement: 'Confidential claim' }],
-			wait: false,
-			suggest_edits: true,
-			visibility: 'private',
-		});
-		expect(calls[2].body).toEqual({
-			verifier: 'fact',
-			items: [{ statement: 'Spanish claim' }],
-			wait: false,
-			suggest_edits: true,
-			visibility: 'unlisted',
-			language: 'es',
-		});
-		expect(output.map((o) => o.json.claim_text)).toEqual([
-			'Public-link claim',
-			'Confidential claim',
-			'Spanish claim',
-		]);
-		expect(output[1].json.check_id).toBe('chk_g2');
-	});
-
-	it('retains all accepted check IDs when a split batch partially fails under Continue On Fail', async () => {
-		let seq = 0;
-		const { output } = await runNode(
-			{
-				operation: 'verifyBatch',
-				visibility: 'unlisted',
-				batchClaims: {
-					claim: [
-						{ text: 'Claim 1' },
-						{ text: 'Claim 2', visibility: 'private' },
-						{ text: 'Claim 3', language: 'es' },
-					],
-				},
-			},
-			() => {
-				seq += 1;
-				if (seq === 3) throw apiError(402, { code: 'no_credits', detail: 'Out of checks.' });
-				return { check_id: `chk_part_${seq}`, status: 'queued' };
-			},
-			true,
-		);
-		expect(output[0].json).toMatchObject({
-			batch_id: 'chk_part_1',
-			accepted_check_ids: ['chk_part_1', 'chk_part_2'],
-			status_code: 402,
-		});
-	});
-
-	it('sends batch-wide webhook_url, visibility, and language without deprecated depth', async () => {
-		const { calls } = await runNode(
-			{
-				operation: 'verifyBatch',
-				language: 'fr',
-				webhookUrl: ' https://example.com/hook ',
-				visibility: 'private',
-				depth: 'low',
-				batchClaims: {
-					claim: [{ text: ' Claim one ' }, { text: 'Claim two' }, { text: 42 }],
-				},
-			},
-			() => ({ check_id: 'chk_b', status: 'queued' }),
-		);
-		expect(calls[0].body).toEqual({
-			verifier: 'fact',
-			items: [{ statement: 'Claim one' }, { statement: 'Claim two' }, { statement: '42' }],
-			wait: false,
-			suggest_edits: true,
-			language: 'fr',
-			webhook_url: 'https://example.com/hook',
-			visibility: 'private',
-		});
-	});
-
-	it('rejects a batch larger than the API maximum before making a request', async () => {
-		const entries = Array.from({ length: 21 }, (_, i) => ({ text: `Claim ${i}` }));
-		const { ctx, httpMock } = createContext(
-			{ operation: 'verifyBatch', batchClaims: { claim: entries } },
-			noCall,
-		);
-		const node = new Lenz();
-		await expect(node.execute.call(ctx)).rejects.toThrow(NodeOperationError);
-		expect(httpMock).not.toHaveBeenCalled();
-	});
-
-	it('fails clearly when POST /check returns no check_id', async () => {
-		const { ctx } = createContext(
-			{ operation: 'verifyBatch', batchClaims: { claim: [{ text: 'Claim one' }] } },
-			() => ({ status: 'queued' }),
-		);
-		await expect(new Lenz().execute.call(ctx)).rejects.toThrow(/returned no check_id/);
-	});
-
-	it('skips a batch with no usable claims', async () => {
-		const { output, httpMock } = await runNode(
-			{ operation: 'verifyBatch', batchClaims: { claim: [{ text: '  ' }] } },
-			noCall,
-		);
-		expect(output[0].json).toEqual({ skipped: true, reason: 'empty_input' });
-		expect(httpMock).not.toHaveBeenCalled();
-	});
-});
-
-describe('Lenz node - Select Claims (retired)', () => {
-	it('throws a clear actionable NodeOperationError without making any HTTP call', async () => {
-		const { ctx, httpMock } = createContext(
-			{ operation: 'select', taskId: 'task_1', selectedClaims: ['Claim one'] },
-			noCall,
-		);
-		await expect(new Lenz().execute.call(ctx)).rejects.toThrow(/Select Claims has been retired/);
-		expect(httpMock).not.toHaveBeenCalled();
-	});
-
-	it('emits an error item when continueOnFail is enabled', async () => {
-		const { output, httpMock } = await runNode(
-			{ operation: 'select', taskId: 'task_1', selectedClaims: ['Claim one'] },
-			noCall,
-			true,
-		);
-		expect(output[0].json.error).toMatch(/Select Claims has been retired/);
-		expect(httpMock).not.toHaveBeenCalled();
 	});
 });
 
@@ -1448,7 +260,7 @@ describe('Lenz node - Extract Claims', () => {
 
 	it('sends the focus hint, with its whitespace collapsed', async () => {
 		const { calls } = await runNode(
-			{ operation: 'extract', text: 'Some text', focus: '  market size,\n  growth  ' },
+			{ operation: 'extract', text: 'Some text', extractOptions: { focus: '  market size,\n  growth  ' }},
 			() => ({ status: 'ready' }),
 		);
 		expect(calls[0].body).toEqual({ text: 'Some text', focus: 'market size, growth' });
@@ -1460,7 +272,7 @@ describe('Lenz node - Extract Claims', () => {
 		// user correctly counted as under the limit.
 		const padded = 'a'.repeat(250) + ' '.repeat(200) + 'b';
 		const { calls } = await runNode(
-			{ operation: 'extract', text: 'Some text', focus: padded },
+			{ operation: 'extract', text: 'Some text', extractOptions: { focus: padded }},
 			() => ({ status: 'ready' }),
 		);
 		expect(((calls[0].body as IDataObject).focus as string).length).toBe(252);
@@ -1470,7 +282,7 @@ describe('Lenz node - Extract Claims', () => {
 		// Refused, never truncated: a silently shortened focus returns a
 		// subset of the claims with nothing to show that it happened.
 		const { ctx, httpMock } = createContext(
-			{ operation: 'extract', text: 'Some text', focus: 'a '.repeat(200) },
+			{ operation: 'extract', text: 'Some text', extractOptions: { focus: 'a '.repeat(200) }},
 			noCall,
 		);
 		const node = new Lenz();
@@ -1481,7 +293,7 @@ describe('Lenz node - Extract Claims', () => {
 
 	it('explains a no_match instead of returning a bare empty list', async () => {
 		const { output } = await runNode(
-			{ operation: 'extract', text: 'Some text', focus: 'unrelated topic' },
+			{ operation: 'extract', text: 'Some text', extractOptions: { focus: 'unrelated topic' }},
 			() => ({ status: 'no_match', statements: [] }),
 		);
 		const json = output[0].json as IDataObject;
@@ -1544,7 +356,7 @@ describe('Lenz node - Extract Claims', () => {
 
 		it('asks for locate and lists every claim with its positions', async () => {
 			const { calls, output } = await runNode(
-				{ operation: 'extract', text: 'Alpha rose 5% in 2024. Beta fell 3% last year.', locate: true },
+				{ operation: 'extract', text: 'Alpha rose 5% in 2024. Beta fell 3% last year.', extractOptions: { locate: true }},
 				() => located,
 			);
 			expect(calls[0].body).toEqual({ text: 'Alpha rose 5% in 2024. Beta fell 3% last year.', locate: true });
@@ -1555,7 +367,7 @@ describe('Lenz node - Extract Claims', () => {
 		});
 
 		it('says [] when every claim was dropped for not being in the text', async () => {
-			const { output } = await runNode({ operation: 'extract', text: 'x', locate: true }, () => ({
+			const { output } = await runNode({ operation: 'extract', text: 'x', extractOptions: { locate: true }}, () => ({
 				status: 'no_checkable_claim',
 				statements: [],
 			}));
@@ -1563,7 +375,7 @@ describe('Lenz node - Extract Claims', () => {
 		});
 
 		it('keeps locations null when Lenz could not locate the claims', async () => {
-			const { output } = await runNode({ operation: 'extract', text: 'x', locate: true }, () => ({
+			const { output } = await runNode({ operation: 'extract', text: 'x', extractOptions: { locate: true }}, () => ({
 				status: 'ready',
 				statements: [
 					{ statement: 'Alpha rose 5% in 2024.', positions: null },
@@ -1578,7 +390,7 @@ describe('Lenz node - Extract Claims', () => {
 		it('puts positions back on the field as written when it starts with blank lines', async () => {
 			// The node sends the trimmed text; Lenz counts from its first character.
 			const field = '\n\n  Alpha rose 5% in 2024. 🚀 Beta fell 3%.';
-			const { calls, output } = await runNode({ operation: 'extract', text: field, locate: true }, () => ({
+			const { calls, output } = await runNode({ operation: 'extract', text: field, extractOptions: { locate: true }}, () => ({
 				status: 'ready',
 				statements: [
 					{ statement: 'Alpha rose 5% in 2024.', positions: [{ start: 0, end: 22, text: 'Alpha rose 5% in 2024.' }] },
@@ -1601,7 +413,7 @@ describe('Lenz node - Extract Claims', () => {
 
 		it('leaves null offsets null when shifting (a URL answer)', async () => {
 			const { output } = await runNode(
-				{ operation: 'extract', text: '  https://example.com/article', locate: true },
+				{ operation: 'extract', text: '  https://example.com/article', extractOptions: { locate: true }},
 				() => ({ status: 'ready', statements: [{ statement: 'A', positions: [{ start: null, end: null, text: 'A' }] }] }),
 			);
 			expect((output[0].json as IDataObject).locations).toEqual([
@@ -1611,7 +423,7 @@ describe('Lenz node - Extract Claims', () => {
 
 		it('keeps locations null on a Focus no_match, which is not about locating', async () => {
 			const { output } = await runNode(
-				{ operation: 'extract', text: 'Some text', focus: 'unrelated', locate: true },
+				{ operation: 'extract', text: 'Some text', extractOptions: { focus: 'unrelated', locate: true }},
 				() => ({ status: 'no_match', statements: [] }),
 			);
 			expect(output[0].json).toMatchObject({ status: 'no_match', locations: null });
@@ -1631,308 +443,60 @@ describe('Lenz node - Extract Claims', () => {
 // field is free text, so the node has to send it exactly as typed, and keep
 // sending no `language` key at all when the field is empty.
 describe('Lenz node - Language "auto"', () => {
-	const verifyResponder: Responder = (options) => {
-		if (options.method === 'POST' && options.url === '/check') return { check_id: 'chk_1', status: 'queued' };
-		if (options.method === 'GET' && options.url === '/checks/chk_1') {
-			return {
-				check_id: 'chk_1',
-				status: 'completed',
-				findings: [{ index: 0, verifier: 'fact', status: 'completed', statement: 'c', verdict: 'Accurate' }],
-			};
-		}
-		throw new Error(`unexpected request: ${options.method} ${options.url}`);
-	};
-	const assessResponder: Responder = () => ({
-		check_id: 'chk_a',
-		status: 'completed',
-		findings: [{ index: 0, verifier: 'fact', status: 'completed', statement: 'A', verdict: 'Accurate', confidence: 'high' }],
-	});
 	const extractResponder: Responder = () => ({
 		status: 'ready',
+		statements: [{ statement: 'Berlin ist die Hauptstadt von Deutschland.' }],
 		language: 'de',
-		statements: [{ statement: 'Berlin ist die Hauptstadt.' }],
 	});
+	const reviewResponder: Responder = (options) => {
+		if (options.method === 'POST') return { review_id: 'rev_lang', status: 'queued' };
+		return { review_id: 'rev_lang', status: 'completed', result: 'clean', findings: [] };
+	};
+	const checkResponder: Responder = () => ({ check_id: 'chk_lang', status: 'completed', result: 'clean', findings: [] });
 
 	const cases: Array<[string, Record<string, unknown>, Responder, string]> = [
-		['assess', { operation: 'assess', text: 'Berlin ist die Hauptstadt.' }, assessResponder, '/check'],
-		['verify', { operation: 'verify', claim: 'Berlin ist die Hauptstadt.' }, verifyResponder, '/check'],
 		['extract', { operation: 'extract', text: 'Berlin ist die Hauptstadt.' }, extractResponder, '/extract'],
+		['reviewDraft', { operation: 'reviewDraft', draft: 'Berlin ist die Hauptstadt.' }, reviewResponder, '/review'],
+		['check', { operation: 'check', verifier: 'fact', items: { item: [{ statement: 'Berlin ist die Hauptstadt.' }] } }, checkResponder, '/check'],
 	];
 
-	const languageCopies = () =>
-		new Lenz().description.properties.filter(
-			(p) => p.name === 'language' && p.displayOptions?.show?.operation !== undefined,
-		);
-	const versionCondition = (p: { displayOptions?: { show?: Record<string, unknown> } }) =>
-		p.displayOptions?.show?.['@version'];
-
-	// A workflow saved on 1 to 1.3 may hold any typed value (`Es`, `es-ES`, `ja`).
-	// In a dropdown that reads as an invalid option and n8n blocks a manual run,
-	// so those versions keep the free-text field exactly as it shipped.
-	it('stays a free-text field on node versions 1 to 1.3', () => {
-		const [freeText] = languageCopies().filter((p) => p.type === 'string');
-		expect(freeText.default).toBe('');
-		expect(freeText.placeholder).toBe('Es');
-		expect(versionCondition(freeText)).toEqual([{ _cnd: { lt: 1.4 } }]);
-		expect(freeText.displayOptions?.show?.operation).toEqual([
-			'assess',
-			'extract',
-			'verify',
-			'verifyBatch',
-			'reviewDraft',
-			'checkCitations',
-		]);
-		expect(freeText.description).toContain('`auto`');
-		expect(freeText.description).toContain('Assess, Verify, Extract and Review Draft');
-	});
-
-	it('offers the 39 supported languages as options from node version 1.4, with auto only where it is accepted', () => {
-		const dropdowns = languageCopies().filter((p) => p.type === 'options');
-		expect(dropdowns).toHaveLength(2);
-		const [withAuto, withoutAuto] = dropdowns;
-		for (const copy of dropdowns) {
-			expect(copy.default).toBe('');
-			expect(versionCondition(copy)).toEqual([{ _cnd: { gte: 1.4 } }]);
-			expect(copy.description).not.toMatch(/\benter\b/i);
+	it('offers the 39 supported languages plus Default and Auto inside extractOptions, reviewOptions, and checkOptions', () => {
+		const props = new Lenz().description.properties;
+		for (const collectionName of ['extractOptions', 'reviewOptions', 'checkOptions']) {
+			const col = props.find((p) => p.name === collectionName);
+			const lang = (col?.options as Array<{ name: string; type: string; default: unknown; options?: Array<{ value: string }> }>)?.find((o) => o.name === 'language');
+			expect(lang?.type).toBe('options');
+			expect(lang?.default).toBe('');
+			const values = (lang?.options ?? []).map((o) => o.value);
+			expect(values.slice(0, 2)).toEqual(['', 'auto']);
+			expect(values).toHaveLength(41);
 		}
-		expect(withAuto.displayOptions?.show?.operation).toEqual([
-			'assess',
-			'extract',
-			'verify',
-			'reviewDraft',
-			'check',
-		]);
-		const withAutoValues = (withAuto.options as Array<{ value: string }>).map((o) => o.value);
-		expect(withAutoValues.slice(0, 2)).toEqual(['', 'auto']);
-		expect(withAutoValues).toHaveLength(41);
-
-		expect(withoutAuto.displayOptions?.show?.operation).toEqual(['verifyBatch', 'checkCitations']);
-		const withoutAutoValues = (withoutAuto.options as Array<{ value: string }>).map((o) => o.value);
-		expect(withoutAutoValues[0]).toBe('');
-		expect(withoutAutoValues).not.toContain('auto');
-		expect(withoutAutoValues).toHaveLength(40);
 	});
 
-	it('keeps the per-claim Submit Batch Language free text before 1.4 and a dropdown from 1.4', () => {
-		const batchClaims = new Lenz().description.properties.find((p) => p.name === 'batchClaims');
-		const values = (batchClaims?.options as INodePropertyCollection[])[0].values;
-		const copies = values.filter((v) => v.name === 'language');
-		expect(copies.map((c) => [c.type, versionCondition(c)])).toEqual([
-			['string', [{ _cnd: { lt: 1.4 } }]],
-			['options', [{ _cnd: { gte: 1.4 } }]],
-		]);
-		const itemValues = (copies[1].options as INodePropertyOptions[]).map((o) => o.value);
-		expect(itemValues[0]).toBe('');
-		expect(itemValues).not.toContain('auto');
-		expect(itemValues).toHaveLength(40);
-	});
+	const withLanguage = (op: string, params: Record<string, unknown>, language: string): Record<string, unknown> => {
+		const col = op === 'extract' ? 'extractOptions' : op === 'reviewDraft' ? 'reviewOptions' : 'checkOptions';
+		return { ...params, [col]: { language } };
+	};
 
-	// Auto picked on Assess stays saved when a 1.4 node is switched to an
-	// operation whose list has no Auto. Refused before anything is sent.
-	it.each([
-		['verifyBatch', { operation: 'verifyBatch', batchClaims: { claim: [{ text: 'Claim one' }] } }],
-		['checkCitations', { operation: 'checkCitations', citationInput: 'text', citationText: 'See [1].' }],
-	])('refuses a carried-over auto on %s at node version 1.4 without calling the API', async (_op, params) => {
-		const ctx = createContext({ ...params, language: 'auto' }, noCall, false, 1, { typeVersion: 1.4 });
-		await expect(new Lenz().execute.call(ctx.ctx)).rejects.toThrow(/Auto, which Verify Batch and Check Citations do not support/);
-		expect(ctx.httpMock).not.toHaveBeenCalled();
-	});
-
-	it.each(['Auto', ' auto ', 'AUTO'])('refuses %j from an expression on Verify Batch at node version 1.4', async (value) => {
-		const ctx = createContext(
-			{ operation: 'verifyBatch', batchClaims: { claim: [{ text: 'Claim one' }] }, language: value },
-			noCall,
-			false,
-			1,
-			{ typeVersion: 1.4 },
-		);
-		await expect(new Lenz().execute.call(ctx.ctx)).rejects.toThrow(/do not support/);
-		expect(ctx.httpMock).not.toHaveBeenCalled();
-	});
-
-	it('leaves a version 1.3 node sending auto as typed, as it always did', async () => {
-		const { calls } = await runNode(
-			{ operation: 'verifyBatch', batchClaims: { claim: [{ text: 'Claim one' }] }, language: 'auto', waitForCompletion: false },
-			() => ({ check_id: 'chk_b1', status: 'queued' }),
-			false,
-			1,
-			{ typeVersion: 1.3 },
-		);
-		expect((calls[0].body as IDataObject).language).toBe('auto');
-	});
-
-	it.each(cases)('sends auto unchanged as body.language on %s', async (_op, params, responder, url) => {
-		const { calls } = await runNode({ ...params, language: 'auto' }, responder);
+	it.each(cases)('sends auto unchanged as body.language on %s', async (op, params, responder, url) => {
+		const { calls } = await runNode(withLanguage(op, params, 'auto'), responder);
 		const submit = calls.find((c) => c.method === 'POST' && c.url === url);
 		expect((submit?.body as IDataObject).language).toBe('auto');
 	});
 
-	it('returns the language Extract reports for its claims', async () => {
+	it('returns the language Extract reports for its statements', async () => {
 		const { output } = await runNode(
-			{ operation: 'extract', text: 'Berlin ist die Hauptstadt.', language: 'auto' },
+			{ operation: 'extract', text: 'Berlin ist die Hauptstadt.', extractOptions: { language: 'auto' } },
 			extractResponder,
 		);
 		expect(output[0].json.language).toBe('de');
 	});
 
-	it.each(cases)('sends no language key on %s when the field is empty', async (_op, params, responder, url) => {
-		const { calls } = await runNode({ ...params, language: '' }, responder);
+	it.each(cases)('sends no language key on %s when the field is empty', async (op, params, responder, url) => {
+		const { calls } = await runNode(withLanguage(op, params, ''), responder);
 		const submit = calls.find((c) => c.method === 'POST' && c.url === url);
 		expect(submit?.body).toBeDefined();
 		expect(submit?.body as IDataObject).not.toHaveProperty('language');
-	});
-});
-
-describe('Lenz node - stored verifications routed onto /checks', () => {
-	it('maps a fetched check through the shared verification shape', async () => {
-		const responder: Responder = (options) => {
-			expect(options.method).toBe('GET');
-			expect(options.url).toBe('/checks/chk_5');
-			return {
-				check_id: 'chk_5',
-				verifier: 'fact',
-				status: 'completed',
-				findings: [
-					{
-						index: 0,
-						verifier: 'fact',
-						status: 'completed',
-						statement: 'Broad claim.',
-						verdict: 'Mostly accurate',
-						confidence: 'high',
-						rationale: 'Broadly right.',
-						suggestion: { rewrite: null },
-						fact: { sources: [] },
-					},
-				],
-			};
-		};
-		const { output } = await runNode(
-			{ operation: 'getVerification', verificationId: 'chk_5' },
-			responder,
-		);
-		const json = output[0].json as IDataObject;
-		expect(json.passed).toBe(true);
-		expect(json.key_finding).toBe('Broadly right.');
-		expect(json.suggested_rewrite).toBe('');
-		expect(json.audit).toBeUndefined();
-	});
-
-	it('reports a stored failure as failed rather than completed', async () => {
-		const responder: Responder = () => ({
-			check_id: 'chk_9',
-			status: 'failed',
-			failure: {
-				code: 'upstream_unavailable',
-				detail: 'Providers unavailable.',
-				failure_class: 'upstream_unavailable',
-				retryable: true,
-			},
-		});
-		const { output } = await runNode(
-			{ operation: 'getVerification', verificationId: 'chk_9' },
-			responder,
-		);
-		const json = output[0].json as IDataObject;
-		expect(json.status).toBe('failed');
-		expect(json.check_id).toBe('chk_9');
-		expect(json.verification_id).toBe('chk_9');
-		expect(json.failure_reason).toBe('upstream_unavailable');
-		expect(json.failure_class).toBe('upstream_unavailable');
-		expect(json.retryable).toBe(true);
-		expect(json.passed).toBeNull();
-	});
-
-	it('deletes an owned check via DELETE /checks/{id}', async () => {
-		const responder: Responder = (options) => {
-			expect(options.method).toBe('DELETE');
-			expect(options.url).toBe('/checks/chk_5');
-			return { ok: true };
-		};
-		const { output } = await runNode(
-			{ operation: 'deleteVerification', verificationId: 'chk_5' },
-			responder,
-		);
-		expect(output[0].json).toEqual({ ok: true });
-	});
-
-	it('returns each listed fact check as its own item via GET /checks?verifier=fact, honouring the limit', async () => {
-		const responder: Responder = (options) => {
-			expect(options.url).toBe('/checks');
-			expect(options.qs).toEqual({ page: 1, page_size: 2, verifier: 'fact' });
-			return {
-				items: [
-					{ check_id: 'a', verifier: 'fact', status: 'completed', result: 'clean' },
-					{ check_id: 'b', verifier: 'fact', status: 'completed', result: 'issues_found' },
-				],
-				total: 10,
-				page: 1,
-				page_size: 2,
-			};
-		};
-		const { output, calls } = await runNode({ operation: 'listVerifications', limit: 2 }, responder);
-		expect(output).toHaveLength(2);
-		expect(output[0].json).toMatchObject({ check_id: 'a', verification_id: 'a', passed: true });
-		expect(output[1].json).toMatchObject({ check_id: 'b', verification_id: 'b', passed: false });
-		expect(calls).toHaveLength(1);
-	});
-
-	it('pages through every check when Return All is set', async () => {
-		const firstPage = Array.from({ length: 100 }, (_, i) => ({ check_id: `a${i}`, status: 'completed', result: 'clean' }));
-		const secondPage = Array.from({ length: 50 }, (_, i) => ({ check_id: `b${i}`, status: 'completed', result: 'clean' }));
-		const responder: Responder = (options) => {
-			const page = (options.qs as IDataObject).page as number;
-			expect((options.qs as IDataObject).page_size).toBe(100);
-			return {
-				items: page === 1 ? firstPage : secondPage,
-				total: 150,
-				page,
-				page_size: 100,
-			};
-		};
-		const { output, calls } = await runNode(
-			{ operation: 'listVerifications', returnAll: true },
-			responder,
-		);
-		expect(output).toHaveLength(150);
-		expect(calls).toHaveLength(2);
-	});
-
-	it('keeps page_size constant past 100 so a Limit never duplicates or skips rows', async () => {
-		const all = Array.from({ length: 200 }, (_, i) => ({ check_id: `v${i}`, status: 'completed', result: 'clean' }));
-		const responder: Responder = (options) => {
-			const { page, page_size } = options.qs as { page: number; page_size: number };
-			const start = (page - 1) * page_size;
-			return { items: all.slice(start, start + page_size), total: all.length, page, page_size };
-		};
-
-		const { output, calls } = await runNode({ operation: 'listVerifications', limit: 150 }, responder);
-
-		const ids = output.map((o) => (o.json as IDataObject).verification_id);
-		expect(ids).toHaveLength(150);
-		expect(new Set(ids).size).toBe(150);
-		expect(ids[0]).toBe('v0');
-		expect(ids[149]).toBe('v149');
-		const sizes = calls.map((c) => (c.qs as IDataObject).page_size);
-		expect(new Set(sizes).size).toBe(1);
-	});
-
-	it('retired listRelated throws a clear actionable error without calling the API', async () => {
-		const { ctx, httpMock } = createContext(
-			{ operation: 'listRelated', verificationId: 'ver_5', relatedLimit: 3 },
-			noCall,
-		);
-		await expect(new Lenz().execute.call(ctx)).rejects.toThrow(/List Related has been retired/);
-		expect(httpMock).not.toHaveBeenCalled();
-	});
-
-	it('skips a missing verification ID', async () => {
-		const { output, httpMock } = await runNode(
-			{ operation: 'getVerification', verificationId: '' },
-			noCall,
-		);
-		expect(output[0].json).toEqual({ skipped: true, reason: 'empty_input' });
-		expect(httpMock).not.toHaveBeenCalled();
 	});
 });
 
@@ -1972,21 +536,22 @@ describe('Lenz node - client identification', () => {
 	// n8n keeps a saved node on the version it was added with and runs this
 	// package's code for it, so every version asks for the same API version and
 	// keeps its own output keys.
-	it('every node version asks for API version 2026-10-11', async () => {
-		const versions = new Lenz().description.version as number[];
-		expect(versions).toEqual([1, 1.1, 1.2, 1.3, 1.4, 2]);
-		for (const typeVersion of [...versions, undefined]) {
-			for (const operation of ['usage', 'assess', 'verify']) {
-				const { calls } = await runNode(
-					{ operation, authentication: 'apiKey', text: 'x', claim: 'x', waitForCompletion: false },
-					() => ({ plan: 'free', check_id: 'chk_1', status: 'completed', findings: [] }),
-					false,
-					1,
-					{ typeVersion },
-				);
-				expect(calls.length).toBeGreaterThan(0);
-				for (const call of calls) expect(call.headers?.['X-Lenz-API-Version']).toBe('2026-10-11');
-			}
+	it('node version 3 asks for API version 2026-10-11 across canonical operations', async () => {
+		expect(new Lenz().description.version).toBe(3);
+		for (const operation of ['usage', 'extract', 'check']) {
+			const { calls } = await runNode(
+				{
+					operation,
+					authentication: 'apiKey',
+					text: 'x',
+					verifier: 'fact',
+					items: { item: [{ statement: 'x' }] },
+					checkOptions: { waitForCompletion: false },
+				},
+				() => ({ plan: 'free', check_id: 'chk_1', status: 'completed', findings: [], statements: [{ statement: 'x' }] }),
+			);
+			expect(calls.length).toBeGreaterThan(0);
+			for (const call of calls) expect(call.headers?.['X-Lenz-API-Version']).toBe('2026-10-11');
 		}
 	});
 });
@@ -1999,11 +564,11 @@ describe('Lenz node - idempotency', () => {
 	});
 
 	it('sends an Idempotency-Key on billable POSTs so a retry cannot double-charge', async () => {
-		const { calls } = await runNode({ operation: 'assess', text: 'some text' }, assessResponder);
+		const { calls } = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, assessResponder);
 		// The third segment is the node's identity, hashed — see the non-ASCII
 		// test below for why it is not the name.
 		expect(calls[0].headers?.['Idempotency-Key']).toMatch(
-			/^n8n:exec-1:[0-9a-z]+:assess:0:[0-9a-z]+$/,
+			/^n8n:exec-1:[0-9a-z]+:check:0:[0-9a-z]+$/,
 		);
 	});
 
@@ -2022,7 +587,7 @@ describe('Lenz node - idempotency', () => {
 		// `Vérification` always went through — and the first version of this fix
 		// used exactly those two as its examples. Pinning the case that never
 		// broke keeps the boundary honest if anyone narrows the hash later.
-		const { calls } = await runNode({ operation: 'assess', text: 'some text' }, assessResponder, false, 1, {
+		const { calls } = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, assessResponder, false, 1, {
 			name: nodeName,
 		});
 		const key = calls[0].headers?.['Idempotency-Key'] as string;
@@ -2035,10 +600,10 @@ describe('Lenz node - idempotency', () => {
 		// running the same operation on the same body would share a key and the
 		// second would get the first's replayed answer — the collision 0.2.0 was
 		// released to fix.
-		const one = await runNode({ operation: 'assess', text: 'some text' }, assessResponder, false, 1, {
+		const one = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, assessResponder, false, 1, {
 			id: '', name: 'First',
 		});
-		const two = await runNode({ operation: 'assess', text: 'some text' }, assessResponder, false, 1, {
+		const two = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, assessResponder, false, 1, {
 			id: '', name: 'Second',
 		});
 		expect(one.calls[0].headers?.['Idempotency-Key']).not.toBe(two.calls[0].headers?.['Idempotency-Key']);
@@ -2047,17 +612,17 @@ describe('Lenz node - idempotency', () => {
 	it('does not send the node name to the API', async () => {
 		// A node named after a customer or a project would otherwise be on every
 		// request this node makes.
-		const { calls } = await runNode({ operation: 'assess', text: 'some text' }, assessResponder, false, 1, {
+		const { calls } = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, assessResponder, false, 1, {
 			name: 'Acme merger due diligence',
 		});
 		expect(calls[0].headers?.['Idempotency-Key']).not.toContain('Acme');
 	});
 
 	it('keys on the node id, so a rename mid-execution does not change the key', async () => {
-		const before = await runNode({ operation: 'assess', text: 'some text' }, assessResponder, false, 1, {
+		const before = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, assessResponder, false, 1, {
 			id: 'a1b2c3', name: 'Check the claim',
 		});
-		const after = await runNode({ operation: 'assess', text: 'some text' }, assessResponder, false, 1, {
+		const after = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, assessResponder, false, 1, {
 			id: 'a1b2c3', name: 'Renamed halfway through',
 		});
 		expect(before.calls[0].headers?.['Idempotency-Key']).toBe(after.calls[0].headers?.['Idempotency-Key']);
@@ -2066,14 +631,14 @@ describe('Lenz node - idempotency', () => {
 	it('still separates two different nodes in one execution', async () => {
 		// The key exists to keep separate calls apart; hashing the identity must
 		// not collapse two nodes into one.
-		const one = await runNode({ operation: 'assess', text: 'some text' }, assessResponder, false, 1, { id: 'node-one' });
-		const two = await runNode({ operation: 'assess', text: 'some text' }, assessResponder, false, 1, { id: 'node-two' });
+		const one = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, assessResponder, false, 1, { id: 'node-one' });
+		const two = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, assessResponder, false, 1, { id: 'node-two' });
 		expect(one.calls[0].headers?.['Idempotency-Key']).not.toBe(two.calls[0].headers?.['Idempotency-Key']);
 	});
 
 	it('repeats the same key for identical input so a retry replays instead of re-charging', async () => {
-		const first = await runNode({ operation: 'assess', text: 'some text' }, assessResponder);
-		const second = await runNode({ operation: 'assess', text: 'some text' }, assessResponder);
+		const first = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, assessResponder);
+		const second = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, assessResponder);
 		expect(first.calls[0].headers?.['Idempotency-Key']).toBe(
 			second.calls[0].headers?.['Idempotency-Key'],
 		);
@@ -2081,14 +646,14 @@ describe('Lenz node - idempotency', () => {
 
 	it('scopes the key per item so separate claims are charged separately', async () => {
 		const { calls } = await runNode(
-			{ operation: 'assess', text: 'some text' },
+			{ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } },
 			assessResponder,
 			false,
 			2,
 		);
 		const keys = calls.map((c) => c.headers?.['Idempotency-Key']);
-		expect(keys[0]).toMatch(/:assess:0:/);
-		expect(keys[1]).toMatch(/:assess:1:/);
+		expect(keys[0]).toMatch(/:check:0:/);
+		expect(keys[1]).toMatch(/:check:1:/);
 		expect(keys[0]).not.toBe(keys[1]);
 	});
 
@@ -2097,8 +662,8 @@ describe('Lenz node - idempotency', () => {
 		// same execution, restarting itemIndex at 0. Keyed on position alone both
 		// runs would send one key with two different bodies, which the API rejects
 		// with 422 (or 409 while the first is still in flight).
-		const runA = await runNode({ operation: 'assess', text: 'first batch' }, assessResponder);
-		const runB = await runNode({ operation: 'assess', text: 'second batch' }, assessResponder);
+		const runA = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'first batch' }] } }, assessResponder);
+		const runB = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'second batch' }] } }, assessResponder);
 		expect(runA.calls[0].headers?.['Idempotency-Key']).not.toBe(
 			runB.calls[0].headers?.['Idempotency-Key'],
 		);
@@ -2110,7 +675,7 @@ describe('Lenz node - idempotency', () => {
 	});
 
 	it('keeps the submit key off the status polls of one verification', async () => {
-		const { calls } = await runNode({ operation: 'verify', claim: 'Some claim' }, (options) => {
+		const { calls } = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'Some claim' }] } }, (options) => {
 			if (options.url === '/check') {
 				return { check_id: 'chk_1', status: 'queued' };
 			}
@@ -2121,7 +686,7 @@ describe('Lenz node - idempotency', () => {
 			};
 		});
 		expect(calls[0].headers?.['Idempotency-Key']).toMatch(
-			/^n8n:exec-1:[0-9a-z]+:verify:0:[0-9a-z]+$/,
+			/^n8n:exec-1:[0-9a-z]+:check:0:[0-9a-z]+$/,
 		);
 		expect(calls[1].headers?.['Idempotency-Key']).toBeUndefined();
 	});
@@ -2137,8 +702,8 @@ describe('Lenz node - idempotency', () => {
 				findings: [{ index: 0, verifier: 'fact', status: 'completed', statement: 'Claim', verdict: 'Accurate' }],
 			};
 		};
-		const a = await runNode({ operation: 'verify', claim: 'Claim A' }, responder);
-		const b = await runNode({ operation: 'verify', claim: 'Claim B' }, responder);
+		const a = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'Claim A' }] } }, responder);
+		const b = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'Claim B' }] } }, responder);
 		expect(a.calls[0].headers?.['Idempotency-Key']).not.toBe(
 			b.calls[0].headers?.['Idempotency-Key'],
 		);
@@ -2160,7 +725,7 @@ describe('Lenz node - error handling', () => {
 			throw new Error('Unauthorized');
 		};
 		const { output } = await runNode(
-			{ operation: 'verify', claim: 'claim' },
+			{ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'claim' }] } },
 			responder,
 			/* continueOnFail */ true,
 		);
@@ -2172,7 +737,7 @@ describe('Lenz node - error handling', () => {
 		// error output -> Wait node -> back into this node. A Wait node cannot
 		// read a number out of a prose string, so retry_after has to be a field.
 		const { output } = await runNode(
-			{ operation: 'verify', claim: 'claim' },
+			{ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'claim' }] } },
 			() => {
 				throw apiError(503, {
 					detail: 'Lenz is at capacity right now.',
@@ -2197,7 +762,7 @@ describe('Lenz node - error handling', () => {
 		// as a number; making it regex error_description is the prose-parsing
 		// that failure_class and retryable were added to remove.
 		const { output } = await runNode(
-			{ operation: 'verify', claim: 'claim' },
+			{ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'claim' }] } },
 			() => {
 				throw apiError(402, {
 					detail: 'No remaining claim checks.',
@@ -2219,7 +784,7 @@ describe('Lenz node - error handling', () => {
 		// The case truthiness would lose, and the one that most needs its own
 		// branch: nothing left at all is a plan decision, not a top-up.
 		const { output } = await runNode(
-			{ operation: 'verify', claim: 'claim' },
+			{ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'claim' }] } },
 			() => {
 				throw apiError(402, { detail: 'No credits.', credits_remaining: 0, cost: 10 });
 			},
@@ -2233,7 +798,7 @@ describe('Lenz node - error handling', () => {
 		// than present-and-undefined, or an IF node on credits_remaining sees a
 		// field that is not there.
 		const { output } = await runNode(
-			{ operation: 'verify', claim: 'claim' },
+			{ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'claim' }] } },
 			() => {
 				throw apiError(503, { detail: 'At capacity.', code: 'capacity', retry_after: 30 });
 			},
@@ -2257,7 +822,7 @@ describe('Lenz node - capacity (HTTP 503)', () => {
 	}
 
 	async function expectCapacityError(body: Record<string, unknown>) {
-		const { ctx } = createContext({ operation: 'verify', claim: 'claim' }, () => {
+		const { ctx } = createContext({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'claim' }] } }, () => {
 			throw capacityError(body);
 		});
 		const node = new Lenz();
@@ -2311,7 +876,7 @@ describe('Lenz node - capacity (HTTP 503)', () => {
 	});
 
 	it('leaves a plain 503 without a typed code on the generic path', async () => {
-		const { ctx } = createContext({ operation: 'verify', claim: 'claim' }, () => {
+		const { ctx } = createContext({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'claim' }] } }, () => {
 			throw apiError(503);
 		});
 		const node = new Lenz();
@@ -2351,7 +916,7 @@ describe('Lenz node - quota (HTTP 402)', () => {
 	}
 
 	async function expectQuotaErrorFrom(thrown: unknown) {
-		const { ctx } = createContext({ operation: 'verify', claim: 'claim' }, () => {
+		const { ctx } = createContext({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'claim' }] } }, () => {
 			throw thrown;
 		});
 		const node = new Lenz();
@@ -2389,7 +954,7 @@ describe('Lenz node - quota (HTTP 402)', () => {
 		// "4 credits, this needs 10" is one top-up away. "0 credits" is a plan
 		// decision. Without both numbers the message cannot tell them apart.
 		const err = await expectQuotaErrorFrom(apiError(402, QUOTA_BODY));
-		expect(err.description).toContain('costs 10 credits');
+		expect(err.description).toContain('costs 10 checks');
 		expect(err.description).toContain('you have 4 left');
 	});
 
@@ -2405,9 +970,9 @@ describe('Lenz node - quota (HTTP 402)', () => {
 		expect(err.description).toContain('Retrying will not help');
 	});
 
-	it('says "credit" in the singular for a one-credit call', async () => {
+	it('says "check" in the singular for a one-check call', async () => {
 		const err = await expectQuotaErrorFrom(apiError(402, { ...QUOTA_BODY, cost: 1 }));
-		expect(err.description).toContain('costs 1 credit and');
+		expect(err.description).toContain('costs 1 check and');
 	});
 
 	it('recognises the status wherever the transport puts it', async () => {
@@ -2423,7 +988,7 @@ describe('Lenz node - quota (HTTP 402)', () => {
 	});
 
 	it('leaves a non-402 failure on the generic path', async () => {
-		const { ctx } = createContext({ operation: 'verify', claim: 'claim' }, () => {
+		const { ctx } = createContext({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'claim' }] } }, () => {
 			throw apiError(403, { detail: 'This report is private.', code: 'private_claim' }, 'Forbidden');
 		});
 		const node = new Lenz();
@@ -2434,632 +999,6 @@ describe('Lenz node - quota (HTTP 402)', () => {
 		expect(err).toBeInstanceOf(NodeApiError);
 		expect(err.httpCode).toBe('403');
 		expect(err.description ?? '').not.toContain('lenz.io/plans');
-	});
-});
-
-describe('Lenz node - Verify poll resilience', () => {
-	// Credits are debited when POST /verify is accepted, so every failure below
-	// lands on a claim the caller has ALREADY paid for. These paths had no
-	// coverage at all: every other verify test hands back a terminal status on
-	// the first poll, so the retry, the multi-poll backoff and the timeout
-	// branch were never executed by the suite.
-	const sleepMock = sleep as unknown as jest.Mock;
-
-	beforeEach(() => {
-		sleepMock.mockClear();
-	});
-
-	/** Submit succeeds, then each GET consumes one step of `steps`. */
-	function polling(steps: Array<() => unknown>): Responder {
-		let idx = 0;
-		return (options) => {
-			if (options.method === 'POST' && options.url === '/check') {
-				return { check_id: 'task_1', status: 'queued' };
-			}
-			if (options.method === 'GET' && options.url === '/checks/task_1') {
-				const step = steps[Math.min(idx, steps.length - 1)];
-				idx += 1;
-				return step();
-			}
-			throw new Error(`unexpected request: ${options.method} ${options.url}`);
-		};
-	}
-
-	const processing = () => ({ status: 'processing' });
-	const completed = () => ({
-		check_id: 'task_1',
-		verifier: 'fact',
-		status: 'completed',
-		result: 'clean',
-		findings: [
-			{ index: 0, verifier: 'fact', status: 'completed', statement: 'Some claim', verdict: 'Accurate', confidence: 'high' },
-		],
-	});
-
-	it('retries a transient 502 mid-poll instead of losing the paid-for task', async () => {
-		const { output, calls } = await runNode(
-			{ operation: 'verify', claim: 'Some claim' },
-			polling([
-				() => {
-					throw apiError(502, undefined, 'Bad gateway');
-				},
-				completed,
-			]),
-		);
-
-		const json = output[0].json as IDataObject;
-		expect(json.status).toBe('completed');
-		expect(json.passed).toBe(true);
-		// the failed poll and the retry that recovered it
-		expect(calls.filter((c) => c.method === 'GET').length).toBe(2);
-		// And it BACKED OFF between them. Without this the assertion above is
-		// satisfied by a hot loop, which would hammer an already-struggling
-		// status endpoint for the whole window — the opposite of the point.
-		expect(sleepMock.mock.calls[0][0]).toBe(2000);
-	});
-
-	it('retries a 429 — the failure a 2s poll cadence is most likely to cause', async () => {
-		const { output } = await runNode(
-			{ operation: 'verify', claim: 'Some claim' },
-			polling([
-				() => {
-					throw apiError(429, { retry_after: 1 }, 'Too many requests');
-				},
-				completed,
-			]),
-		);
-
-		expect((output[0].json as IDataObject).status).toBe('completed');
-	});
-
-	it('gives a status-less error a bounded retry, then surfaces it instead of faking a timeout', async () => {
-		const { output, calls } = await runNode(
-			{ operation: 'verify', claim: 'Some claim' },
-			polling([
-				() => {
-					throw new Error('getaddrinfo ENOTFOUND api.lenz.io');
-				},
-			]),
-			true, // continueOnFail
-		);
-
-		const json = output[0].json as IDataObject;
-		// The real failure reaches the caller — NOT swallowed into a made-up
-		// `status: 'timeout'` claiming the verification is still running.
-		// (n8n rewrites a bare network Error into its own connection wording,
-		// so assert the shape rather than the original string.)
-		expect(json.status).toBeUndefined();
-		expect(json.error).toBeDefined();
-		expect(json.task_id).toBe('task_1');
-		// Bounded: two retries, not the whole Max Wait window.
-		expect(calls.filter((c) => c.method === 'GET').length).toBe(3);
-	});
-
-	it('does NOT retry a 4xx, and still hands back the task_id', async () => {
-		const { output } = await runNode(
-			{ operation: 'verify', claim: 'Some claim' },
-			polling([
-				() => {
-					throw apiError(404, undefined, 'Not found');
-				},
-			]),
-			true, // continueOnFail
-		);
-
-		const json = output[0].json as IDataObject;
-		expect(json.error).toBeDefined();
-		// The point of the issue: the receipt survives the failure.
-		expect(json.task_id).toBe('task_1');
-	});
-
-	it('puts the task_id in the thrown error too, for workflows with no error output', async () => {
-		const err = (await runNode(
-			{ operation: 'verify', claim: 'Some claim' },
-			polling([
-				() => {
-					throw apiError(404, undefined, 'Not found');
-				},
-			]),
-		).then(
-			() => {
-				throw new Error('expected the node to throw');
-			},
-			(e: unknown) => e,
-		)) as NodeApiError;
-		expect(err.description ?? '').toContain('task_1');
-	});
-
-	it('walks the documented backoff across several polls', async () => {
-		await runNode(
-			{ operation: 'verify', claim: 'Some claim' },
-			polling([processing, processing, processing, completed]),
-		);
-
-		const waits = sleepMock.mock.calls.map((c) => c[0]);
-		expect(waits.slice(0, 3)).toEqual([2000, 4000, 8000]);
-	});
-
-	// `sleep` is mocked instant but the deadline reads the real clock, so a
-	// genuine give-up would spin on wall-clock time (an in-range Max Wait of 10
-	// spins for ten seconds; a bigger one exhausts the heap). Driving Date.now
-	// makes the deadline paths testable and deterministic instead.
-	function fakeClock(stepMs = 1000) {
-		let t = 1_000_000;
-		return jest.spyOn(Date, 'now').mockImplementation(() => {
-			t += stepMs;
-			return t;
-		});
-	}
-
-	function pollCount(calls: IHttpRequestOptions[]) {
-		return calls.filter((c) => c.method === 'GET').length;
-	}
-
-	it('gives up at Max Wait with a timeout that names the task and defines passed', async () => {
-		const clock = fakeClock();
-		try {
-			const { output, calls } = await runNode(
-				{ operation: 'verify', claim: 'Some claim', maxWaitSeconds: 10 },
-				polling([processing]),
-			);
-
-			const json = output[0].json as IDataObject;
-			expect(json.status).toBe('timeout');
-			expect(json.task_id).toBe('task_1');
-			// Present and null, so the key shows up in n8n's output schema.
-			// NOTE: null is still falsy — an IF on `passed` alone routes a
-			// timeout down the false arm regardless. Checking `status` first is
-			// the real fix, which is why the README pattern leads with it.
-			expect(json).toHaveProperty('passed', null);
-			// Grounded in what was actually seen, so the message can't claim
-			// knowledge the node never had.
-			expect(json).toHaveProperty('last_status', 'processing');
-			// It really polled and really ran out of time — the old version of
-			// this test passed a zero deadline and never entered the loop.
-			expect(pollCount(calls)).toBeGreaterThan(0);
-		} finally {
-			clock.mockRestore();
-		}
-	});
-
-	it('polls for longer when Max Wait is raised, so the parameter is load-bearing', async () => {
-		const shortClock = fakeClock();
-		let shortPolls: number;
-		try {
-			const { calls } = await runNode(
-				{ operation: 'verify', claim: 'Some claim', maxWaitSeconds: 10 },
-				polling([processing]),
-			);
-			shortPolls = pollCount(calls);
-		} finally {
-			shortClock.mockRestore();
-		}
-
-		const longClock = fakeClock();
-		let longPolls: number;
-		try {
-			const { calls } = await runNode(
-				{ operation: 'verify', claim: 'Some claim', maxWaitSeconds: 120 },
-				polling([processing]),
-			);
-			longPolls = pollCount(calls);
-		} finally {
-			longClock.mockRestore();
-		}
-
-		expect(longPolls).toBeGreaterThan(shortPolls);
-	});
-
-	it('refuses a non-numeric Max Wait instead of timing out on a claim it never polled', async () => {
-		const err = (await runNode(
-			{ operation: 'verify', claim: 'Some claim', maxWaitSeconds: 'two minutes' },
-			polling([processing]),
-		).then(
-			() => {
-				throw new Error('expected the node to throw');
-			},
-			(e: unknown) => e,
-		)) as Error;
-		expect(err.message).toContain('Max Wait');
-	});
-
-	it('never reports one item’s task_id on another item’s error', async () => {
-		let submits = 0;
-		const responder: Responder = (options) => {
-			if (options.method === 'POST' && options.url === '/check') {
-				submits += 1;
-				// The second item fails at submit, so it was never charged and
-				// must carry no receipt — a task id on an error that says the
-				// caller paid is worse than no id at all.
-				if (submits === 2) {
-					throw apiError(400, undefined, 'Bad request');
-				}
-				return { check_id: 'task_1', status: 'queued' };
-			}
-			return completed();
-		};
-
-		const { output } = await runNode(
-			{ operation: 'verify', claim: 'Some claim' },
-			responder,
-			true, // continueOnFail
-			2, // itemCount
-		);
-
-		expect((output[0].json as IDataObject).status).toBe('completed');
-		const second = output[1].json as IDataObject;
-		expect(second.error).toBeDefined();
-		expect(second.task_id).toBeUndefined();
-	});
-
-	it('rejects a non-numeric Max Wait BEFORE the claim is submitted and charged', async () => {
-		const { ctx, calls } = createContext(
-			{ operation: 'verify', claim: 'Some claim', maxWaitSeconds: 'two minutes' },
-			polling([processing]),
-		);
-
-		await expect(new Lenz().execute.call(ctx)).rejects.toBeInstanceOf(NodeOperationError);
-
-		// The whole point. Validated at the point of USE, this check sat after
-		// POST /verify: the claim was charged, then a bad expression threw, and
-		// the NodeOperationError rethrow built a fresh error that dropped the
-		// task_id — recreating the exact lost-verification bug the rest of this
-		// block exists to prevent. A pure parameter read has no business
-		// running after the money is spent.
-		expect(calls.filter((c) => c.method === 'POST' && c.url === '/check')).toHaveLength(0);
-	});
-
-	it('counts unclassifiable blips consecutively, not across the whole window', async () => {
-		const blip = () => {
-			throw new Error('socket hang up');
-		};
-
-		const { output, calls } = await runNode(
-			{ operation: 'verify', claim: 'Some claim', maxWaitSeconds: 900 },
-			// Three blips, each RECOVERED by a healthy poll before the next one.
-			// Cumulatively that is past the budget of 2; consecutively it never
-			// exceeds 1, and the verification is demonstrably alive throughout.
-			// Left cumulative, this killed a healthy task on the third hiccup
-			// with ~890s of the window unspent.
-			polling([blip, processing, blip, processing, blip, processing, completed]),
-		);
-
-		expect((output[0].json as IDataObject).status).toBe('completed');
-		expect(pollCount(calls)).toBe(7);
-	});
-
-	it('names the poll failure the window ended on instead of implying the task was seen', async () => {
-		const clock = fakeClock();
-		try {
-			const { output } = await runNode(
-				{ operation: 'verify', claim: 'Some claim', maxWaitSeconds: 10 },
-				polling([
-					() => {
-						throw apiError(500, undefined, 'Internal server error');
-					},
-				]),
-			);
-
-			const json = output[0].json as IDataObject;
-			expect(json.status).toBe('timeout');
-			// Never once reached the status endpoint, and says so.
-			expect(json.last_status).toBeNull();
-			// Before this, a window spent entirely on 500s came back as an
-			// ordinary timeout on the SUCCESS path: the workflow's error branch
-			// never fired, and nothing anywhere recorded that every read failed.
-			// Retrying was right; discarding what was retried was not.
-			expect(json.last_error_status).toBe(500);
-			expect(typeof json.last_error).toBe('string');
-			expect(String(json.last_error).length).toBeGreaterThan(0);
-			expect(String(json.message)).toContain('last attempt');
-		} finally {
-			clock.mockRestore();
-		}
-	});
-
-	it('clears the recorded poll error once a poll gets through', async () => {
-		const clock = fakeClock();
-		try {
-			const { output } = await runNode(
-				{ operation: 'verify', claim: 'Some claim', maxWaitSeconds: 10 },
-				polling([
-					() => {
-						throw apiError(503, { code: 'capacity' }, 'Service unavailable');
-					},
-					processing,
-				]),
-			);
-
-			const json = output[0].json as IDataObject;
-			expect(json.status).toBe('timeout');
-			// The 503 was recovered, so reporting it as the reason the window
-			// ended would be as misleading as omitting it when it was.
-			expect(json.last_error).toBeNull();
-			expect(json.last_status).toBe('processing');
-		} finally {
-			clock.mockRestore();
-		}
-	});
-
-	it('waits the reopening time a 429 states rather than its own cadence', async () => {
-		const { output } = await runNode(
-			{ operation: 'verify', claim: 'Some claim' },
-			polling([
-				() => {
-					throw apiError(429, { retry_after: 30 }, 'Too many requests');
-				},
-				completed,
-			]),
-		);
-
-		expect((output[0].json as IDataObject).status).toBe('completed');
-		// 30s as stated, not the ladder's opening 2s. Returning on our own
-		// cadence is what tripped the limiter, so it just trips it again and
-		// burns the window on retries that cannot succeed.
-		expect(sleepMock.mock.calls[0][0]).toBe(30000);
-	});
-
-	it('reads the rate-limit body’s own spelling of the wait', async () => {
-		// The 429 daily-cap body states `retry_after`, which the node reads under
-		// its own name, `reset_in_seconds`. Seconds, and honoured.
-		await runNode(
-			{ operation: 'verify', claim: 'Some claim' },
-			polling([
-				() => {
-					throw apiError(
-						429,
-						{ code: 'extract_daily_limit', retry_after: 45 },
-						'Too many requests',
-					);
-				},
-				completed,
-			]),
-		);
-
-		expect(sleepMock.mock.calls[0][0]).toBe(45000);
-	});
-
-	it('falls back to the ladder when a 429 states no wait, rather than not waiting', async () => {
-		await runNode(
-			{ operation: 'verify', claim: 'Some claim' },
-			polling([
-				() => {
-					throw apiError(429, { code: 'extract_daily_limit' }, 'Too many requests');
-				},
-				completed,
-			]),
-		);
-
-		expect(sleepMock.mock.calls[0][0]).toBe(2000);
-	});
-
-	it('waits the poll_after_seconds a processing response states', async () => {
-		await runNode(
-			{ operation: 'verify', claim: 'Some claim' },
-			polling([
-				() => ({
-					status: 'processing',
-					progress: { step: 'research', index: 2, total: 5, poll_after_seconds: 15 },
-				}),
-				completed,
-			]),
-		);
-
-		// The server knows which stage it is in and how long it runs; the
-		// 2/4/8s ladder does not. 15s as stated, not the ladder's opening 2s.
-		expect(sleepMock.mock.calls[0][0]).toBe(15000);
-	});
-
-	it('keeps its own cadence when poll_after_seconds is out of range', async () => {
-		// Per the API's own guidance: out-of-range is absent. 0 would be a hot
-		// loop, an hour would outrun Max Wait, and a string is nothing at all.
-		for (const bad of [0, -5, 3600, 'soon', null]) {
-			sleepMock.mockClear();
-			await runNode(
-				{ operation: 'verify', claim: 'Some claim' },
-				polling([
-					() => ({ status: 'processing', progress: { step: 'research', poll_after_seconds: bad } }),
-					completed,
-				]),
-			);
-			expect(sleepMock.mock.calls[0][0]).toBe(2000);
-		}
-	});
-
-	// Like fakeClock, but the mocked sleep ADVANCES it by the slept amount, so a
-	// clamped sleep really does spend the rest of the window. fakeClock steps a
-	// fixed 1s per read whatever was slept, which cannot tell "slept 60s then
-	// read once more" from "read ten times" — and that is the difference under
-	// test here.
-	function sleepingClock(readCostMs = 100) {
-		let t = 1_000_000;
-		const nowSpy = jest.spyOn(Date, 'now').mockImplementation(() => {
-			t += readCostMs;
-			return t;
-		});
-		sleepMock.mockImplementation(async (ms: number) => {
-			t += ms;
-		});
-		return {
-			restore() {
-				nowSpy.mockRestore();
-				sleepMock.mockImplementation(async () => {});
-			},
-		};
-	}
-
-	it('clamps a stated poll wait to what is left of Max Wait, then reads once more', async () => {
-		const clock = sleepingClock();
-		try {
-			const { output, calls } = await runNode(
-				{ operation: 'verify', claim: 'Some claim', maxWaitSeconds: 10 },
-				polling([
-					() => ({ status: 'processing', progress: { step: 'research', poll_after_seconds: 60 } }),
-				]),
-			);
-			// 60s stated, but only ~10s of window: the sleep is the remainder,
-			// never the full 60.
-			expect(sleepMock.mock.calls[0][0]).toBeLessThanOrEqual(10000);
-			expect((output[0].json as IDataObject).status).toBe('timeout');
-			// And every sleep is FOLLOWED by a read — including the last one.
-			// Under the old `while (Date.now() < deadline)` the final sleep was
-			// followed by the loop exiting, so polls equalled sleeps and a
-			// verdict that arrived during that sleep was never looked at. Now
-			// waitForNextPoll declines to sleep once the window is spent, so
-			// the loop ends on a read, not a wait: polls = sleeps + 1.
-			expect(pollCount(calls)).toBe(sleepMock.mock.calls.length + 1);
-			// And because sleepingClock moves by the slept amount, that is
-			// concretely one read, one clamped sleep that spends the window,
-			// one final read. This is the assertion that pins the fix — under
-			// the old loop it is 1.
-			expect(pollCount(calls)).toBe(2);
-		} finally {
-			clock.restore();
-		}
-	});
-
-	it('still finds a verdict that arrived during the final clamped sleep', async () => {
-		const clock = sleepingClock();
-		try {
-			const { output, calls } = await runNode(
-				{ operation: 'verify', claim: 'Some claim', maxWaitSeconds: 10 },
-				polling([
-					() => ({ status: 'processing', progress: { step: 'research', poll_after_seconds: 60 } }),
-					completed,
-				]),
-			);
-			// The whole point of the final read. Without it this run was one
-			// poll then `timeout`, telling the user credits were spent and to
-			// come back later — for a verdict that was sitting there before
-			// the window closed. Under the ladder the same task was found.
-			expect((output[0].json as IDataObject).status).toBe('completed');
-			expect(pollCount(calls)).toBe(2);
-		} finally {
-			clock.restore();
-		}
-	});
-
-	// A real run: the node returned `timeout` at 120s, the
-	// verification finished in Lenz with a verdict, the credits were taken, and
-	// the workflow never got the result. Lenz measures a standard-depth run —
-	// this node's default depth — at about 90s median with the tail past 120s.
-	//
-	// Twenty `processing` reads on the 2/4/8s ladder is about 150s of sleeping,
-	// then the verdict: the slow-but-healthy tail #889 describes.
-	const finishesAt150s = () =>
-		polling([...Array.from({ length: 20 }, () => processing), completed]);
-
-	it('waits long enough by default for a standard run that outlasts 120s', async () => {
-		const clock = sleepingClock();
-		try {
-			// No maxWaitSeconds at all — the case that matters, because n8n
-			// does not save a parameter left at its default, so this is every
-			// Verify node nobody tuned.
-			const { output } = await runNode({ operation: 'verify', claim: 'Some claim' }, finishesAt150s());
-			expect((output[0].json as IDataObject).status).toBe('completed');
-		} finally {
-			clock.restore();
-		}
-	});
-
-	it('still returns timeout when a run genuinely outlasts an explicit Max Wait', async () => {
-		// The mirror of the test above, so it cannot pass by never timing out:
-		// the same 150s run against an explicit 120s ceiling gives up.
-		const clock = sleepingClock();
-		try {
-			const { output } = await runNode(
-				{ operation: 'verify', claim: 'Some claim', maxWaitSeconds: 120 },
-				finishesAt150s(),
-			);
-			expect((output[0].json as IDataObject).status).toBe('timeout');
-		} finally {
-			clock.restore();
-		}
-	});
-
-	it('returns a fast verification as soon as it finishes, whatever the ceiling', async () => {
-		// Max Wait is a ceiling, not a delay. Raising the default must not make
-		// an ordinary run any slower — the reason raising it was safe to ship
-		// to existing workflows.
-		const clock = sleepingClock();
-		try {
-			const { output, calls } = await runNode(
-				{ operation: 'verify', claim: 'Some claim' },
-				polling([processing, completed]),
-			);
-			expect((output[0].json as IDataObject).status).toBe('completed');
-			expect(pollCount(calls)).toBe(2);
-			const slept = sleepMock.mock.calls.reduce((sum, [ms]) => sum + (ms as number), 0);
-			expect(slept).toBe(2000);
-		} finally {
-			clock.restore();
-		}
-	});
-
-	// A poll 429 carrying a daily-cap reset. The status endpoint can answer with
-	// the same limiter body the /extract cap uses, and its wait there runs to
-	// hours. The loop honours a stated 429 wait so as not to re-trip a
-	// limiter on its own 2/4/8s ladder — but uncapped, "honour" meant sleeping
-	// the whole remaining Max Wait in one go on a verification already charged.
-	const dailyCapPoll = () => {
-		throw apiError(429, { detail: 'Rate limited.', code: 'extract_daily_limit', retry_after: 32400 });
-	};
-
-	it('caps a stated poll 429 wait instead of sleeping away the window', async () => {
-		const clock = sleepingClock();
-		try {
-			await runNode(
-				{ operation: 'verify', claim: 'Some claim', maxWaitSeconds: 900 },
-				polling([dailyCapPoll, completed]),
-			);
-			// 60s, not ~900s. Uncapped, this sleep was min(32400s, remaining),
-			// i.e. the entire Max Wait: a verdict ready a minute in was not seen
-			// for fifteen.
-			expect(sleepMock.mock.calls[0][0]).toBe(60000);
-		} finally {
-			clock.restore();
-		}
-	});
-
-	it('keeps polling through a persistent 429 and still finds the verdict', async () => {
-		const clock = sleepingClock();
-		try {
-			const { output, calls } = await runNode(
-				{ operation: 'verify', claim: 'Some claim', maxWaitSeconds: 900 },
-				polling([dailyCapPoll, dailyCapPoll, dailyCapPoll, completed]),
-			);
-			// The sharper failure. Uncapped, the first 429 slept the whole window,
-			// the single final read landed on the SECOND 429, the deadline was
-			// spent, and the result was `timeout` — telling the caller to fetch
-			// later a verdict the node could have returned. Capped, it reads
-			// every minute and gets there.
-			expect((output[0].json as IDataObject).status).toBe('completed');
-			expect(pollCount(calls)).toBe(4);
-		} finally {
-			clock.restore();
-		}
-	});
-});
-
-describe('Lenz node - Max Wait default', () => {
-	const maxWait = () => new Lenz().description.properties.find((p) => p.name === 'maxWaitSeconds');
-
-	it('defaults to 300 seconds', () => {
-		expect(maxWait()?.default).toBe(300);
-	});
-
-	it('agrees with the fallback the node applies', () => {
-		// Two copies of one number — the field's default must be a literal for
-		// n8n's lint, and execute() falls back to POLL_TIMEOUT_MS. If they
-		// drift, the UI promises one wait and the node applies another, and
-		// only one of the two paths would ever be tested.
-		expect(maxWait()?.default).toBe(POLL_TIMEOUT_MS / 1000);
-	});
-
-	it('sits inside the range the field advertises', () => {
-		const opts = maxWait()?.typeOptions as { minValue: number; maxValue: number };
-		expect(maxWait()?.default).toBeGreaterThanOrEqual(opts.minValue);
-		expect(maxWait()?.default).toBeLessThanOrEqual(opts.maxValue);
 	});
 });
 
@@ -3162,7 +1101,7 @@ describe('Lenz node - rate limit (HTTP 429)', () => {
 
 	it('still carries the 503 spelling, so capacity refusals are unaffected', async () => {
 		const { output } = await runNode(
-			{ operation: 'verify', claim: 'A claim' },
+			{ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'A claim' }] } },
 			() => {
 				throw apiError(503, { code: 'capacity', retry_after: 90 });
 			},
@@ -3243,7 +1182,7 @@ describe('Lenz node - rate limit (HTTP 429)', () => {
 	});
 
 	it('names the Wait unit on a capacity 503 too', async () => {
-		const { ctx } = createContext({ operation: 'verify', claim: 'claim' }, () => {
+		const { ctx } = createContext({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'claim' }] } }, () => {
 			throw apiError(503, { code: 'capacity', retry_after: 90 });
 		});
 		const err = (await new Lenz().execute.call(ctx).then(
@@ -3292,7 +1231,7 @@ describe('Lenz node - rate limit (HTTP 429)', () => {
 
 	it('carries upgrade_url on an out-of-credits 402, where topping up is the fix', async () => {
 		const { output } = await runNode(
-			{ operation: 'verify', claim: 'A claim' },
+			{ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'A claim' }] } },
 			() => {
 				throw apiError(402, {
 					detail: 'No credits.',
@@ -3311,7 +1250,7 @@ describe('Lenz node - rate limit (HTTP 429)', () => {
 		// Wait node to it. Splitting it at 300s like a cap reset handed that
 		// documented Wait node `undefined`.
 		const { output } = await runNode(
-			{ operation: 'verify', claim: 'A claim' },
+			{ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'A claim' }] } },
 			() => {
 				throw apiError(503, { code: 'capacity', retry_after: 400 });
 			},
@@ -3371,7 +1310,7 @@ describe('Lenz node - rate limit (HTTP 429)', () => {
 
 	it('leaves a 402 without a retry_after, since topping up is not a wait', async () => {
 		const { output } = await runNode(
-			{ operation: 'verify', claim: 'A claim' },
+			{ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'A claim' }] } },
 			() => {
 				throw apiError(402, { detail: 'No credits.', cost: 10, credits_remaining: 4 });
 			},
@@ -3399,15 +1338,9 @@ describe('Lenz node - Authentication', () => {
 		for (const call of httpMock.mock.calls) expect(call[0]).toBe(credential);
 	});
 
-	it.each([
-		[1, 'lenzApi'],
-		[1.1, 'lenzApi'],
-		[1.2, 'lenzOAuth2Api'],
-		[1.3, 'lenzOAuth2Api'],
-		[1.4, 'lenzOAuth2Api'],
-	])('a version %s node that never saved authentication uses %s', async (typeVersion, credential) => {
-		const { httpMock } = await runNode({ operation: 'usage' }, usage, false, 1, { typeVersion });
-		expect(httpMock.mock.calls[0][0]).toBe(credential);
+	it('a node that never saved authentication defaults to OAuth (lenzOAuth2Api)', async () => {
+		const { httpMock } = await runNode({ operation: 'usage' }, usage);
+		expect(httpMock.mock.calls[0][0]).toBe('lenzOAuth2Api');
 	});
 
 	describe('Get Webhook Secret', () => {
@@ -3432,47 +1365,10 @@ describe('Lenz node - Authentication', () => {
 		});
 	});
 
-	// n8n does not save a parameter left at its default, so what an existing
-	// node uses is the default of the copy shown at ITS version.
-	// Matched the way n8n's credential window matches it: a plain `includes`
-	// on a literal version list. A `_cnd` range there matches nothing, and the
-	// API key / OAuth chooser disappears from the credential window.
-	const authenticationDefaultAt = (version: number) => {
-		const shown = new Lenz().description.properties.filter(
-			(p) =>
-				p.name === 'authentication' &&
-				(p.displayOptions?.show?.['@version'] as unknown[]).includes(version),
-		);
+	it('exposes one authentication property defaulting to oAuth2', () => {
+		const shown = new Lenz().description.properties.filter((p) => p.name === 'authentication');
 		expect(shown).toHaveLength(1);
-		return shown[0].default;
-	};
-
-	it('lists every node version under exactly one authentication copy', () => {
-		const versions = new Lenz().description.version as number[];
-		for (const version of versions) authenticationDefaultAt(version);
-	});
-
-	it.each([
-		[1, 'apiKey'],
-		[1.1, 'apiKey'],
-		[1.2, 'oAuth2'],
-		[1.3, 'oAuth2'],
-		[1.4, 'oAuth2'],
-		[2, 'oAuth2'],
-	])('version %s defaults to %s', (version, expected) => {
-		expect(authenticationDefaultAt(version)).toBe(expected);
-	});
-
-	it('a new node is created at the version that defaults to OAuth', () => {
-		const versions = new Lenz().description.version as number[];
-		expect(Math.max(...versions)).toBe(2);
-	});
-
-	it('offers each credential only under its own authentication value', () => {
-		expect(new Lenz().description.credentials).toEqual([
-			{ name: 'lenzApi', required: true, displayOptions: { show: { authentication: ['apiKey'] } } },
-			{ name: 'lenzOAuth2Api', required: true, displayOptions: { show: { authentication: ['oAuth2'] } } },
-		]);
+		expect(shown[0].default).toBe('oAuth2');
 	});
 });
 
@@ -3495,9 +1391,7 @@ describe('Lenz node - Review', () => {
 			{
 				operation: 'reviewDraft',
 				draft: '  The Eiffel Tower opened in 1887.  ',
-				language: 'en',
-				visibility: 'unlisted',
-				reviewOptions: { maxVerifications: 2, depth: 'low', suggestEdits: true },
+				reviewOptions: { maxVerifications: 2, depth: 'low', suggestEdits: true , language: 'en', visibility: 'unlisted'},
 			},
 			(options) => {
 				if (options.method === 'POST') {
@@ -3568,15 +1462,14 @@ describe('Lenz node - Review', () => {
 
 		it('trims and attaches context to POST /review and differentiates Idempotency-Key', async () => {
 			const withoutCtx = await runNode(
-				{ operation: 'reviewDraft', draft: 'Revenue grew 12%.', waitForCompletion: false },
+				{ operation: 'reviewDraft', draft: 'Revenue grew 12%.', reviewOptions: { waitForCompletion: false }},
 				acceptReview,
 			);
 			const withCtxA = await runNode(
 				{
 					operation: 'reviewDraft',
 					draft: 'Revenue grew 12%.',
-					waitForCompletion: false,
-					reviewOptions: { context: '  Acme Corp Q4 2025 Report  ' },
+					reviewOptions: { context: '  Acme Corp Q4 2025 Report  ' , waitForCompletion: false},
 				},
 				acceptReview,
 			);
@@ -3584,8 +1477,7 @@ describe('Lenz node - Review', () => {
 				{
 					operation: 'reviewDraft',
 					draft: 'Revenue grew 12%.',
-					waitForCompletion: false,
-					reviewOptions: { context: 'Beta Corp Q4 2025 Report' },
+					reviewOptions: { context: 'Beta Corp Q4 2025 Report' , waitForCompletion: false},
 				},
 				acceptReview,
 			);
@@ -3605,15 +1497,14 @@ describe('Lenz node - Review', () => {
 			'omits context when blank or absent (%p) and preserves Idempotency-Key',
 			async (context) => {
 				const baseline = await runNode(
-					{ operation: 'reviewDraft', draft: 'Revenue grew 12%.', waitForCompletion: false },
+					{ operation: 'reviewDraft', draft: 'Revenue grew 12%.', reviewOptions: { waitForCompletion: false }},
 					acceptReview,
 				);
 				const run = await runNode(
 					{
 						operation: 'reviewDraft',
 						draft: 'Revenue grew 12%.',
-						waitForCompletion: false,
-						reviewOptions: context === undefined ? {} : { context },
+						reviewOptions: context === undefined ? { waitForCompletion: false } : { context, waitForCompletion: false },
 					},
 					acceptReview,
 				);
@@ -3632,8 +1523,7 @@ describe('Lenz node - Review', () => {
 				{
 					operation: 'reviewDraft',
 					draft: 'It launched last year.',
-					waitForCompletion: false,
-					reviewOptions: { context: ` ${exactEmoji} ` },
+					reviewOptions: { context: ` ${exactEmoji} ` , waitForCompletion: false},
 				},
 				acceptReview,
 			);
@@ -3675,13 +1565,12 @@ describe('Lenz node - Review', () => {
 					operation: 'reviewDraft',
 					inputSource: 'binary',
 					binaryPropertyName: 'file',
-					waitForCompletion: false,
-					reviewOptions: { context: 'Background title' },
+					reviewOptions: { context: 'Background title' , waitForCompletion: false},
 				},
 				noCall,
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 				[{ file: { buffer: dummyPdf, fileName: 'report.pdf', mimeType: 'application/pdf' } }],
 			);
 			await expect(new Lenz().execute.call(ctx.ctx)).rejects.toThrow(
@@ -3698,8 +1587,7 @@ describe('Lenz node - Review', () => {
 					operation: 'reviewDraft',
 					inputSource: 'binary',
 					binaryPropertyName: 'file',
-					waitForCompletion: false,
-					reviewOptions: { context: '   ' },
+					reviewOptions: { context: '   ' , waitForCompletion: false},
 				},
 				(options) => {
 					captured = options;
@@ -3707,7 +1595,7 @@ describe('Lenz node - Review', () => {
 				},
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 				[{ file: { buffer: dummyPdf, fileName: 'report.pdf', mimeType: 'application/pdf' } }],
 			);
 			expect(captured?.url).toBe('/review/file');
@@ -3723,8 +1611,7 @@ describe('Lenz node - Review', () => {
 					{
 						operation: 'reviewDraft',
 						draft: 'Revenue grew 12% in Q4.',
-						waitForCompletion: false,
-						reviewOptions,
+						reviewOptions: { ...reviewOptions, waitForCompletion: false },
 					},
 					(options) => {
 						captured.push({
@@ -3735,11 +1622,11 @@ describe('Lenz node - Review', () => {
 					},
 					false,
 					1,
-					{ typeVersion: 2 },
+					{ typeVersion: 3 },
 				);
 
 			await run({});
-			await run({ excludeSources: '  , ,  ' });
+			await run({ excludeSources: '  ,  ' });
 			await run({ excludeSources: ' acme.com, https://example.com/self, 10.1038/nature12373 ' });
 			await run({ excludeSources: 'other.org' });
 
@@ -3765,8 +1652,7 @@ describe('Lenz node - Review', () => {
 					{
 						operation: 'reviewDraft',
 						draft: 'Paris, Texas was released in 1984.',
-						waitForCompletion: false,
-						reviewOptions: { excludeSources },
+						reviewOptions: { excludeSources , waitForCompletion: false},
 					},
 					(options) => {
 						captured.push((options.body as IDataObject).exclude_sources as string[]);
@@ -3774,7 +1660,7 @@ describe('Lenz node - Review', () => {
 					},
 					false,
 					1,
-					{ typeVersion: 2 },
+					{ typeVersion: 3 },
 				);
 
 			// Multiline: splits on newlines only, keeping literal commas intact.
@@ -3803,8 +1689,7 @@ describe('Lenz node - Review', () => {
 						operation: 'reviewDraft',
 						inputSource: 'binary',
 						binaryPropertyName: 'file',
-						waitForCompletion: false,
-						reviewOptions,
+						reviewOptions: { ...reviewOptions, waitForCompletion: false },
 					},
 					(options) => {
 						captured.push({
@@ -3816,7 +1701,7 @@ describe('Lenz node - Review', () => {
 					},
 					false,
 					1,
-					{ typeVersion: 2 },
+					{ typeVersion: 3 },
 					[{ file: { buffer: dummyPdf, fileName: 'report.pdf', mimeType: 'application/pdf' } }],
 				);
 
@@ -3840,13 +1725,12 @@ describe('Lenz node - Review', () => {
 				{
 					operation: 'reviewDraft',
 					draft: 'Draft text.',
-					waitForCompletion: false,
-					reviewOptions: { excludeSources: twenty },
+					reviewOptions: { excludeSources: twenty , waitForCompletion: false},
 				},
 				() => ({ review_id: 'rev_20', status: 'queued' }),
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 			);
 			expect((ok.calls[0].body as IDataObject).exclude_sources).toHaveLength(20);
 
@@ -3855,13 +1739,12 @@ describe('Lenz node - Review', () => {
 				{
 					operation: 'reviewDraft',
 					draft: 'Draft text.',
-					waitForCompletion: false,
-					reviewOptions: { excludeSources: twentyOne },
+					reviewOptions: { excludeSources: twentyOne , waitForCompletion: false},
 				},
 				noCall,
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 			);
 			await expect(new Lenz().execute.call(overText.ctx)).rejects.toThrow(
 				/Exclude Sources can hold at most 20 entries, got 21/,
@@ -3873,13 +1756,12 @@ describe('Lenz node - Review', () => {
 					operation: 'reviewDraft',
 					inputSource: 'binary',
 					binaryPropertyName: 'file',
-					waitForCompletion: false,
-					reviewOptions: { excludeSources: twentyOne },
+					reviewOptions: { excludeSources: twentyOne , waitForCompletion: false},
 				},
 				noCall,
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 				[{ file: { buffer: Buffer.from('%PDF-1.4 x'), fileName: 'a.pdf', mimeType: 'application/pdf' } }],
 			);
 			await expect(new Lenz().execute.call(overBinary.ctx)).rejects.toThrow(
@@ -3896,13 +1778,12 @@ describe('Lenz node - Review', () => {
 					{
 						operation: 'reviewDraft',
 						draft: 'Draft text.',
-						waitForCompletion: false,
-						reviewOptions: { excludeSources: bad },
+						reviewOptions: { excludeSources: bad , waitForCompletion: false},
 					},
 					noCall,
 					false,
 					1,
-					{ typeVersion: 2 },
+					{ typeVersion: 3 },
 				);
 				await expect(new Lenz().execute.call(badCtx.ctx)).rejects.toThrow(
 					new RegExp(`Exclude Sources must be text, but the expression returned ${label}`),
@@ -3911,26 +1792,6 @@ describe('Lenz node - Review', () => {
 			}
 		});
 
-		it('leaves v1 reviewDraft untouched (ignores reviewOptions.excludeSources)', async () => {
-			let captured: IDataObject | undefined;
-			await runNode(
-				{
-					operation: 'reviewDraft',
-					draft: 'Legacy v1 draft.',
-					waitForCompletion: false,
-					reviewOptions: { excludeSources: 'acme.com' },
-				},
-				(options) => {
-					captured = options.body as IDataObject;
-					return { review_id: 'rev_v1', status: 'queued' };
-				},
-				false,
-				1,
-				{ typeVersion: 1.4 },
-			);
-			expect(captured).toBeDefined();
-			expect(captured).not.toHaveProperty('exclude_sources');
-		});
 	});
 
 	describe('v2 extract context', () => {
@@ -3941,7 +1802,7 @@ describe('Lenz node - Review', () => {
 					{
 						operation: 'extract',
 						text: 'It grew 12% in Q4.',
-						...(context !== undefined ? { context } : {}),
+						...(context !== undefined ? { extractOptions: { context } } : {}),
 					},
 					(options) => {
 						captured.push({
@@ -3955,7 +1816,7 @@ describe('Lenz node - Review', () => {
 					},
 					false,
 					1,
-					{ typeVersion: 2 },
+					{ typeVersion: 3 },
 				);
 
 			await run(undefined);
@@ -3978,21 +1839,21 @@ describe('Lenz node - Review', () => {
 			const maxEmoji = '🙂'.repeat(1500);
 			expect(maxEmoji.length).toBe(3000);
 			const ok = await runNode(
-				{ operation: 'extract', text: 'Revenue grew 12%.', context: maxEmoji },
+				{ operation: 'extract', text: 'Revenue grew 12%.', extractOptions: { context: maxEmoji }},
 				() => ({ status: 'ready', statements: [{ statement: 'Revenue grew 12%.', positions: null }] }),
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 			);
 			expect((ok.calls[0].body as IDataObject).context).toBe(maxEmoji);
 
 			const overEmoji = '🙂'.repeat(1501);
 			const overCtx = createContext(
-				{ operation: 'extract', text: 'Revenue grew 12%.', context: overEmoji },
+				{ operation: 'extract', text: 'Revenue grew 12%.', extractOptions: { context: overEmoji }},
 				noCall,
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 			);
 			await expect(new Lenz().execute.call(overCtx.ctx)).rejects.toThrow(
 				/Context can be at most 1500 characters, got 1501/,
@@ -4005,11 +1866,11 @@ describe('Lenz node - Review', () => {
 				[123, 'number'],
 			] as const) {
 				const badCtx = createContext(
-					{ operation: 'extract', text: 'Revenue grew 12%.', context: bad },
+					{ operation: 'extract', text: 'Revenue grew 12%.', extractOptions: { context: bad }},
 					noCall,
 					false,
 					1,
-					{ typeVersion: 2 },
+					{ typeVersion: 3 },
 				);
 				await expect(new Lenz().execute.call(badCtx.ctx)).rejects.toThrow(
 					new RegExp(`Context must be text, but the expression returned ${label}`),
@@ -4025,12 +1886,11 @@ describe('Lenz node - Review', () => {
 					operation: 'extract',
 					inputSource: 'binary',
 					binaryPropertyName: 'file',
-					context: 'Background title',
-				},
+				 extractOptions: { context: 'Background title' }},
 				noCall,
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 				[{ file: { buffer: dummyPdf, fileName: 'report.pdf', mimeType: 'application/pdf' } }],
 			);
 			await expect(new Lenz().execute.call(badCtx.ctx)).rejects.toThrow(
@@ -4044,15 +1904,14 @@ describe('Lenz node - Review', () => {
 					operation: 'extract',
 					inputSource: 'binary',
 					binaryPropertyName: 'file',
-					context: '   ',
-				},
+				 extractOptions: { context: '   ' }},
 				(options) => {
 					captured = options;
 					return { status: 'ready', statements: [] };
 				},
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 				[{ file: { buffer: dummyPdf, fileName: 'report.pdf', mimeType: 'application/pdf' } }],
 			);
 			expect(captured?.url).toBe('/extract/file');
@@ -4062,11 +1921,11 @@ describe('Lenz node - Review', () => {
 		it('rejects bare HTTP(S) URL + non-empty context before submission while allowing prose containing URLs', async () => {
 			for (const urlText of ['https://example.com/article', '  HTTP://EXAMPLE.COM/page  ']) {
 				const badCtx = createContext(
-					{ operation: 'extract', text: urlText, context: 'Acme Corp Q4' },
+					{ operation: 'extract', text: urlText, extractOptions: { context: 'Acme Corp Q4' }},
 					noCall,
 					false,
 					1,
-					{ typeVersion: 2 },
+					{ typeVersion: 3 },
 				);
 				await expect(new Lenz().execute.call(badCtx.ctx)).rejects.toThrow(
 					/Context is only supported for text extractions, not bare URLs/,
@@ -4076,11 +1935,11 @@ describe('Lenz node - Review', () => {
 
 			// Bare URL with blank context is still allowed.
 			const blankUrl = await runNode(
-				{ operation: 'extract', text: 'https://example.com/article', context: '   ' },
+				{ operation: 'extract', text: 'https://example.com/article', extractOptions: { context: '   ' }},
 				() => ({ status: 'ready', statements: [] }),
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 			);
 			expect((blankUrl.calls[0].body as IDataObject).text).toBe('https://example.com/article');
 			expect(blankUrl.calls[0].body as IDataObject).not.toHaveProperty('context');
@@ -4090,31 +1949,15 @@ describe('Lenz node - Review', () => {
 				{
 					operation: 'extract',
 					text: 'See https://example.com/article for Q4 revenue numbers.',
-					context: 'Acme Corp Q4 2025 Earnings',
-				},
+				 extractOptions: { context: 'Acme Corp Q4 2025 Earnings' }},
 				() => ({ status: 'ready', statements: [] }),
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 			);
 			expect((prose.calls[0].body as IDataObject).context).toBe('Acme Corp Q4 2025 Earnings');
 		});
 
-		it('leaves v1 extract untouched (ignores context)', async () => {
-			let captured: IDataObject | undefined;
-			await runNode(
-				{ operation: 'extract', text: 'Revenue grew 12%.', context: 'Ignored on v1' },
-				(options) => {
-					captured = options.body as IDataObject;
-					return { status: 'ready', statements: [] };
-				},
-				false,
-				1,
-				{ typeVersion: 1.4 },
-			);
-			expect(captured).toBeDefined();
-			expect(captured).not.toHaveProperty('context');
-		});
 	});
 
 	describe('searched_pages on a review row', () => {
@@ -4157,13 +2000,13 @@ describe('Lenz node - Review', () => {
 		const { calls, output } = await runNode({ operation: 'reviewDraft', draft: 'x' }, (options) =>
 			options.method === 'POST' ? { review_id: 'rev_1', status: 'queued' } : completedReview('clean'),
 		);
-		expect(calls[0].body).toEqual({ text: 'x', max_checks: 30 });
+		expect(calls[0].body).toEqual({ text: 'x', visibility: 'private', max_checks: 30 });
 		expect((output[0].json as IDataObject).passed).toBe(true);
 	});
 
 	it('returns the review_id at once without waiting', async () => {
 		const { output, calls } = await runNode(
-			{ operation: 'reviewDraft', draft: 'x', waitForCompletion: false },
+			{ operation: 'reviewDraft', draft: 'x', reviewOptions: { waitForCompletion: false }},
 			() => ({ review_id: 'rev_9', status: 'queued' }),
 		);
 		expect(calls).toHaveLength(1);
@@ -4242,7 +2085,7 @@ describe('Lenz node - Review', () => {
 
 	it('Get Review fetches by id, using repeatable canonical ?triage= params when Issues Only is enabled', async () => {
 		const { output, calls } = await runNode(
-			{ operation: 'getReview', reviewId: ' rev/1 ', issuesOnly: true },
+			{ operation: 'getReview', reviewId: ' rev/1 ', getReviewOptions: { issuesOnly: true }},
 			() => completedReview('clean'),
 		);
 		expect(calls[0].url).toBe('/reviews/rev%2F1');
@@ -4404,174 +2247,15 @@ describe('Lenz node - Get Many Reviews', () => {
 describe('Lenz node - a job accepted without its ID', () => {
 	it.each([
 		['reviewDraft', { draft: 'x' }, /returned no review_id/],
-		['checkCitations', { citationInput: 'text', citationText: 'See [1].' }, /returned no review_id/],
 		[
-			'checkCitations',
-			{ citationInput: 'pairs', citationPairs: { pair: [{ statement: 'A', url: 'https://a.example' }] } },
+			'check',
+			{ verifier: 'citation', items: { item: [{ statement: 'A', url: 'https://a.example' }] } },
 			/returned no check_id/,
 		],
 	])('%s fails with a message instead of polling an empty ID', async (operation, params, message) => {
 		const { calls, output } = await runNode({ operation, ...params }, () => ({ status: 'queued' }), true);
 		expect(calls).toHaveLength(1);
 		expect(String((output[0].json as IDataObject).error)).toMatch(message);
-	});
-});
-
-describe('Lenz node - Check Citations routed onto /review and /check', () => {
-	const completedReview: IDataObject = {
-		review_id: 'rev_cc1',
-		status: 'completed',
-		result: 'clean',
-		findings: [],
-	};
-	const completedCheck: IDataObject = {
-		check_id: 'chk_cc1',
-		verifier: 'citation',
-		status: 'completed',
-		result: 'clean',
-		findings: [],
-	};
-
-	it('checks a text via POST /review with verifiers=["citation"] and max_checks', async () => {
-		const { calls, output } = await runNode(
-			{ operation: 'checkCitations', citationInput: 'text', citationText: 'See [1].', maxCitations: 5 },
-			(options) =>
-				options.method === 'POST' ? { review_id: 'rev_cc1', status: 'queued' } : completedReview,
-		);
-		expect(calls[0].url).toBe('/review');
-		expect(calls[0].body).toEqual({ text: 'See [1].', verifiers: ['citation'], max_checks: 5 });
-		expect(calls[0].body).not.toHaveProperty('max_citations');
-		expect(calls[1].url).toBe('/reviews/rev_cc1');
-		expect((output[0].json as IDataObject).passed).toBe(true);
-		expect((output[0].json as IDataObject).citecheck_id).toBe('rev_cc1');
-	});
-
-	it('sends pairs via POST /check with verifier="citation", never max_citations', async () => {
-		const { calls } = await runNode(
-			{
-				operation: 'checkCitations',
-				citationInput: 'pairs',
-				citationPairs: {
-					pair: [
-						{ statement: ' A ', url: ' https://a.example ' },
-						{ statement: 'B', doi: '10.1038/nature12373' },
-						{ statement: 'C', cite: ' 42 U.S.C. § 1983 ' },
-					],
-				},
-			},
-			(options) =>
-				options.method === 'POST' ? { check_id: 'chk_cc1', status: 'queued' } : completedCheck,
-		);
-		expect(calls[0].url).toBe('/check');
-		expect(calls[0].body).toEqual({
-			verifier: 'citation',
-			items: [
-				{ statement: 'A', url: 'https://a.example' },
-				{ statement: 'B', doi: '10.1038/nature12373' },
-				{ statement: 'C', cite: '42 U.S.C. § 1983' },
-			],
-		});
-		expect(calls[1].url).toBe('/checks/chk_cc1');
-	});
-
-	it('sends pairs with source_text, published_date, and standalone source_text', async () => {
-		const { calls } = await runNode(
-			{
-				operation: 'checkCitations',
-				citationInput: 'pairs',
-				citationPairs: {
-					pair: [
-						{
-							statement: 'A',
-							url: 'https://paywalled.example',
-							source_text: 'Full text behind paywall',
-							published_date: '2026-03-01',
-						},
-						{ statement: 'B', source_text: 'Offline internal document' },
-						{ statement: 'C', source_text: 'Dated document', published_date: '2026-05-10' },
-						{ statement: 'D', doi: '10.1038/example', source_text: 'Paper text' },
-					],
-				},
-			},
-			(options) =>
-				options.method === 'POST' ? { check_id: 'chk_cc1', status: 'queued' } : completedCheck,
-		);
-		expect(calls[0].url).toBe('/check');
-		expect(calls[0].body).toEqual({
-			verifier: 'citation',
-			items: [
-				{
-					statement: 'A',
-					url: 'https://paywalled.example',
-					source_text: 'Full text behind paywall',
-					published_date: '2026-03-01',
-				},
-				{ statement: 'B', source_text: 'Offline internal document' },
-				{ statement: 'C', source_text: 'Dated document', published_date: '2026-05-10' },
-				{ statement: 'D', doi: '10.1038/example', source_text: 'Paper text' },
-			],
-		});
-	});
-
-	it('submits supplied_sources on checkCitations from additionalFields', async () => {
-		const { calls } = await runNode(
-			{
-				operation: 'checkCitations',
-				citationInput: 'text',
-				citationText: 'See [1].',
-				additionalFields: {
-					supplied_sources: {
-						sources: [{ text: 'Source reference text', cite: '42 U.S.C. § 1983' }],
-					},
-				},
-			},
-			(options) =>
-				options.method === 'POST' ? { review_id: 'rev_cc1', status: 'queued' } : completedReview,
-		);
-		expect(calls[0].url).toBe('/review');
-		expect(calls[0].body).toEqual({
-			text: 'See [1].',
-			verifiers: ['citation'],
-			max_checks: 20,
-			supplied_sources: [{ text: 'Source reference text', cite: '42 U.S.C. § 1983' }],
-		});
-	});
-
-	it.each([
-		[{ statement: 'A' }],
-		[{ statement: 'A', url: 'https://a.example', doi: '10.1/x' }],
-		[{ statement: 'A', doi: '10.1/x', cite: '42 U.S.C. § 1983' }],
-		[{ statement: 'A', url: 'https://a.example', doi: '10.1/x', source_text: 'Full text' }],
-		[{ url: 'https://a.example' }],
-	])('refuses a pair without a statement and exactly one source, before submitting: %j', async (pair) => {
-		const ctx = createContext(
-			{ operation: 'checkCitations', citationInput: 'pairs', citationPairs: { pair: [pair] } },
-			noCall,
-		);
-		await expect(new Lenz().execute.call(ctx.ctx)).rejects.toThrow(/exactly one source/);
-		expect(ctx.httpMock).not.toHaveBeenCalled();
-	});
-
-	it('Get Citation Check fetches via GET /checks/{id}, falling back to GET /reviews/{id} on 404', async () => {
-		const { calls, output } = await runNode(
-			{ operation: 'getCitationCheck', citecheckId: 'chk_cc1' },
-			() => completedCheck,
-		);
-		expect(calls[0].url).toBe('/checks/chk_cc1');
-		expect((output[0].json as IDataObject).result).toBe('clean');
-		expect((output[0].json as IDataObject).passed).toBe(true);
-
-		const fallback = await runNode(
-			{ operation: 'getCitationCheck', citecheckId: 'rev_cc1' },
-			(options) => {
-				if (options.url === '/checks/rev_cc1') {
-					throw apiError(404, { code: 'not_found', detail: 'Check not found.' });
-				}
-				return completedReview;
-			},
-		);
-		expect(fallback.calls.map((c) => c.url)).toEqual(['/checks/rev_cc1', '/reviews/rev_cc1']);
-		expect((fallback.output[0].json as IDataObject).passed).toBe(true);
 	});
 });
 
@@ -4627,7 +2311,7 @@ describe('Lenz node - Review hardening', () => {
 	it('names the reviews already accepted when a later item fails for good', async () => {
 		let posts = 0;
 		const ctx = createContext(
-			{ operation: 'reviewDraft', draft: 'x', waitForCompletion: false },
+			{ operation: 'reviewDraft', draft: 'x', reviewOptions: { waitForCompletion: false }},
 			(options) => {
 				if (options.method !== 'POST') return done;
 				posts += 1;
@@ -4643,7 +2327,7 @@ describe('Lenz node - Review hardening', () => {
 
 	it('gives citations_unavailable the transient wording, not n8n\'s retry advice', async () => {
 		const ctx = createContext(
-			{ operation: 'checkCitations', citationInput: 'text', citationText: 'See [1].' },
+			{ operation: 'check', verifier: 'citation', items: { item: [{ statement: 'See [1].', url: 'https://example.com' }] }, checkOptions: { waitForCompletion: false } },
 			() => {
 				throw apiError(503, { code: 'citations_unavailable', detail: 'off', retry_after: 120 });
 			},
@@ -4658,12 +2342,11 @@ describe('Lenz node - Review hardening', () => {
 			{ operation: 'reviewDraft', draft: 'x', reviewOptions: { verdicts: 'False, Mixed' } },
 			(options) => (options.method === 'POST' ? { review_id: 'rev_1', status: 'queued' } : { ...done, result: 'clean' }),
 		);
-		expect(calls[0].body).toEqual({ text: 'x', max_checks: 30 });
+		expect(calls[0].body).toEqual({ text: 'x', visibility: 'private', max_checks: 30 });
 		expect(calls[0].body).not.toHaveProperty('escalate');
 	});
 
 	it.each([
-		[{ maxAssessments: 101 }, /Max Quick Checks/],
 		[{ maxChecks: 101 }, /Max Checks/],
 	])('refuses option %j before anything is charged', async (options, message) => {
 		const ctx = createContext({ operation: 'reviewDraft', draft: 'x', reviewOptions: options }, noCall);
@@ -4671,25 +2354,15 @@ describe('Lenz node - Review hardening', () => {
 		expect(ctx.httpMock).not.toHaveBeenCalled();
 	});
 
-	it.each([0, 25, ''])('refuses Max Citations %p for a text before submitting', async (maxCitations) => {
-		const ctx = createContext(
-			{ operation: 'checkCitations', citationInput: 'text', citationText: 'See [1].', maxCitations },
-			noCall,
-		);
-		await expect(new Lenz().execute.call(ctx.ctx)).rejects.toThrow(/Max Citations/);
-		expect(ctx.httpMock).not.toHaveBeenCalled();
-	});
-
 	it('sends the Webhook URL from Options', async () => {
 		const { calls } = await runNode(
 			{
-				operation: 'checkCitations',
-				citationInput: 'text',
-				citationText: 'See [1].',
-				waitForCompletion: false,
-				citationOptions: { webhookUrl: ' https://hooks.example/x ' },
+				operation: 'check',
+				verifier: 'citation',
+				items: { item: [{ statement: 'See [1].', url: 'https://example.com' }] },
+				checkOptions: { waitForCompletion: false, webhookUrl: ' https://hooks.example/x ' },
 			},
-			() => ({ review_id: 'rev_cc1', status: 'queued' }),
+			() => ({ check_id: 'chk_cc1', status: 'queued' }),
 		);
 		expect((calls[0].body as IDataObject).webhook_url).toBe('https://hooks.example/x');
 	});
@@ -4724,7 +2397,7 @@ describe('Lenz node - second review fixes', () => {
 			{ operation: 'reviewDraft', draft: 'x', reviewOptions: { verdicts: [], confidence: ['low'] } },
 			accept,
 		);
-		expect(calls[0].body).toEqual({ text: 'x', max_checks: 30 });
+		expect(calls[0].body).toEqual({ text: 'x', visibility: 'private', max_checks: 30 });
 		expect(calls[0].body).not.toHaveProperty('escalate');
 	});
 
@@ -4739,25 +2412,10 @@ describe('Lenz node - second review fixes', () => {
 		},
 	);
 
-	it.each(['', null])('Verify still reads an empty Max Wait (%p) as the 10s floor', async (maxWaitSeconds) => {
-		const { calls } = await runNode(
-			{ operation: 'verify', claim: 'Some claim', maxWaitSeconds },
-			(options) =>
-				options.method === 'POST'
-					? { check_id: 'chk_1', status: 'queued' }
-					: {
-							check_id: 'chk_1',
-							status: 'completed',
-							findings: [{ index: 0, verifier: 'fact', status: 'completed', statement: 'Some claim', verdict: 'Accurate' }],
-						},
-		);
-		expect(calls[0].method).toBe('POST');
-	});
-
 	it('names earlier Verify check_ids when a later item fails for good', async () => {
 		let posts = 0;
 		const ctx = createContext(
-			{ operation: 'verify', claim: 'Some claim', waitForCompletion: false },
+			{ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'Some claim' }] }, checkOptions: { waitForCompletion: false } },
 			() => {
 				posts += 1;
 				if (posts === 1) return { check_id: 'chk_first', status: 'queued' };
@@ -4775,7 +2433,7 @@ describe('Lenz node - second review fixes', () => {
 	it('lists every earlier job: the note is the only place they survive', async () => {
 		let posts = 0;
 		const ctx = createContext(
-			{ operation: 'reviewDraft', draft: 'x', waitForCompletion: false },
+			{ operation: 'reviewDraft', draft: 'x', reviewOptions: { waitForCompletion: false }},
 			(options) => {
 				if (options.method !== 'POST') return done;
 				posts += 1;
@@ -4863,95 +2521,6 @@ describe('Lenz node - conflict on an operation that does not retry', () => {
 });
 
 describe('Lenz node - No Public Record', () => {
-	const noRecordCheck = (verdict = 'No Public Record'): IDataObject => ({
-		check_id: 'chk_np',
-		verifier: 'fact',
-		status: 'completed',
-		result: verdict === 'No Public Record' ? 'needs_review' : 'clean',
-		warnings: [],
-		findings: [
-			{
-				index: 0,
-				verifier: 'fact',
-				status: 'completed',
-				statement: 'The mayor of Smalltown signed the order on 3 May.',
-				verdict,
-				confidence: 'medium',
-				rationale: 'Lenz found no public record of this.',
-				suggestion: { rewrite: null },
-				fact: { sources: [] },
-			},
-		],
-	});
-
-	const verifyResponder =
-		(terminal: IDataObject): Responder =>
-		(options) => {
-			if (options.method === 'POST' && options.url === '/check') return { check_id: 'chk_np', status: 'queued' };
-			if (options.url === '/checks/chk_np') return terminal;
-			throw new Error(`unexpected request: ${options.method} ${options.url}`);
-		};
-
-	it('Verify (Deep): passed is null, not false, and lenz_score is null', async () => {
-		const { output } = await runNode(
-			{ operation: 'verify', claim: 'x' },
-			verifyResponder(noRecordCheck()),
-			false,
-			1,
-			{ typeVersion: 1.3 },
-		);
-		const json = output[0].json as IDataObject;
-		expect(json.status).toBe('completed');
-		expect(json.passed).toBeNull();
-		expect(json.verdict).toBe('No Public Record');
-		expect(json.lenz_score).toBeNull();
-		expect(json.confidence).toBe('medium');
-		expect(json.suggested_rewrite).toBe('');
-		expect(json.citations).toEqual([]);
-	});
-
-	it('Get Verify Status and Get Verification read it the same way', async () => {
-		const status = await runNode({ operation: 'verifyStatus', taskId: 'chk_np' }, () => noRecordCheck());
-		expect((status.output[0].json as IDataObject).passed).toBeNull();
-		const stored = await runNode(
-			{ operation: 'getVerification', verificationId: 'chk_np' },
-			() => noRecordCheck(),
-		);
-		const json = stored.output[0].json as IDataObject;
-		expect(json.passed).toBeNull();
-		expect(json.lenz_score).toBeNull();
-	});
-
-	it('still passes only Accurate/True and Mostly accurate/True, and fails the rest', async () => {
-		const verdicts: Array<[string, boolean | null]> = [
-			['Accurate', true],
-			['Mostly accurate', true],
-			['True', true],
-			['Mostly True', true],
-			['Mixed', false],
-			['Mostly inaccurate', false],
-			['Inaccurate', false],
-			['Mostly False', false],
-			['False', false],
-			['No Public Record', null],
-		];
-		for (const [verdict, passed] of verdicts) {
-			const { output } = await runNode(
-				{ operation: 'getVerification', verificationId: 'chk_np' },
-				() => noRecordCheck(verdict),
-			);
-			expect((output[0].json as IDataObject).passed).toBe(passed);
-		}
-	});
-
-	it('Assess: a row with this verdict has passed null', async () => {
-		const { output } = await runNode({ operation: 'assess', text: 'x' }, () => noRecordCheck());
-		const json = output[0].json as IDataObject;
-		const rows = json.claims as IDataObject[];
-		expect(rows[0].passed).toBeNull();
-		expect(rows[0].verdict).toBe('No Public Record');
-	});
-
 	describe('a review', () => {
 		const review = (result: string): IDataObject => ({
 			review_id: 'rev_1',
@@ -4960,22 +2529,17 @@ describe('Lenz node - No Public Record', () => {
 			findings: [{ index: 0, verifier: 'fact', statement: 'A', status: 'completed', verdict: 'No Public Record', confidence: 'medium', triage: 'review' }],
 		});
 
-		it.each([1.2, 1.3])(
-			'follows clean exactly as before on a version %s node, and passes the No Public Record finding row on',
-			async (typeVersion) => {
-				for (const [result, passed] of [
-					['clean', true],
-					['needs_review', false],
-					['issues_found', false],
-					['incomplete', false],
-				] as const) {
-					const { output } = await runNode(
-						{ operation: 'getReview', reviewId: 'rev_1' },
-						() => review(result),
-						false,
-						1,
-						{ typeVersion },
-					);
+		it('follows clean and passes the No Public Record finding row on', async () => {
+			for (const [result, passed] of [
+				['clean', true],
+				['needs_review', false],
+				['issues_found', false],
+				['incomplete', false],
+			] as const) {
+				const { output } = await runNode(
+					{ operation: 'getReview', reviewId: 'rev_1' },
+					() => review(result),
+				);
 					const json = output[0].json as IDataObject;
 					expect(json.passed).toBe(passed);
 					expect((json.findings as IDataObject[])[0].verdict).toBe('No Public Record');
@@ -4984,218 +2548,9 @@ describe('Lenz node - No Public Record', () => {
 		);
 	});
 
-	describe('the collapsed failure codes', () => {
-		const failed = (code: string, failure_class: string, retryable: boolean): IDataObject => ({
-			status: 'failed',
-			failure: { code, detail: `Stopped: ${code}`, failure_class, retryable },
-		});
-
-		it.each([
-			['upstream_unavailable', 'upstream_unavailable', true],
-			['internal', 'internal', false],
-			['cancelled', 'cancelled', false],
-		])(
-			'%s is passed on as failure_reason with its class and retryable',
-			async (code, cls, retryable) => {
-				const { output } = await runNode(
-					{ operation: 'verifyStatus', taskId: 'task_1' },
-					() => failed(code, cls, retryable),
-					false,
-					1,
-					{ typeVersion: 1.3 },
-				);
-				const json = output[0].json as IDataObject;
-				expect(json.status).toBe('failed');
-				expect(json.passed).toBeNull();
-				expect(json.failure_reason).toBe(code);
-				expect(json.failure_class).toBe(cls);
-				expect(json.retryable).toBe(retryable);
-				expect(json.not_a_claim).toBe(false);
-			},
-		);
-
-		it('no_checkable_claim is still reported as not_a_claim, with not_a_claim true', async () => {
-			const { output } = await runNode(
-				{ operation: 'verifyStatus', taskId: 'task_1' },
-				() => failed('no_checkable_claim', 'invalid_input', false),
-				false,
-				1,
-				{ typeVersion: 1.3 },
-			);
-			const json = output[0].json as IDataObject;
-			expect(json.failure_reason).toBe('not_a_claim');
-			expect(json.not_a_claim).toBe(true);
-		});
-	});
 });
 
-describe('Lenz node - the collapsed failure codes and a quick No Public Record row', () => {
-	const noRecordRow: IDataObject = {
-		index: 0,
-		verifier: 'fact',
-		statement: 'The Smalltown council approved the bridge budget in 2019.',
-		status: 'completed',
-		verdict: 'No Public Record',
-		confidence: 'medium',
-		rationale: 'Nothing the reviewers found records the vote.',
-		fact: { sources: [] },
-		failure: null,
-	};
-	const unavailableRow: IDataObject = {
-		index: 1,
-		verifier: 'fact',
-		statement: 'B',
-		status: 'failed',
-		verdict: null,
-		confidence: null,
-		failure: {
-			code: 'upstream_unavailable',
-			detail: 'The check did not finish inside its time budget.',
-			failure_class: 'upstream_unavailable',
-			retryable: true,
-		},
-	};
-
-	it.each([1.2, 1.3])(
-		'Assess on a version %s node: a No Public Record row is passed null, beside a failed row that stays Error',
-		async (typeVersion) => {
-			const { output } = await runNode(
-				{ operation: 'assess', text: 'x' },
-				() => ({
-					check_id: 'chk_npr',
-					status: 'completed',
-					language: 'en',
-					findings: [
-						noRecordRow,
-						unavailableRow,
-						{ index: 2, verifier: 'fact', statement: 'C', verdict: 'Accurate', confidence: 'high', status: 'completed' },
-					],
-				}),
-				false,
-				1,
-				{ typeVersion },
-			);
-			const rows = (output[0].json as IDataObject).claims as IDataObject[];
-			expect(rows[0].verdict).toBe('No Public Record');
-			expect(rows[0].confidence).toBe('medium');
-			expect(rows[0].passed).toBeNull();
-			expect(rows[0].rationale).toBe('Nothing the reviewers found records the vote.');
-			expect(rows[1].verdict).toBe('Error');
-			expect(rows[1].confidence).toBe('low');
-			expect(rows[2].passed).toBe(true);
-			expect((output[0].json as IDataObject).not_a_claim).toBe(false);
-		},
-	);
-
-	it('a failure that is not "nothing to check" is not flagged not_a_claim, whatever its code', async () => {
-		for (const code of ['upstream_unavailable', 'internal', 'page_unreadable', 'cancelled']) {
-			const { output } = await runNode(
-				{ operation: 'assess', text: 'x' },
-				() => ({
-					check_id: 'chk_f',
-					status: 'completed',
-					findings: [{ index: 0, verifier: 'fact', statement: 'A', status: 'failed', verdict: null, failure: { code, failure_class: 'internal', retryable: false } }],
-				}),
-				false,
-				1,
-				{ typeVersion: 1.3 },
-			);
-			expect((output[0].json as IDataObject).not_a_claim).toBe(false);
-		}
-		for (const code of ['no_checkable_claim']) {
-			const { output } = await runNode(
-				{ operation: 'assess', text: 'x' },
-				() => ({
-					check_id: 'chk_nc',
-					status: 'completed',
-					findings: [{ index: 0, verifier: 'fact', statement: 'A', status: 'failed', verdict: null, failure: { code } }],
-				}),
-				false,
-				1,
-				{ typeVersion: 1.3 },
-			);
-			expect((output[0].json as IDataObject).not_a_claim).toBe(true);
-		}
-	});
-
-	it('Extract: a 422 page_unreadable reaches the error output with its code and status', async () => {
-		const { output } = await runNode(
-			{ operation: 'extract', text: 'https://example.org/gone' },
-			() => {
-				throw apiError(422, {
-					detail: 'The page at the link could not be read.',
-					code: 'page_unreadable',
-					hint: "Paste the page's text instead.",
-				});
-			},
-			true,
-			1,
-			{ typeVersion: 1.3 },
-		);
-		const json = output[0].json as IDataObject;
-		expect(json.status_code).toBe(422);
-		expect(json.code).toBe('page_unreadable');
-	});
-
-	it('extract: a 502 internal reads as the older extraction_failed on a version 1.3 node', async () => {
-		const { output } = await runNode(
-			{ operation: 'extract', text: 'x' },
-			(options) => {
-				expect(options.url).toBe('/extract');
-				throw apiError(502, { detail: 'Failed', code: 'internal' });
-			},
-			true,
-			1,
-			{ typeVersion: 1.3 },
-		);
-		const json = output[0].json as IDataObject;
-		expect(json.status_code).toBe(502);
-		expect(json.code).toBe('extraction_failed');
-	});
-
-	it('a 502 internal from another endpoint is left as it is', async () => {
-		const { output } = await runNode(
-			{ operation: 'getVerification', verificationId: 'ver_1' },
-			() => {
-				throw apiError(502, { detail: 'Failed', code: 'internal' });
-			},
-			true,
-			1,
-			{ typeVersion: 1.3 },
-		);
-		expect((output[0].json as IDataObject).code).toBe('internal');
-	});
-
-	it('Get Review: every failure code reads as the code it is, and nothing-to-check stays no_claim', async () => {
-		const failed = (code: string): IDataObject => ({
-			review_id: 'rev_1',
-			status: 'failed',
-			outcome: 'unchecked',
-			summary: {},
-			failure: { code, detail: 'd', failure_class: 'invalid_input', retryable: false },
-			claims: [],
-		});
-		for (const [code, reason] of [
-			['page_unreadable', 'page_unreadable'],
-			['upstream_unavailable', 'upstream_unavailable'],
-			['internal', 'internal'],
-			['insufficient_credits', 'insufficient_credits'],
-			['no_checkable_claim', 'no_claim'],
-		]) {
-			const { output } = await runNode(
-				{ operation: 'getReview', reviewId: 'rev_1' },
-				() => failed(code),
-				false,
-				1,
-				{ typeVersion: 1.3 },
-			);
-			const failure = (output[0].json as IDataObject).failure as IDataObject;
-			expect(failure.code).toBe(code);
-			expect(failure.failure_reason).toBe(reason);
-			expect((output[0].json as IDataObject).passed).toBeNull();
-		}
-	});
-
+describe('Lenz node - file upload and export', () => {
 	describe('File upload and export (extractFile, reviewFile, exportReview)', () => {
 		it('extract: uploads binary file to /extract/file with multipart body and normalized filename', async () => {
 			const dummyDocx = Buffer.from('PK\x03\x04test-docx-content');
@@ -5206,9 +2561,7 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 					operation: 'extract',
 					inputSource: 'binary',
 					binaryPropertyName: 'data',
-					focus: 'financial figures',
-					language: 'en',
-				},
+				 extractOptions: { focus: 'financial figures', language: 'en' }},
 				(options) => {
 					capturedOptions = options;
 					return {
@@ -5219,7 +2572,7 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 				[{ data: { buffer: dummyDocx, fileName: 'report.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' } }],
 			);
 
@@ -5248,7 +2601,7 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 		it('extract: Locate Claims sends the multipart field locate as the string "true"', async () => {
 			let capturedOptions: IHttpRequestOptions | undefined;
 			const { output } = await runNode(
-				{ operation: 'extract', inputSource: 'binary', binaryPropertyName: 'data', locate: true },
+				{ operation: 'extract', inputSource: 'binary', binaryPropertyName: 'data', extractOptions: { locate: true }},
 				(options) => {
 					capturedOptions = options;
 					return {
@@ -5258,7 +2611,7 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 				[{ data: { buffer: Buffer.from('%PDF-1.7 test'), fileName: 'report.pdf', mimeType: 'application/pdf' } }],
 			);
 			const bodyString = (capturedOptions!.body as Buffer).toString('utf8');
@@ -5285,7 +2638,7 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 				[{ data: { buffer: dummyDocx, mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' } }],
 			);
 
@@ -5307,7 +2660,7 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 			);
 
 			expect(capturedOptions!.url).toBe('/extract');
@@ -5325,12 +2678,10 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 					operation: 'reviewDraft',
 					inputSource: 'binary',
 					binaryPropertyName: 'attachment',
-					waitForCompletion: true,
-					visibility: 'private',
 					reviewOptions: {
 						maxWaitSeconds: 300,
 						webhookUrl: 'https://webhook.example/review',
-					},
+					 waitForCompletion: true, visibility: 'private'},
 				},
 				(options) => {
 					if (options.method === 'POST' && options.url === '/review/file') {
@@ -5350,7 +2701,7 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 				[{ attachment: { buffer: dummyPdf, fileName: 'paper.pdf', mimeType: 'application/pdf' } }],
 			);
 
@@ -5379,8 +2730,7 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 				{
 					operation: 'reviewDraft',
 					inputSource: 'binary',
-					waitForCompletion: false,
-				},
+				 reviewOptions: { waitForCompletion: false }},
 				(options) => {
 					if (options.method === 'POST' && options.url === '/review/file') {
 						attempts++;
@@ -5395,7 +2745,7 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 				[{ data: { buffer: dummyDocx, fileName: 'doc.docx' } }],
 			);
 
@@ -5417,7 +2767,7 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 					noCall,
 					false,
 					1,
-					{ typeVersion: 1.3 },
+					{ typeVersion: 3 },
 					[{ data: { buffer: emptyBuffer, fileName: 'empty.docx' } }],
 				),
 			).rejects.toThrow('Binary field "data" is empty (0 bytes)');
@@ -5435,7 +2785,7 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 					noCall,
 					false,
 					1,
-					{ typeVersion: 1.3 },
+					{ typeVersion: 3 },
 					[{ data: { buffer: oversizedBuffer, fileName: 'big.docx' } }],
 				),
 			).rejects.toThrow('exceeds the 10 MB (10,485,760 bytes) limit');
@@ -5464,7 +2814,7 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 			);
 
 			expect(capturedOptions).toBeDefined();
@@ -5511,7 +2861,7 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 				},
 				true,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 			);
 
 			// Under continueOnFail, error output is returned
@@ -5535,16 +2885,15 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 				},
 				true,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 			);
 
 			const json = output[0].json as IDataObject;
 			expect(json.code).toBe('not_ready');
 		});
 
-		it.each([1.2, 1.3])(
-			'exportReview: hydrates binary error body at typeVersion %s for thrown error description and continueOnFail output',
-			async (typeVersion) => {
+		it('exportReview: hydrates binary error body for thrown error description and continueOnFail output', async () => {
+			const typeVersion = 3;
 				const errorDetail = 'URL-sourced reviews cannot be exported as DOCX.';
 				const errorBuf = Buffer.from(
 					JSON.stringify({
@@ -5627,7 +2976,7 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 				[{ file: { buffer: bufA, fileName: 'doc.pdf', mimeType: 'application/pdf' } }],
 			);
 
@@ -5643,7 +2992,7 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 				[{ file: { buffer: bufB, fileName: 'doc.pdf', mimeType: 'application/pdf' } }],
 			);
 
@@ -5661,12 +3010,11 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 					operation: 'reviewDraft',
 					inputSource: 'binary',
 					binaryPropertyName: 'file',
-					waitForCompletion: false,
 					reviewOptions: {
 						depth: 'deep',
 						maxVerifications: 2,
 						suggestEdits: true,
-					},
+					 waitForCompletion: false},
 					additionalFields: {
 						supplied_sources: {
 							sources: [
@@ -5681,7 +3029,7 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 				[{ file: { buffer: dummyDocx, fileName: 'brief.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' } }],
 			);
 
@@ -5722,7 +3070,7 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 				[{ file: { buffer: Buffer.from('test-tmp'), fileName: 'export.tmp', mimeType: docxMime } }],
 			);
 
@@ -5783,7 +3131,7 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 				[{ data: { buffer: dummyAudio, fileName, mimeType: mime } }],
 			);
 
@@ -5815,8 +3163,7 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 					operation: 'reviewDraft',
 					inputSource: 'binary',
 					binaryPropertyName: 'data',
-					waitForCompletion: true,
-				},
+				 reviewOptions: { waitForCompletion: true }},
 				(options) => {
 					if (options.method === 'POST' && options.url === '/review/file') {
 						submitOptions = options;
@@ -5835,7 +3182,7 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 				[{ data: { buffer: dummyAudio, fileName, mimeType: mime } }],
 			);
 
@@ -5860,14 +3207,13 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 					operation: 'extract',
 					inputSource: 'text',
 					text: '   ',
-					focus: longFocus,
-				},
+				 extractOptions: { focus: longFocus }},
 				() => {
 					throw new Error('Should not be called');
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 			);
 
 			expect(output).toHaveLength(1);
@@ -5892,7 +3238,7 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 			);
 
 			expect(output).toHaveLength(1);
@@ -5918,7 +3264,7 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 					}),
 					false,
 					1,
-					{ typeVersion: 1.3 },
+					{ typeVersion: 3 },
 				),
 			).rejects.toThrow('Lenz returned an empty document export.');
 		});
@@ -5934,16 +3280,14 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 					operation: 'extract',
 					inputSource: 'binary',
 					binaryPropertyName: 'data',
-					startPage: 2,
-					endPage: 6,
-				},
+				 extractOptions: { startPage: 2, endPage: 6 }},
 				(options) => {
 					extractSubmit = options;
 					return { status: 'ready', claims: [], identified_claims: [], language: 'en' };
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 				[{ data: { buffer: dummyPdf, fileName: 'paper.pdf', mimeType: 'application/pdf' } }],
 			);
 			const extractBody = (extractSubmit!.body as Buffer).toString('utf8');
@@ -5955,17 +3299,14 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 					operation: 'reviewDraft',
 					inputSource: 'binary',
 					binaryPropertyName: 'data',
-					waitForCompletion: false,
-					startPage: 3,
-					endPage: 8,
-				},
+				 reviewOptions: { waitForCompletion: false, startPage: 3, endPage: 8 }},
 				(options) => {
 					reviewSubmit = options;
 					return { review_id: 'rev_pdf_range', status: 'queued' };
 				},
 				false,
 				1,
-				{ typeVersion: 1.3 },
+				{ typeVersion: 3 },
 				[{ data: { buffer: dummyPdf, fileName: 'paper.pdf', mimeType: 'application/pdf' } }],
 			);
 			const reviewBody = (reviewSubmit!.body as Buffer).toString('utf8');
@@ -5978,13 +3319,11 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 						operation: 'reviewDraft',
 						inputSource: 'binary',
 						binaryPropertyName: 'data',
-						startPage: 1,
-						endPage: 3,
-					},
+					 reviewOptions: { startPage: 1, endPage: 3 }},
 					noCall,
 					false,
 					1,
-					{ typeVersion: 1.3 },
+					{ typeVersion: 3 },
 					[{ data: { buffer: dummyDocx, fileName: 'report.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' } }],
 				),
 			).rejects.toThrow('only supported for PDF (.pdf) files');
@@ -5995,13 +3334,11 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 						operation: 'extract',
 						inputSource: 'binary',
 						binaryPropertyName: 'data',
-						startPage: 10,
-						endPage: 3,
-					},
+					 extractOptions: { startPage: 10, endPage: 3 }},
 					noCall,
 					false,
 					1,
-					{ typeVersion: 1.3 },
+					{ typeVersion: 3 },
 					[{ data: { buffer: dummyPdf, fileName: 'paper.pdf', mimeType: 'application/pdf' } }],
 				),
 			).rejects.toThrow('Start Page (PDF) must be less than or equal to End Page (PDF)');
@@ -6010,40 +3347,9 @@ describe('Lenz node - the collapsed failure codes and a quick No Public Record r
 });
 
 describe('Cancel operations', () => {
-	it('Cancel Verification POSTs to /checks/{id}/cancel with no body or Idempotency-Key and returns the answer', async () => {
-		const { calls, output } = await runNode({ operation: 'cancelVerification', taskId: ' chk_1 ' }, () => ({
-			check_id: 'chk_1',
-			status: 'cancelled',
-		}));
-		expect(calls).toHaveLength(1);
-		expect(calls[0].method).toBe('POST');
-		expect(String(calls[0].url)).toMatch(/\/checks\/chk_1\/cancel$/);
-		expect(calls[0].body).toBeUndefined();
-		expect(JSON.stringify(calls[0].headers ?? {})).not.toMatch(/Idempotency-Key/i);
-		expect(output[0].json).toMatchObject({ check_id: 'chk_1', task_id: 'chk_1', cancelled: true, status: 'cancelled' });
-	});
-
-	it('Cancel Verification passes through a run that finished first', async () => {
-		const { output } = await runNode({ operation: 'cancelVerification', taskId: 'chk_2' }, () => ({
-			check_id: 'chk_2',
-			status: 'completed',
-			result: 'clean',
-		}));
-		expect(output[0].json).toMatchObject({ cancelled: false, status: 'completed', passed: true });
-	});
-
-	it('Cancel Verification on a review deep check names Cancel (Review resource)', async () => {
-		const ctx = createContext({ operation: 'cancelVerification', taskId: 'task_3' }, () => {
-			throw apiError(409, { code: 'use_review_cancel', detail: 'part of a review' });
-		});
-		const err = await new Lenz().execute.call(ctx.ctx).catch((e: Error) => e);
-		expect((err as Error).message).toMatch(/belongs to a review/);
-		expect((err as { description?: string }).description ?? '').toMatch(/Use Cancel \(Review resource\)/);
-	});
-
 	it.each([
 		['cancelReview', { reviewId: 'rev_1' }, /\/reviews\/rev_1\/cancel$/],
-		['cancelCitationCheck', { citecheckId: 'cc_1' }, /\/checks\/cc_1\/cancel$/],
+		['cancelCheck', { checkId: 'chk_1' }, /\/checks\/chk_1\/cancel$/],
 	])('%s POSTs to its canonical cancel path and adds passed like the Get operation', async (operation, ids, path) => {
 		const { calls, output } = await runNode({ operation, ...ids }, () => ({ status: 'cancelled' }));
 		expect(calls).toHaveLength(1);
@@ -6051,20 +3357,6 @@ describe('Cancel operations', () => {
 		expect(String(calls[0].url)).toMatch(path);
 		expect(JSON.stringify(calls[0].headers ?? {})).not.toMatch(/Idempotency-Key/i);
 		expect(output[0].json).toMatchObject({ status: 'cancelled', passed: null });
-	});
-
-	it('cancelCitationCheck falls back to POST /reviews/{id}/cancel on 404', async () => {
-		const { calls, output } = await runNode(
-			{ operation: 'cancelCitationCheck', citecheckId: 'rev_cit' },
-			(options) => {
-				if (options.url === '/checks/rev_cit/cancel') {
-					throw apiError(404, { code: 'not_found', detail: 'Check not found.' });
-				}
-				return { review_id: 'rev_cit', status: 'cancelled' };
-			},
-		);
-		expect(calls.map((c) => c.url)).toEqual(['/checks/rev_cit/cancel', '/reviews/rev_cit/cancel']);
-		expect(output[0].json).toMatchObject({ status: 'cancelled', passed: null, citecheck_id: 'rev_cit' });
 	});
 
 	it.each([
@@ -6078,110 +3370,29 @@ describe('Cancel operations', () => {
 		expect(output[0].json).toMatchObject({ status: 'completed', passed });
 	});
 
-	it.each([
-		['reviewDraft', { draft: 'x' }, { review_id: 'rev_1', status: 'queued' }],
-		['checkCitations', { citationInput: 'text', citationText: 'See [1].' }, { review_id: 'rev_cc1', status: 'queued' }],
-	])('%s stops waiting when the job is cancelled elsewhere instead of timing out', async (operation, params, accepted) => {
+	it('reviewDraft stops waiting when the job is cancelled elsewhere instead of timing out', async () => {
 		let polls = 0;
-		const { output } = await runNode({ operation, ...params }, (options) => {
-			if (options.method === 'POST') return accepted;
+		const { output } = await runNode({ operation: 'reviewDraft', draft: 'x' }, (options) => {
+			if (options.method === 'POST') return { review_id: 'rev_1', status: 'queued' };
 			polls += 1;
-			return { ...accepted, status: 'cancelled' };
+			return { review_id: 'rev_1', status: 'cancelled' };
 		});
 		expect(polls).toBe(1);
 		expect(output[0].json).toMatchObject({ status: 'cancelled', passed: null });
 	});
 
-	it('Verify at node version 1.4 stops waiting on a check cancelled elsewhere, and Get Status reports it as cancelled', async () => {
-		let polls = 0;
-		const { output } = await runNode(
-			{ operation: 'verify', claim: 'Some claim' },
-			(options) => {
-				if (options.url === '/check') return { check_id: 'chk_9', status: 'queued' };
-				polls += 1;
-				return { check_id: 'chk_9', status: 'cancelled' };
-			},
-			false,
-			1,
-			{ typeVersion: 1.4 },
-		);
-		expect(polls).toBe(1);
-		expect(output[0].json).toMatchObject({ status: 'cancelled', passed: null, task_id: 'chk_9', check_id: 'chk_9' });
-
-		const status = await runNode(
-			{ operation: 'verifyStatus', taskId: 'chk_9' },
-			() => ({ check_id: 'chk_9', status: 'cancelled' }),
-			false,
-			1,
-			{ typeVersion: 1.4 },
-		);
-		expect(status.output[0].json).toMatchObject({
-			status: 'cancelled',
-			passed: null,
-			failure_class: 'cancelled',
-			failure_reason: 'cancelled',
-			retryable: false,
+	it('Cancel Check on a review check names Cancel (Review resource)', async () => {
+		const ctx = createContext({ operation: 'cancelCheck', checkId: 'chk_3' }, () => {
+			throw apiError(409, { code: 'use_review_cancel', detail: 'part of a review' });
 		});
-		expect(String((status.output[0].json as IDataObject).message)).toMatch(/not charged/);
-	});
-
-	it.each([1, 1.1, 1.2, 1.3])(
-		'Verify and Get Status at node version %s report a cancelled check as failed with class cancelled',
-		async (typeVersion) => {
-			const expected = {
-				status: 'failed',
-				passed: null,
-				task_id: 'chk_9',
-				check_id: 'chk_9',
-				failure_reason: 'cancelled',
-				failure_class: 'cancelled',
-				retryable: false,
-				message: 'Verification failed: The check was cancelled.',
-				not_a_claim: false,
-			};
-			const verify = await runNode(
-				{ operation: 'verify', claim: 'Some claim' },
-				(options) => (options.url === '/check' ? { check_id: 'chk_9', status: 'queued' } : { check_id: 'chk_9', status: 'cancelled' }),
-				false,
-				1,
-				{ typeVersion },
-			);
-			expect(verify.output[0].json).toEqual(expected);
-			const status = await runNode({ operation: 'verifyStatus', taskId: 'chk_9' }, () => ({ check_id: 'chk_9', status: 'cancelled' }), false, 1, {
-				typeVersion,
-			});
-			expect(status.output[0].json).toEqual(expected);
-		},
-	);
-
-	it.each([
-		[1.4, { status: 'cancelled', failure_class: 'cancelled', retryable: false }],
-		[1.3, { status: 'failed', failure_class: 'cancelled', retryable: false }],
-	])('a cancelled task at node version %s keeps its cancel fields when the API sends nulls', async (typeVersion, expected) => {
-		const failure = { code: 'cancelled', failure_class: null, retryable: null, detail: null };
-		const { output } = await runNode({ operation: 'verifyStatus', taskId: 't' }, () => ({ status: 'cancelled', failure }), false, 1, {
-			typeVersion,
-		});
-		expect(output[0].json).toMatchObject({ ...expected, failure_reason: 'cancelled' });
-		expect(String(output[0].json.message)).not.toMatch(/null/);
-		expect(String(output[0].json.message)).toMatch(/cancelled/);
-	});
-
-	it('a cancelled task keeps the failure details the API sends', async () => {
-		const failure = { code: 'cancelled', failure_class: 'cancelled', retryable: false, detail: 'Cancelled with its review.' };
-		const v14 = await runNode({ operation: 'verifyStatus', taskId: 't' }, () => ({ status: 'cancelled', failure }), false, 1, {
-			typeVersion: 1.4,
-		});
-		expect(v14.output[0].json).toMatchObject({ status: 'cancelled', message: 'Cancelled with its review.' });
-		const v13 = await runNode({ operation: 'verifyStatus', taskId: 't' }, () => ({ status: 'cancelled', failure }), false, 1, {
-			typeVersion: 1.3,
-		});
-		expect(v13.output[0].json).toMatchObject({ status: 'failed', message: 'Verification failed: Cancelled with its review.' });
+		const err = await new Lenz().execute.call(ctx.ctx).catch((e: Error) => e);
+		expect((err as Error).message).toMatch(/belongs to a review/);
+		expect((err as { description?: string }).description ?? '').toMatch(/Use Cancel \(Review resource\)/);
 	});
 
 	it('puts the use_review_cancel guidance on the continueOnFail error item', async () => {
 		const { output } = await runNode(
-			{ operation: 'cancelVerification', taskId: 'task_3' },
+			{ operation: 'cancelCheck', checkId: 'chk_3' },
 			() => {
 				throw apiError(409, { code: 'use_review_cancel', detail: 'part of a review' });
 			},
@@ -6195,7 +3406,7 @@ describe('Cancel operations', () => {
 
 	it('names the review to cancel when the use_review_cancel 409 carries its ID', async () => {
 		const { output } = await runNode(
-			{ operation: 'cancelVerification', taskId: 'task_3' },
+			{ operation: 'cancelCheck', checkId: 'chk_3' },
 			() => {
 				throw apiError(409, { code: 'use_review_cancel', detail: 'part of a review', review_id: 'rev_7' });
 			},
@@ -6207,9 +3418,8 @@ describe('Cancel operations', () => {
 	});
 
 	it.each([
-		['cancelVerification', { taskId: '  ' }],
 		['cancelReview', { reviewId: '' }],
-		['cancelCitationCheck', { citecheckId: '' }],
+		['cancelCheck', { checkId: '  ' }],
 	])('%s skips an empty ID without calling Lenz', async (operation, ids) => {
 		const { calls, output } = await runNode({ operation, ...ids }, noCall);
 		expect(calls).toHaveLength(0);
@@ -6243,7 +3453,7 @@ describe('Lenz node - canonical check, certificate, and review verifiers capabil
 			},
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(calls).toHaveLength(2);
 		expect(calls[0].url).toBe('/checks');
@@ -6279,7 +3489,7 @@ describe('Lenz node - canonical check, certificate, and review verifiers capabil
 			},
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(calls).toHaveLength(2);
 		expect(calls[0].url).toBe('/certificates');
@@ -6290,146 +3500,44 @@ describe('Lenz node - canonical check, certificate, and review verifiers capabil
 
 	it('reviewDraft validates verifiers on v2 and omits verifiers when empty', async () => {
 		const omitRun = await runNode(
-			{ operation: 'reviewDraft', draft: 'Draft.', waitForCompletion: false, reviewOptions: { verifiers: [] } },
+			{ operation: 'reviewDraft', draft: 'Draft.', reviewOptions: { verifiers: [] , waitForCompletion: false} },
 			() => ({ review_id: 'rev_all', status: 'queued' }),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(omitRun.calls[0].body).not.toHaveProperty('verifiers');
 
 		const csvRun = await runNode(
-			{ operation: 'reviewDraft', draft: 'Draft.', waitForCompletion: false, reviewOptions: { verifiers: 'logic, fact, logic' } },
+			{ operation: 'reviewDraft', draft: 'Draft.', reviewOptions: { verifiers: 'logic, fact, logic' , waitForCompletion: false} },
 			() => ({ review_id: 'rev_csv', status: 'queued' }),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect((csvRun.calls[0].body as IDataObject).verifiers).toEqual(['fact', 'logic']);
 
 		await expect(
 			runNode(
-				{ operation: 'reviewDraft', draft: 'Draft.', waitForCompletion: false, reviewOptions: { verifiers: ['bogus'] } },
+				{ operation: 'reviewDraft', draft: 'Draft.', reviewOptions: { verifiers: ['bogus'] , waitForCompletion: false} },
 				noCall,
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 			),
 		).rejects.toThrow(/Invalid Verifiers value/);
 
 		await expect(
 			runNode(
-				{ operation: 'reviewDraft', draft: 'Draft.', waitForCompletion: false, reviewOptions: { verifiers: 123 } },
+				{ operation: 'reviewDraft', draft: 'Draft.', reviewOptions: { verifiers: 123 , waitForCompletion: false} },
 				noCall,
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 			),
 		).rejects.toThrow(/Verifiers must be a list/);
 	});
 
-	it('getCitationCheck and cancelCitationCheck derive legacy citation keys and propagate non-404 fallback errors', async () => {
-		const richCheck = await runNode(
-			{ operation: 'getCitationCheck', citecheckId: 'chk_rich' },
-			() => ({
-				check_id: 'chk_rich',
-				verifier: 'citation',
-				status: 'completed',
-				result: 'issues_found',
-				stats: { completed: 2, failed: 0, unchecked: 1 },
-				warnings: [{ code: 'limit_exceeded', verifier: 'citation' }],
-				unchecked: [{ verifier: 'citation', index: 2, statement: 'Extra', citation: 'https://x.example' }],
-				findings: [
-					{
-						index: 0,
-						verifier: 'citation',
-						status: 'completed',
-						triage: 'ok',
-						statement: 'A',
-						verdict: 'Supported',
-						rationale: 'Page supports A.',
-						citation: { reference: 'Ref A', cited_url: 'https://a.example', page_title: 'Page A' },
-					},
-					{
-						index: 1,
-						verifier: 'citation',
-						status: 'completed',
-						triage: 'fix',
-						statement: 'B',
-						verdict: 'Contradicted',
-						rationale: 'Page contradicts B.',
-						citation: { reference: 'Ref B', cited_url: 'https://b.example', reason: 'contradicted' },
-					},
-				],
-			}),
-		);
-		expect(richCheck.output[0].json).toMatchObject({
-			passed: false,
-			citecheck_id: 'chk_rich',
-			outcome: 'issues_found',
-			summary: {
-				citations_found: 3,
-				citations_selected: 2,
-				citation_limit_exceeded: true,
-				citation_limit_reached: true,
-				citation_checks: { checked: 2, unchecked: 1, failed: 0 },
-				citation_issues: 1,
-			},
-		});
-		const legacyCitations = richCheck.output[0].json.citations as IDataObject[];
-		const legacyIssues = richCheck.output[0].json.citation_issues as IDataObject[];
-		expect(legacyCitations).toHaveLength(2);
-		expect((legacyCitations[0].check as IDataObject).rationale).toBe('Page supports A.');
-		expect(legacyCitations[0].cited_url).toBe('https://a.example');
-		expect(legacyIssues).toHaveLength(1);
-		expect(legacyIssues[0].citation_index).toBe(1);
-		expect((legacyIssues[0].check as IDataObject).rationale).toBe('Page contradicts B.');
-
-		// When /checks/{id} returns 404 and /reviews/{id} fails with 503, preserve the 503 (not the 404)
-		const fallback503Get = await runNode(
-			{ operation: 'getCitationCheck', citecheckId: 'rev_busy' },
-			(opts) => {
-				if (opts.url === '/checks/rev_busy') throw apiError(404, { code: 'not_found', detail: 'Not found' });
-				throw apiError(503, { code: 'capacity', detail: 'Busy', retry_after: 45 });
-			},
-			true,
-		);
-		expect(fallback503Get.output[0].json).toMatchObject({ status_code: 503, code: 'capacity', retry_after: 45 });
-
-		const fallback429Cancel = await runNode(
-			{ operation: 'cancelCitationCheck', citecheckId: 'rev_rate' },
-			(opts) => {
-				if (opts.url === '/checks/rev_rate/cancel') throw apiError(404, { code: 'not_found', detail: 'Not found' });
-				throw apiError(429, { code: 'rate_limited', detail: 'Slow down', retry_after: 30 });
-			},
-			true,
-		);
-		expect(fallback429Cancel.output[0].json).toMatchObject({ status_code: 429, code: 'rate_limited', retry_after: 30 });
-
-		await expect(
-			runNode({ operation: 'getCitationCheck', citecheckId: 'chk_500' }, () => {
-				throw apiError(500, { detail: 'Server error' });
-			}),
-		).rejects.toThrow(NodeApiError);
-
-		await expect(
-			runNode({ operation: 'getCitationCheck', citecheckId: 'missing' }, () => {
-				throw apiError(404, { code: 'not_found', detail: 'Not found' });
-			}),
-		).rejects.toThrow(NodeApiError);
-
-		await expect(
-			runNode({ operation: 'cancelCitationCheck', citecheckId: 'chk_500' }, () => {
-				throw apiError(500, { detail: 'Server error' });
-			}),
-		).rejects.toThrow(NodeApiError);
-
-		await expect(
-			runNode({ operation: 'cancelCitationCheck', citecheckId: 'missing' }, () => {
-				throw apiError(404, { code: 'not_found', detail: 'Not found' });
-			}),
-		).rejects.toThrow(NodeApiError);
-	});
 });
 
 // The codex tells n8n which node version it describes. Nothing else ties the
@@ -6438,9 +3546,9 @@ describe('Lenz node - codex file', () => {
 	// eslint-disable-next-line @typescript-eslint/no-require-imports
 	const codex = require('../Lenz.node.json') as { node: string; nodeVersion: string; categories: string[] };
 
-	it('names the highest node version and the package node type', () => {
-		const versions = new Lenz().description.version as number[];
-		expect(codex.nodeVersion).toBe(String(Math.max(...versions)));
+	it('names the node version and the package node type', () => {
+		const version = new Lenz().description.version as number;
+		expect(codex.nodeVersion).toBe(`${version}.0`);
 		expect(codex.node).toBe(`${packageJson.name}.${new Lenz().description.name}`);
 	});
 
@@ -6560,12 +3668,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				items: {
 					item: [{ statement: 'The Eiffel Tower is 330 metres tall.', context: 'Paris landmarks' }],
 				},
-				context: 'Shared disambiguation',
-				excludeSources: 'acme.com, https://example.com/self\n10.1038/nature12373',
-				suggestRewrite: true,
-				language: 'en',
-				visibility: 'private',
-				waitForCompletion: true,
+				checkOptions: { context: 'Shared disambiguation', excludeSources: 'acme.com\nhttps://example.com/self\n10.1038/nature12373', suggestRewrite: true, language: 'en', visibility: 'private', waitForCompletion: true },
 			},
 			(opts) => {
 				if (opts.method === 'POST' && opts.url === '/check') {
@@ -6598,7 +3701,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			},
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 
 		expect(calls).toHaveLength(3);
@@ -6629,7 +3732,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			() => ({ check_id: 'chk_456', status: 'completed', result: 'issues_found', findings: [] }),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(getRun.calls[0].method).toBe('GET');
 		expect(getRun.calls[0].url).toBe('/checks/chk_456');
@@ -6640,37 +3743,23 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			() => ({ check_id: 'chk_456', status: 'cancelled', result: null, findings: [] }),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(cancelRun.calls[0].method).toBe('POST');
 		expect(cancelRun.calls[0].url).toBe('/checks/chk_456/cancel');
 		expect(cancelRun.output[0].json.passed).toBeNull();
 	});
 
-	it('shows streamlined resources at @version 2 while keeping legacy resources at @version 1.4', () => {
+	it('exposes only the five canonical resources', () => {
 		const props = new Lenz().description.properties;
-		const v2Resources = props.find(
-			(p) =>
-				p.name === 'resource' &&
-				JSON.stringify(p.displayOptions?.show?.['@version']).includes('"gte":2'),
-		);
-		const v14Resources = props.find(
-			(p) =>
-				p.name === 'resource' &&
-				JSON.stringify(p.displayOptions?.show?.['@version']).includes('"lt":2'),
-		);
-		expect((v2Resources?.options as Array<{ value: string }>).map((o) => o.value)).toEqual([
+		const resourceProps = props.filter((p) => p.name === 'resource');
+		expect(resourceProps).toHaveLength(1);
+		expect((resourceProps[0].options as Array<{ value: string }>).map((o) => o.value)).toEqual([
 			'account',
 			'certificate',
 			'check',
 			'extract',
 			'review',
-		]);
-		expect((v14Resources?.options as Array<{ value: string }>).map((o) => o.value)).toEqual([
-			'account',
-			'claim',
-			'review',
-			'verification',
 		]);
 	});
 
@@ -6680,17 +3769,17 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				operation: 'check',
 				verifier: 'math',
 				items: { item: [{ statement: '10% of 200 is 20.' }] },
-				waitForCompletion: false,
-			},
+			 checkOptions: { waitForCompletion: false }},
 			() => ({ check_id: 'chk_mw', status: 'queued' }),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(noWait.calls[0].body).toEqual({
 			verifier: 'math',
 			items: [{ statement: '10% of 200 is 20.' }],
 			wait: false,
+			visibility: 'private',
 		});
 		expect(noWait.output[0].json).toMatchObject({
 			status: 'queued',
@@ -6703,8 +3792,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				operation: 'check',
 				verifier: 'citation',
 				items: { item: [{ statement: 'According to [1].', url: 'https://example.com/1' }] },
-				waitForCompletion: true,
-				citationOptions: { maxWaitSeconds: 10 },
+				checkOptions: { maxWaitSeconds: 10 , waitForCompletion: true},
 			},
 			(opts) => {
 				if (opts.method === 'POST' && opts.url === '/check') {
@@ -6722,7 +3810,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			},
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(attempts).toBe(2);
 		expect(inFlightAndTimeout.output[0].json).toMatchObject({
@@ -6746,7 +3834,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				noCall,
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 			),
 		).rejects.toThrow(/at most 20 items/);
 
@@ -6756,12 +3844,11 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 					operation: 'check',
 					verifier: 'fact',
 					items: { item: [{ statement: 'Stmt 1' }] },
-					excludeSources: Array.from({ length: 21 }, (_, i) => `ex${i}.com`).join(', '),
-				},
+				 checkOptions: { excludeSources: Array.from({ length: 21 }, (_, i) => `ex${i}.com`).join(', ') }},
 				noCall,
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 			),
 		).rejects.toThrow(/at most 20 entries/);
 	});
@@ -6771,40 +3858,38 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			{
 				operation: 'check',
 				verifier: 'fact',
-				reviewId: '  rev_abc123  ',
 				items: { item: [{ statement: 'Claim A', review_index: '3' }, { review_index: '7' }] },
-				waitForCompletion: false,
-			},
+			 checkOptions: { reviewId: '  rev_abc123  ', waitForCompletion: false }},
 			() => ({ check_id: 'chk_rev_fact', status: 'queued' }),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(factLinked.calls[0].body).toEqual({
 			verifier: 'fact',
 			review_id: 'rev_abc123',
 			items: [{ statement: 'Claim A', review_index: 3 }, { review_index: 7 }],
 			wait: false,
+			visibility: 'private',
 		});
 
 		const citLinked = await runNode(
 			{
 				operation: 'check',
 				verifier: 'citation',
-				reviewId: 'rev_abc123',
 				items: { item: [{ review_index: '0' }, { review_index: '2' }] },
-				waitForCompletion: false,
-			},
+			 checkOptions: { reviewId: 'rev_abc123', waitForCompletion: false }},
 			() => ({ check_id: 'chk_rev_cit', status: 'queued' }),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(citLinked.calls[0].body).toEqual({
 			verifier: 'citation',
 			review_id: 'rev_abc123',
 			items: [{ review_index: 0 }, { review_index: 2 }],
 			wait: false,
+			visibility: 'private',
 		});
 		expect(citLinked.calls[0].body).not.toHaveProperty('citation_indexes');
 
@@ -6818,7 +3903,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				noCall,
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 			),
 		).rejects.toThrow(/Review Index requires a Review ID/);
 
@@ -6827,13 +3912,12 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				{
 					operation: 'check',
 					verifier: 'fact',
-					reviewId: 'rev_abc123',
 					items: { item: [{ statement: 'Claim A', review_index: '-2' }] },
-				},
+				 checkOptions: { reviewId: 'rev_abc123' }},
 				noCall,
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 			),
 		).rejects.toThrow(/Review Index must be a non-negative whole number/);
 	});
@@ -6865,7 +3949,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(output[0].json.unchecked).toEqual([
 			{
@@ -6891,8 +3975,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				operation: 'extract',
 				inputSource: 'text',
 				text: '   Revenue grew 12%.',
-				locate: true,
-			},
+			 extractOptions: { locate: true }},
 			() => ({
 				status: 'ok',
 				statements: [
@@ -6904,7 +3987,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(output[0].json.statement).toBe('Revenue grew 12%.');
 		expect(output[0].json.claim).toBe('Revenue grew 12%.');
@@ -6928,15 +4011,15 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			{
 				operation: 'reviewDraft',
 				draft: '  The Eiffel Tower is 330 metres tall.  ',
-				waitForCompletion: false,
-			},
+			 reviewOptions: { waitForCompletion: false }},
 			() => ({ review_id: 'rev_v2_default', status: 'queued' }),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(defaultRun.calls[0].body).toEqual({
 			text: 'The Eiffel Tower is 330 metres tall.',
+			visibility: 'private',
 			max_checks: 30,
 		});
 		expect(defaultRun.calls[0].body).not.toHaveProperty('escalate');
@@ -6945,16 +4028,16 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			{
 				operation: 'reviewDraft',
 				draft: 'A custom budget draft.',
-				waitForCompletion: false,
-				reviewOptions: { maxChecks: 50, suggestEdits: true },
+				reviewOptions: { maxChecks: 50, suggestEdits: true , waitForCompletion: false},
 			},
 			() => ({ review_id: 'rev_v2_custom', status: 'queued' }),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(customRun.calls[0].body).toEqual({
 			text: 'A custom budget draft.',
+			visibility: 'private',
 			max_checks: 50,
 			suggest_edits: true,
 		});
@@ -6963,16 +4046,16 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			{
 				operation: 'reviewDraft',
 				draft: 'Zero budget draft.',
-				waitForCompletion: false,
-				reviewOptions: { maxChecks: 0 },
+				reviewOptions: { maxChecks: 0 , waitForCompletion: false},
 			},
 			() => ({ review_id: 'rev_v2_zero', status: 'queued' }),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(zeroRun.calls[0].body).toEqual({
 			text: 'Zero budget draft.',
+			visibility: 'private',
 			max_checks: 0,
 		});
 
@@ -6987,7 +4070,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 					noCall,
 					false,
 					1,
-					{ typeVersion: 2 },
+					{ typeVersion: 3 },
 				),
 			).rejects.toThrow(/Max Checks must be a whole number from 0 to 100/);
 		}
@@ -7002,8 +4085,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				operation: 'reviewDraft',
 				inputSource: 'binary',
 				binaryPropertyName: 'file',
-				waitForCompletion: false,
-				reviewOptions: { maxChecks: 40, suggestEdits: true },
+				reviewOptions: { maxChecks: 40, suggestEdits: true , waitForCompletion: false},
 			},
 			(options) => {
 				capturedOptions = options;
@@ -7011,7 +4093,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			},
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 			[
 				{
 					file: {
@@ -7043,7 +4125,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			() => ({ ...usageBody }),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(v2Usage.output[0].json).not.toHaveProperty('ask');
 		expect(v2Usage.output[0].json.verify).toMatchObject({
@@ -7056,16 +4138,6 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			quota_remaining: 900,
 			remaining: 900,
 		});
-
-		const v14Usage = await runNode(
-			{ operation: 'usage' },
-			() => ({ ...usageBody }),
-			false,
-			1,
-			{ typeVersion: 1.4 },
-		);
-		expect(v14Usage.output[0].json).toHaveProperty('ask');
-		expect((v14Usage.output[0].json.verify as IDataObject).remaining).toBe(900);
 	});
 
 	it('quota 402 error wording on @version 2 uses "check"/"checks" while preserving wire keys', async () => {
@@ -7087,7 +4159,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			},
 			true,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(errOut[0].json).toMatchObject({
 			status_code: 402,
@@ -7114,7 +4186,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			},
 			true,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(pluralOut[0].json.error_description).toContain('This call costs 5 checks and you have 2 left.');
 	});
@@ -7254,7 +4326,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 		sleepMock.mockClear();
 		let pollCount = 0;
 		const draftRun = await runNode(
-			{ operation: 'reviewDraft', draft: 'Draft text with facts.', waitForCompletion: true },
+			{ operation: 'reviewDraft', draft: 'Draft text with facts.', reviewOptions: { waitForCompletion: true }},
 			(opts) => {
 				if (opts.method === 'POST' && opts.url === '/review') {
 					return { review_id: 'rev_psw_1', status: 'queued' };
@@ -7296,7 +4368,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			},
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 
 		expect(sleepMock.mock.calls[0][0]).toBe(7000);
@@ -7323,7 +4395,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(getRunning.output[0].json).toMatchObject({
 			passed: null,
@@ -7358,7 +4430,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(listed.output.map((item) => item.json)).toEqual([
 			{
@@ -7416,8 +4488,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				operation: 'check',
 				verifier: 'fact',
 				items: { item: [{ statement: 'The Eiffel Tower is 330 metres tall.' }] },
-				waitForCompletion: true,
-			},
+			 checkOptions: { waitForCompletion: true }},
 			(opts) => {
 				if (opts.method === 'POST' && opts.url === '/check') {
 					return { check_id: 'chk_psw_1', status: 'queued' };
@@ -7458,7 +4529,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			},
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(polledCheck.output[0].json).toMatchObject({
 			passed: true,
@@ -7473,8 +4544,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				operation: 'check',
 				verifier: 'math',
 				items: { item: [{ statement: '2 + 2 = 4' }] },
-				waitForCompletion: false,
-			},
+			 checkOptions: { waitForCompletion: false }},
 			() => ({
 				check_id: 'chk_psw_sync',
 				verifier: 'math',
@@ -7487,7 +4557,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(syncCheck.output[0].json).toMatchObject({
 			passed: true,
@@ -7511,7 +4581,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(fetchedCheck.output[0].json).toMatchObject({
 			passed: null,
@@ -7535,7 +4605,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(cancelledCheck.output[0].json).toMatchObject({
 			passed: null,
@@ -7607,7 +4677,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				}),
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 			);
 			expect(res.output[0].json).toMatchObject({
 				passed: expectedPassed,
@@ -7631,7 +4701,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(okOnly.output[0].json.passed).toBe(true);
 
@@ -7648,7 +4718,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(reviewOnly.output[0].json.passed).toBe(false);
 
@@ -7669,7 +4739,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(listed.output[0].json).toMatchObject({
 			passed: false,
@@ -7682,7 +4752,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 
 	it('getReview sends repeated triage query params and rejects invalid or conflicting filter combinations', async () => {
 		const multi = await runNode(
-			{ operation: 'getReview', reviewId: 'rev_triage_1', triage: ['fix', 'review', 'fix'] },
+			{ operation: 'getReview', reviewId: 'rev_triage_1', getReviewOptions: { triage: ['fix', 'review', 'fix'] }},
 			() => ({
 				review_id: 'rev_triage_1',
 				status: 'completed',
@@ -7692,14 +4762,14 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(multi.calls[0].url).toBe('/reviews/rev_triage_1');
 		expect(multi.calls[0].qs).toEqual({ triage: ['fix', 'review'] });
 		expect(multi.calls[0].arrayFormat).toBe('repeat');
 
 		const singleExpr = await runNode(
-			{ operation: 'getReview', reviewId: 'rev_triage_2', triage: 'ok' },
+			{ operation: 'getReview', reviewId: 'rev_triage_2', getReviewOptions: { triage: 'ok' }},
 			() => ({
 				review_id: 'rev_triage_2',
 				status: 'completed',
@@ -7709,28 +4779,28 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(singleExpr.calls[0].qs).toEqual({ triage: ['ok'] });
 		expect(singleExpr.calls[0].arrayFormat).toBe('repeat');
 
 		await expect(
 			runNode(
-				{ operation: 'getReview', reviewId: 'rev_triage_3', issuesOnly: true, triage: ['fix'] },
+				{ operation: 'getReview', reviewId: 'rev_triage_3', getReviewOptions: { issuesOnly: true, triage: ['fix'] }},
 				() => ({}),
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 			),
 		).rejects.toThrow(/Cannot combine Issues Only with Triage Filter/);
 
 		await expect(
 			runNode(
-				{ operation: 'getReview', reviewId: 'rev_triage_4', triage: ['fix', 'bogus'] },
+				{ operation: 'getReview', reviewId: 'rev_triage_4', getReviewOptions: { triage: ['fix', 'bogus'] }},
 				() => ({}),
 				false,
 				1,
-				{ typeVersion: 2 },
+				{ typeVersion: 3 },
 			),
 		).rejects.toThrow(/Invalid Triage Filter value\(s\): bogus/);
 	});
@@ -7794,7 +4864,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect(reviewOut.output[0].json).toMatchObject({
 			passed: false,
@@ -7840,7 +4910,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		expect((linkedCheck.output[0].json.findings as Finding[])[0].review_index).toBe(4);
 		expect(linkedCheck.output[0].json.passed).toBe(true);
@@ -7856,10 +4926,144 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 2 },
+			{ typeVersion: 3 },
 		);
 		const returnedStandalone = (standaloneCheck.output[0].json.findings as Finding[])[0];
 		expect(returnedStandalone).not.toHaveProperty('review_index');
 		expect(standaloneCheck.output[0].json.passed).toBe(true);
+	});
+});
+
+describe('Lenz node - v3 upgrade guard, option validation, and real n8n parameter resolution', () => {
+	it.each([1, 1.4, 2])('rejects saved node version %s before making any HTTP call', async (typeVersion) => {
+		const ctx = createContext(
+			{ operation: 'reviewDraft', draft: 'Draft text.' },
+			noCall,
+			false,
+			1,
+			{ typeVersion },
+		);
+		await expect(new Lenz().execute.call(ctx.ctx)).rejects.toThrow(/no longer supported in node version 3/);
+		expect(ctx.httpMock).not.toHaveBeenCalled();
+	});
+
+	it('rejects non-text focus and webhookUrl expressions instead of coercing them to [object Object]', async () => {
+		const focusCtx = createContext(
+			{ operation: 'extract', text: 'Revenue grew 12%.', extractOptions: { focus: { topic: 'revenue' } } },
+			noCall,
+		);
+		await expect(new Lenz().execute.call(focusCtx.ctx)).rejects.toThrow(/"focus" must be text or a number/);
+		expect(focusCtx.httpMock).not.toHaveBeenCalled();
+
+		const reviewHookCtx = createContext(
+			{
+				operation: 'reviewDraft',
+				draft: 'Revenue grew 12%.',
+				reviewOptions: { waitForCompletion: false, webhookUrl: { url: 'https://hooks.example' } },
+			},
+			noCall,
+		);
+		await expect(new Lenz().execute.call(reviewHookCtx.ctx)).rejects.toThrow(/"webhookUrl" must be text or a number/);
+		expect(reviewHookCtx.httpMock).not.toHaveBeenCalled();
+
+		const checkHookCtx = createContext(
+			{
+				operation: 'check',
+				verifier: 'fact',
+				items: { item: [{ statement: 'Water boils at 100C.' }] },
+				checkOptions: { waitForCompletion: false, webhookUrl: ['https://hooks.example'] },
+			},
+			noCall,
+		);
+		await expect(new Lenz().execute.call(checkHookCtx.ctx)).rejects.toThrow(/"webhookUrl" must be text or a number/);
+		expect(checkHookCtx.httpMock).not.toHaveBeenCalled();
+	});
+
+	it('check preserves URLs containing commas in checkOptions.excludeSources and forwards visibility: unlisted', async () => {
+		const { calls } = await runNode(
+			{
+				operation: 'check',
+				verifier: 'fact',
+				items: { item: [{ statement: 'Paris, Texas is in Lamar County.' }] },
+				checkOptions: {
+					waitForCompletion: false,
+					visibility: 'unlisted',
+					excludeSources: 'https://en.wikipedia.org/wiki/Paris,_Texas, example.com',
+				},
+			},
+			() => ({ check_id: 'chk_comma', status: 'queued' }),
+		);
+		expect(calls[0].body).toMatchObject({
+			visibility: 'unlisted',
+			exclude_sources: ['https://en.wikipedia.org/wiki/Paris,_Texas', 'example.com'],
+		});
+	});
+
+	it('hydrates v3 nested collections cleanly through n8n NodeHelpers.getNodeParameters', () => {
+		const desc = new Lenz().description;
+		const props = desc.properties;
+
+		const checkFact = NodeHelpers.getNodeParameters(
+			props,
+			{
+				resource: 'check',
+				operation: 'check',
+				verifier: 'fact',
+				checkOptions: {
+					context: 'Disambiguation',
+					excludeSources: 'example.com',
+					waitForCompletion: false,
+					visibility: 'unlisted',
+				},
+			},
+			true,
+			false,
+			{ typeVersion: 3 } as never,
+			desc,
+		);
+		expect(checkFact?.checkOptions).toEqual({
+			context: 'Disambiguation',
+			excludeSources: 'example.com',
+			waitForCompletion: false,
+			visibility: 'unlisted',
+		});
+
+		const checkCitation = NodeHelpers.getNodeParameters(
+			props,
+			{
+				resource: 'check',
+				operation: 'check',
+				verifier: 'citation',
+				checkOptions: {
+					context: 'Should be hidden on citation',
+					excludeSources: 'should-be-hidden.com',
+					waitForCompletion: false,
+				},
+			},
+			true,
+			false,
+			{ typeVersion: 3 } as never,
+			desc,
+		);
+		expect(checkCitation?.checkOptions).toEqual({ waitForCompletion: false });
+
+		const extractBinary = NodeHelpers.getNodeParameters(
+			props,
+			{
+				resource: 'extract',
+				operation: 'extract',
+				inputSource: 'binary',
+				extractOptions: {
+					context: 'Should be hidden on binary',
+					startPage: 2,
+					endPage: 5,
+				},
+			},
+			true,
+			false,
+			{ typeVersion: 3 } as never,
+			desc,
+		);
+		expect(extractBinary?.extractOptions).toEqual({ startPage: 2, endPage: 5 });
 	});
 });

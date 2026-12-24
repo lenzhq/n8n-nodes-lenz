@@ -1,6 +1,6 @@
 # Build me a Lenz verification workflow for n8n
 
-You are building an **n8n workflow** that uses the Lenz node (`typeVersion: 2`) to check the facts, figures, and citations in text or documents. I will describe what I want checked. You produce a workflow JSON that I paste directly onto my n8n canvas.
+You are building an **n8n workflow** that uses the Lenz node (`typeVersion: 3`) to check the facts, figures, and citations in text or documents. I will describe what I want checked. You produce a workflow JSON that I paste directly onto my n8n canvas.
 
 Lenz checks the facts, figures, and citations in your work so you can sign off or publish with confidence. It verifies factual statements against primary and authoritative sources or supplied reference documents, checks that cited references exist and support what's written, and checks internal math and logical consistency — returning structured `findings[]`, `rationale`, `Sources`, and a ready-to-branch `passed` boolean.
 
@@ -19,8 +19,8 @@ If what I asked for is ambiguous in a way that changes the workflow's shape — 
 
 Pick the resource and operation that match the shape of the input:
 
-- **`resource: "review"`, `operation: "reviewDraft"` — whole-document default.** Checks a whole draft in one call across up to five verifiers: `fact`, `citation`, `math`, `visual` (on `.pdf` and `.docx` uploads), and `logic` (narrow optionally via `reviewOptions.verifiers`). Accepts plain text up to **150,000 characters** (`draft`), a single public `http(s)` URL (web page, Google Doc, PDF, YouTube video, image, or audio recording, read up to **50,000 characters**), or a binary file (`inputSource: "binary"` with `binaryPropertyName`, `.docx`, `.pdf` up to 300 pages with optional `startPage` / `endPage`, image, or audio up to 10 MB; login-gated pages on Facebook, Instagram, Threads, and LinkedIn cannot be read). `reviewOptions.maxChecks` (`0` to `100`, default `30`) caps total checks across the draft, most check-worthy statements first; any remaining statements and citations come back in `unchecked[]`. Set `reviewOptions.suggestEdits: true` (`0` extra checks) when character-offset inline edits (`suggestion.edits`) are wanted alongside `suggestion.rewrite`.
-- **`resource: "extract"`, `operation: "extract"` — pull statements out without checking them.** Extracts atomic, self-contained statements (`statements[]`: `[{ statement, positions }]`) from text, a public URL (up to 50,000 characters), or a binary upload. Standalone `extract` costs **1 check** per uncached call returning at least one statement (**0 checks** when no statements are found or on a cache hit), capped at **1,000 calls per account per day** (resets `00:00 UTC`). Use `extract` before `check` only when something happens **between** extraction and checking: narrowing with `focus` (up to 300 characters, `0` extra checks), filtering or deduplicating in code, asking a person which statements to verify, or routing different statements to different verifiers. When the whole document is being checked directly, use `reviewDraft` instead (extraction inside `reviewDraft` has no separate extraction fee).
+- **`resource: "review"`, `operation: "reviewDraft"` — whole-document default.** Checks a whole draft in one call across up to five verifiers: `fact`, `citation`, `math`, `visual` (on `.pdf` and `.docx` uploads), and `logic` (narrow optionally via `reviewOptions.verifiers`). Accepts plain text up to **150,000 characters** (`draft`), a single public `http(s)` URL (web page, Google Doc, PDF, YouTube video, image, or audio recording, read up to **50,000 characters**), or a binary file (`inputSource: "binary"` with `binaryPropertyName`, `.docx`, `.pdf` up to 300 pages with optional `reviewOptions.startPage` / `reviewOptions.endPage`, image, or audio up to 10 MB; login-gated pages on Facebook, Instagram, Threads, and LinkedIn cannot be read). `reviewOptions.maxChecks` (`0` to `100`, default `30`) caps total checks across the draft, most check-worthy statements first; any remaining statements and citations come back in `unchecked[]`. Set `reviewOptions.suggestEdits: true` (`0` extra checks) when character-offset inline edits (`suggestion.edits`) are wanted alongside `suggestion.rewrite`.
+- **`resource: "extract"`, `operation: "extract"` — pull statements out without checking them.** Extracts atomic, self-contained statements (`statements[]`: `[{ statement, positions }]`) from text, a public URL (up to 50,000 characters), or a binary upload. Standalone `extract` costs **1 check** per uncached call returning at least one statement (**0 checks** when no statements are found or on a cache hit), capped at **1,000 calls per account per day** (resets `00:00 UTC`). Use `extract` before `check` only when something happens **between** extraction and checking: narrowing with `extractOptions.focus` (up to 300 characters, `0` extra checks), filtering or deduplicating in code, asking a person which statements to verify, or routing different statements to different verifiers. When the whole document is being checked directly, use `reviewDraft` instead (extraction inside `reviewDraft` has no separate extraction fee).
 - **`resource: "check"`, `operation: "check"` — run one verifier on 1 to 20 statements.** Runs `verifier` (`"fact"`, `"citation"`, `"math"`, or `"logic"`) on up to `20` items and returns `findings[]` plus top-level `passed` (also supports `getCheck`, `listChecks`, `cancelCheck`, and `deleteCheck`):
   - `verifier: "fact"` — adaptive multi-model verification against primary and authoritative sources (**1 check** per statement). When a statement escalates to the full four-stage pipeline (**Framing → Research → Panel Review → Conclusion**, with three independent reviewers on models from different vendors), that escalation is prepaid at **0 extra checks**. There is **no `depth` parameter** on `check` — never emit one.
   - `verifier: "citation"` — checks whether each cited URL, DOI, statute, regulation, or case exists and supports what the statement attributes to it (**1 check** per checked citation; unreadable or cached sources cost **0 checks**). Each item requires `statement` plus one locator (`url`, `doi`, or `cite`), with optional `source_text` and `published_date`.
@@ -35,13 +35,13 @@ Do not set narrowing or unverified-rewrite options silently — mention them if 
 
 - **`reviewOptions.context` on `reviewDraft`** (text reviews only, not binary uploads): optional brief surrounding text or title (up to `1,500` characters) used only to disambiguate subjects and pronouns in `draft` — not extracted, checked, or treated as evidence.
 - **`reviewOptions.excludeSources` on `reviewDraft`** (text and binary uploads): optional comma- or newline-separated URLs, DOIs, or bare domains (up to `20` entries) excluded from fact search evidence (citations still inspect the cited page itself).
-- **`context` on `check`** (shared `context` or per-item `items.item[].context`): up to `1,000` characters on `fact` (disambiguates pronouns, dates, or named entities — never treated as evidence) and up to `10,000` characters on `math` and `logic`. Omit on `citation`.
-- **`excludeSources` on `check` (`fact` only)**: comma- or newline-separated URLs, DOIs, or bare domains (up to `20` entries) excluded from retrieval so the caller's own domain or prior drafts cannot verify a new draft.
-- **`reviewId` + `items.item[].review_index` on `check`**: links a check to an existing review (`review_id`), inheriting its context, language, excluded sources, and supplied sources and recording findings onto it — filter `review.unchecked[]` by `item.verifier` (`"fact"` or `"citation"`; skip `"visual"`, which is not supported on `check`) so each `check` call runs a single matching `verifier` on up to `20` `{ review_index: item.index }` entries, or pass `finding.review_index` from a parent review finding (`fact`, `citation`, `math`, or `logic`; not `visual`).
-- **`suggestRewrite` on `check` / `reviewOptions.suggestEdits` on `reviewDraft`** (`0` extra checks): adds proposed corrections (`suggestion.rewrite` and, on reviews, `suggestion.edits`). Proposed rewrites and edits are not independently re-verified — route them to a reviewer rather than overwriting text silently.
-- **`focus` on `extract`** (`0` extra checks, max `300` characters): keeps only extracted statements matching the hint. When none match, `status` is `"no_match"` with `statements: []` — unfocused statements are never substituted.
-- **`context` on `extract`** (text extractions only, not binary uploads or bare URLs): optional brief surrounding text or title (up to `1,500` characters) used only to disambiguate subjects and pronouns in `text` — not extracted or treated as evidence.
-- **`locate` on `extract`** ("Locate Claims", `0` extra checks): keeps only statements anchored in the input text and populates Unicode code-point offsets in `positions` (`start`, `end`, `passage`; `start` and `end` are `null` for URLs and files). In JavaScript Code nodes, slice with `Array.from(text).slice(start, end).join('')`, not `text.slice(start, end)`.
+- **`checkOptions.context` on `check`** (shared `checkOptions.context` or per-item `items.item[].context`): up to `1,000` characters on `fact` (disambiguates pronouns, dates, or named entities — never treated as evidence) and up to `10,000` characters on `math` and `logic`. Omit on `citation`.
+- **`checkOptions.excludeSources` on `check` (`fact` only)**: comma- or newline-separated URLs, DOIs, or bare domains (up to `20` entries) excluded from retrieval so the caller's own domain or prior drafts cannot verify a new draft.
+- **`checkOptions.reviewId` + `items.item[].review_index` on `check`**: links a check to an existing review (`review_id`), inheriting its context, language, excluded sources, and supplied sources and recording findings onto it — filter `review.unchecked[]` by `item.verifier` (`"fact"` or `"citation"`; skip `"visual"`, which is not supported on `check`) so each `check` call runs a single matching `verifier` on up to `20` `{ review_index: item.index }` entries, or pass `finding.review_index` from a parent review finding (`fact`, `citation`, `math`, or `logic`; not `visual`).
+- **`checkOptions.suggestRewrite` on `check` / `reviewOptions.suggestEdits` on `reviewDraft`** (`0` extra checks): adds proposed corrections (`suggestion.rewrite` and, on reviews, `suggestion.edits`). Proposed rewrites and edits are not independently re-verified — route them to a reviewer rather than overwriting text silently.
+- **`extractOptions.focus` on `extract`** (`0` extra checks, max `300` characters): keeps only extracted statements matching the hint. When none match, `status` is `"no_match"` with `statements: []` — unfocused statements are never substituted.
+- **`extractOptions.context` on `extract`** (text extractions only, not binary uploads or bare URLs): optional brief surrounding text or title (up to `1,500` characters) used only to disambiguate subjects and pronouns in `text` — not extracted or treated as evidence.
+- **`extractOptions.locate` on `extract`** ("Locate Claims", `0` extra checks): keeps only statements anchored in the input text and populates Unicode code-point offsets in `positions` (`start`, `end`, `passage`; `start` and `end` are `null` for URLs and files). In JavaScript Code nodes, slice with `Array.from(text).slice(start, end).join('')`, not `text.slice(start, end)`.
 - **`additionalFields.supplied_sources`** (on `reviewDraft` and `check`): `{ supplied_sources: { sources: [ { text: "...", title: "...", url: "..." } ] } }`. Supplies your own reference documents; forces `private` visibility, bypasses the verdict cache (normally **24h** per account, **1h** for time-sensitive statements; cache hits are near-instant and cost `0` checks), and is ineligible for warranty cover.
 
 ## Where the check belongs
@@ -50,7 +50,7 @@ Place Lenz immediately after the step that produces or ingests the draft, and **
 
 ## Parameter shapes in workflow JSON
 
-Match the exact parameter structures n8n expects at `typeVersion: 2`:
+Match the exact parameter structures n8n expects at `typeVersion: 3`:
 
 - **`reviewDraft`:**
   ```json
@@ -77,7 +77,7 @@ Match the exact parameter structures n8n expects at `typeVersion: 2`:
     }
   }
   ```
-  `items` also accepts an expression evaluating to an array of up to `20` `{ statement, context?, url?, doi?, cite?, source_text?, published_date?, review_index? }` objects (for example `"items": "={{ $json.batch }}"`). Note that the Options collection parameter on `check` (`maxWaitSeconds`, `webhookUrl`) is named `citationOptions` in the schema table above — never invent `checkOptions`.
+  `items` also accepts an expression evaluating to an array of up to `20` `{ statement, context?, url?, doi?, cite?, source_text?, published_date?, review_index? }` objects (for example `"items": "={{ $json.batch }}"`). Optional settings on `check` (`context`, `excludeSources`, `language`, `maxWaitSeconds`, `reviewId`, `suggestRewrite`, `visibility`, `waitForCompletion`, `webhookUrl`) live under `checkOptions`.
 
 ## Output shapes and branching
 
@@ -203,7 +203,7 @@ Then wire that **Code** node straight into `check` with `"items": "={{ $json.bat
       "id": "a2",
       "name": "Lenz",
       "type": "n8n-nodes-lenz.lenz",
-      "typeVersion": 2,
+      "typeVersion": 3,
       "position": [220, 0]
     },
     {
@@ -272,9 +272,9 @@ Then wire that **Code** node straight into `check` with `"items": "={{ $json.bat
 ## Rules
 
 1. **Omit the `credentials` block.** You cannot know my credential ID, and a placeholder ID pastes as a broken reference. Left out, n8n lets me select my credential in one click.
-2. **Use `typeVersion: 2` and the exact `type`, `resource`, `operation`, and parameter names in the generated table above.** Never emit v1-only resources or operations (`claim`, `verification`, `assess`, `verify`, `verifyBatch`, `select`, `checkCitations`), and never invent parameters (`depth` on `check`, `escalate` on `reviewDraft`, or `checkOptions`).
+2. **Use `typeVersion: 3` and the exact `type`, `resource`, `operation`, and parameter names in the generated table above.** Never emit retired v1 resources or operations (`claim`, `verification`, `assess`, `verify`, `verifyBatch`, `select`, `checkCitations`), and never invent parameters (`depth` on `check`, `escalate` on `reviewDraft`, or `citationOptions`).
 3. **Respect item and budget caps.** `check` accepts at most `20` items per call; `reviewDraft` `reviewOptions.maxChecks` accepts `0` to `100` (default `30`).
-4. **Warn about serial polling latency on loops.** With `waitForCompletion: true`, items execute sequentially and each review or full fact check can run for up to minutes (ceiling `maxWaitSeconds`, default `600`). For large batches, suggest `waitForCompletion: false` with a `webhookUrl` or note the wall-clock time.
+4. **Warn about serial polling latency on loops.** With `waitForCompletion: true` (the default inside `reviewOptions` / `checkOptions`), items execute sequentially and each review or full fact check can run for up to minutes (ceiling `maxWaitSeconds`, default `600`). For large batches, suggest `waitForCompletion: false` with a `webhookUrl` or note the wall-clock time.
 5. **Prefer the smallest workflow that completes the job.** Do not insert `extract` ahead of `reviewDraft` when the whole draft is being checked directly.
 6. **If the workflow produces findings, route on them — and check `status` BEFORE `passed`.**
    - Operations that emit `passed`: `reviewDraft`, `getReview`, `listReviews`, `cancelReview`, `check`, `getCheck`, `listChecks`, `cancelCheck` (when `waitForCompletion` is `true` on `reviewDraft` and `check`; with `waitForCompletion: false`, they return `{ status, review_id | check_id, message }` without `passed`). `extract`, `exportReview`, `deleteCheck`, `listCertificates`, `getCertificate`, `usage`, and `webhookSecret` never emit `passed`.
@@ -285,8 +285,8 @@ Then wire that **Code** node straight into `check` with `"items": "={{ $json.bat
 
 Read your own JSON back and confirm all five — fix any violation before outputting:
 
-1. Does every Lenz node set `"type": "n8n-nodes-lenz.lenz"` and `"typeVersion": 2`, using only `review`, `extract`, `check`, `certificate`, or `account` operations and parameters from the generated table?
+1. Does every Lenz node set `"type": "n8n-nodes-lenz.lenz"` and `"typeVersion": 3`, using only `review`, `extract`, `check`, `certificate`, or `account` operations and parameters from the generated table?
 2. If the workflow ends in `reviewDraft`, `getReview`, `check`, or `getCheck` (with `waitForCompletion` on), does an **IF** node check `status === "completed"` before branching on `passed`, with both branches wired to real nodes?
-3. Are you reading the canonical v2 output fields (`findings[]`, `unchecked[]`, `statements[]`, `passed`) rather than retired v1 shapes, and chunking `statements` to `<= 20` items if feeding `extract` into `check`?
+3. Are you reading the canonical output fields (`findings[]`, `unchecked[]`, `statements[]`, `passed`) rather than retired v1 shapes, and chunking `statements` to `<= 20` items if feeding `extract` into `check`?
 4. Is the `credentials` block omitted from every node?
 5. Does the JSON parse cleanly, with every `connections` target matching an existing node `name`?

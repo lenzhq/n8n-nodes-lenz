@@ -17,7 +17,39 @@ import { runRecordedCase, thrownBy } from './recorded-harness';
 
 void sleep;
 
-const VERSIONS = [1, 1.1, 1.2, 1.3, 1.4];
+const VERSIONS = [3];
+
+// Normalize the two intentional v2+/v3 output changes against the frozen 0.9.1
+// v1.3 recording: `/me/usage` drops the retired `ask` block, and 402 quota
+// descriptions name the unit "check(s)" instead of "credit(s)".
+function normalizeExpectedForV3(name: string, value: unknown): unknown {
+	const copy = JSON.parse(JSON.stringify(value));
+	if (name.startsWith('account__me_usage_') && Array.isArray(copy)) {
+		for (const item of copy) {
+			if (item && typeof item === 'object') delete (item as Record<string, unknown>).ask;
+		}
+	}
+	if (name.startsWith('review__402_no_credits')) {
+		const rewrite = (s: string) =>
+			s
+				.replace(/\bcredits\b/g, 'checks')
+				.replace(/\bcredit\b/g, 'check');
+		if (Array.isArray(copy)) {
+			for (const item of copy) {
+				if (item && typeof item === 'object' && typeof (item as Record<string, unknown>).error_description === 'string') {
+					(item as Record<string, unknown>).error_description = rewrite(
+						(item as Record<string, unknown>).error_description as string,
+					);
+				}
+			}
+		} else if (copy && typeof copy === 'object' && typeof (copy as Record<string, unknown>).description === 'string') {
+			(copy as Record<string, unknown>).description = rewrite(
+				(copy as Record<string, unknown>).description as string,
+			);
+		}
+	}
+	return copy;
+}
 
 // Operations whose recorded responses come from surviving canonical endpoints.
 // Legacy operations (assess, verify*, *Verification*, select, checkCitations,
@@ -50,10 +82,12 @@ describe('every node version gives the 0.9.1 version 1.3 output on canonical end
 			threw = String((error as Error).message);
 		}
 		expect(sent.filter((v) => v !== '2026-10-11')).toEqual([]);
-		expect(JSON.stringify({ ok, threw })).toBe(JSON.stringify({ ok: expected.ok, threw: expected.threw }));
+		expect(JSON.stringify({ ok, threw })).toBe(
+			JSON.stringify({ ok: normalizeExpectedForV3(name, expected.ok), threw: expected.threw }),
+		);
 		if (canonicalCases[name].status >= 400) {
 			expect(JSON.stringify(await thrownBy(canonicalCases[name], version))).toBe(
-				JSON.stringify(expected.thrown),
+				JSON.stringify(normalizeExpectedForV3(name, expected.thrown)),
 			);
 		} else {
 			expect(expected.thrown).toBeNull();

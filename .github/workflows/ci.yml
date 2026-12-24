@@ -67,3 +67,23 @@ jobs:
       # release of the node itself.
       - name: Run review-gate tests
         run: 'npm run test:hooks'
+
+      # Run the exact n8n Creators Portal scanner and fail on any security
+      # finding OR lint warning (the CLI exits 0 on warnings, so we assert on
+      # the JSON report directly).
+      - name: Scan community package (zero errors, zero warnings)
+        run: |
+          npx --yes @n8n/scan-community-package . --output "$RUNNER_TEMP/n8n-scan.json"
+          node -e '
+            const fs = require("node:fs");
+            const report = JSON.parse(fs.readFileSync(process.env.SCAN_REPORT, "utf8"));
+            const findings = report.findings ?? [];
+            const warnings = report.warnings ?? [];
+            if (report.status !== "passed" || findings.length > 0 || warnings.length > 0) {
+              console.error("n8n community-package scan failed:", JSON.stringify({ status: report.status, findings, warnings }, null, 2));
+              process.exit(1);
+            }
+            console.log("n8n community-package scan passed with 0 findings and 0 warnings.");
+          '
+        env:
+          SCAN_REPORT: ${{ runner.temp }}/n8n-scan.json

@@ -30,11 +30,47 @@ function apiError(statusCode: number, body: Record<string, unknown>, describeFro
 	return error;
 }
 
-// `typeVersion`: the node version to run as (default 1). `sent` collects the
+// Map recorded flat parameters from historical fixtures onto the v3 options
+// collections so canonical response compatibility tests keep exercising the
+// real node without needing to rewrite 100+ fixture entries.
+function adaptRecordedParams(operation: string, raw: Record<string, unknown>): Record<string, unknown> {
+	const params: Record<string, unknown> = { ...raw };
+	if (operation === 'reviewDraft') {
+		const opts: Record<string, unknown> = { ...((params.reviewOptions as Record<string, unknown>) ?? {}) };
+		for (const k of ['waitForCompletion', 'visibility', 'language', 'startPage', 'endPage']) {
+			if (k in params) {
+				opts[k] = params[k];
+				delete params[k];
+			}
+		}
+		if (Object.keys(opts).length > 0) params.reviewOptions = opts;
+	} else if (operation === 'extract') {
+		const opts: Record<string, unknown> = { ...((params.extractOptions as Record<string, unknown>) ?? {}) };
+		for (const k of ['focus', 'locate', 'context', 'language', 'startPage', 'endPage']) {
+			if (k in params) {
+				opts[k] = params[k];
+				delete params[k];
+			}
+		}
+		if (Object.keys(opts).length > 0) params.extractOptions = opts;
+	} else if (operation === 'getReview') {
+		const opts: Record<string, unknown> = { ...((params.getReviewOptions as Record<string, unknown>) ?? {}) };
+		for (const k of ['issuesOnly', 'triage']) {
+			if (k in params) {
+				opts[k] = params[k];
+				delete params[k];
+			}
+		}
+		if (Object.keys(opts).length > 0) params.getReviewOptions = opts;
+	}
+	return params;
+}
+
+// `typeVersion`: the node version to run as (default 3). `sent` collects the
 // API version header of every request the node made.
 export async function runRecordedCase(
 	recorded: RecordedCase,
-	typeVersion = 1,
+	typeVersion = 3,
 	sent: string[] = [],
 	// false: run with Continue On Fail off, so a refusal throws as it does in a
 	// workflow; the error's description is then the one n8n builds from the body.
@@ -43,11 +79,12 @@ export async function runRecordedCase(
 	// A copy: the node fills its own keys into the body it is handed, and the
 	// same recorded case runs at every node version.
 	const c: RecordedCase = JSON.parse(JSON.stringify(recorded));
+	const adaptedParams = adaptRecordedParams(c.operation, c.params);
 	const failing = c.status >= 400;
 	const ctx = {
 		getInputData: jest.fn(() => [{ json: {} }]),
 		getNodeParameter: jest.fn((name: string, _i: number, fallback?: unknown) =>
-			name === 'operation' ? c.operation : name in c.params ? c.params[name] : fallback,
+			name === 'operation' ? c.operation : name in adaptedParams ? adaptedParams[name] : fallback,
 		),
 		getNode: jest.fn(() => ({ name: 'Lenz', type: 'lenz', typeVersion, position: [0, 0] })),
 		getExecutionId: jest.fn(() => 'exec-1'),
