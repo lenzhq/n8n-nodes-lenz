@@ -158,7 +158,7 @@ describe('Lenz v3 canonical parameter schema', () => {
 
 		const checkOpts = props.find((p) => p.name === 'checkOptions')?.options as INodeProperties[];
 		expect(checkOpts.find((o) => o.name === 'context')?.displayOptions).toEqual({
-			show: { '/verifier': ['fact'] },
+			hide: { '/verifier': ['citation'] },
 		});
 		expect(checkOpts.find((o) => o.name === 'excludeSources')?.displayOptions).toEqual({
 			show: { '/verifier': ['fact'] },

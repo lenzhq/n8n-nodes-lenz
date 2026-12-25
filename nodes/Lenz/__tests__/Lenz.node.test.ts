@@ -5056,6 +5056,30 @@ describe('Lenz node - v3 upgrade guard, option validation, and real n8n paramete
 		);
 		expect(checkCitation?.checkOptions).toEqual({ waitForCompletion: false });
 
+		for (const legacyVerifier of ['math', 'logic']) {
+			const legacyCheck = NodeHelpers.getNodeParameters(
+				props,
+				{
+					resource: 'check',
+					operation: 'check',
+					verifier: legacyVerifier,
+					checkOptions: {
+						context: 'Surrounding table context',
+						excludeSources: 'should-be-hidden.com',
+						waitForCompletion: false,
+					},
+				},
+				true,
+				false,
+				{ typeVersion: 3 } as never,
+				desc,
+			);
+			expect(legacyCheck?.checkOptions).toEqual({
+				context: 'Surrounding table context',
+				waitForCompletion: false,
+			});
+		}
+
 		const extractBinary = NodeHelpers.getNodeParameters(
 			props,
 			{
@@ -5100,7 +5124,7 @@ describe('Lenz node - v3 upgrade guard, option validation, and real n8n paramete
 	});
 });
 
-describe('Lenz node - Wave A Continue Review, Get Review runId, and Check/Extract alignment', () => {
+describe('Lenz node - Continue Review, Get Review runId, and Check/Extract alignment', () => {
 	it('continueReview skips empty reviewId without making a request', async () => {
 		const { output, calls } = await runNode(
 			{ operation: 'continueReview', reviewId: '   ' },
@@ -5319,6 +5343,19 @@ describe('Lenz node - Wave A Continue Review, Get Review runId, and Check/Extrac
 				noCall,
 			),
 		).rejects.toThrow(/Max Checks must be a whole number of 1 or more/);
+
+		for (const badMaxChecks of [[], [5], {}]) {
+			await expect(
+				runNode(
+					{
+						operation: 'continueReview',
+						reviewId: 'rev_bad',
+						continueOptions: { maxChecks: badMaxChecks },
+					},
+					noCall,
+				),
+			).rejects.toThrow(/Max Checks must be a whole number of 1 or more/);
+		}
 
 		await expect(
 			runNode(
@@ -5597,5 +5634,39 @@ describe('Lenz node - Wave A Continue Review, Get Review runId, and Check/Extrac
 		const extractOp = (extractOpProp?.options as Array<{ value: string; description?: string; action?: string }>)?.[0];
 		expect(extractOp?.description).toMatch(/factual statements/i);
 		expect(extractOp?.action).toMatch(/factual statements/i);
+	});
+
+	it('continueReview includes runIndex in Idempotency-Key so loop iterations differ while retries of the same run stay stable', async () => {
+		const runWithIndex = async (opts: { executeDataRunIndex?: number; proxyRunIndex?: number }) => {
+			const built = createContext(
+				{
+					operation: 'continueReview',
+					reviewId: 'rev_loop',
+					continueOptions: { maxChecks: 20, waitForCompletion: false },
+				},
+				() => ({ review_id: 'rev_loop', continuation: { run_id: 'run_loop', status: 'queued' } }),
+			);
+			const ctx = built.ctx as unknown as Record<string, unknown>;
+			if (opts.executeDataRunIndex !== undefined) {
+				ctx.getExecuteData = jest.fn(() => ({ runIndex: opts.executeDataRunIndex }));
+			}
+			if (opts.proxyRunIndex !== undefined) {
+				ctx.getWorkflowDataProxy = jest.fn(() => ({ $runIndex: opts.proxyRunIndex }));
+			}
+			await new Lenz().execute.call(built.ctx);
+			return String(built.calls[0].headers?.['Idempotency-Key'] ?? '');
+		};
+
+		const iter0Attempt1 = await runWithIndex({ executeDataRunIndex: 0 });
+		const iter0Attempt2 = await runWithIndex({ executeDataRunIndex: 0 });
+		const iter1 = await runWithIndex({ executeDataRunIndex: 1 });
+		const iter2ViaProxy = await runWithIndex({ proxyRunIndex: 2 });
+
+		expect(iter0Attempt1).toBe(iter0Attempt2);
+		expect(iter0Attempt1).not.toBe(iter1);
+		expect(iter1).not.toBe(iter2ViaProxy);
+		expect(iter0Attempt1).toContain(':continueReview:r0:');
+		expect(iter1).toContain(':continueReview:r1:');
+		expect(iter2ViaProxy).toContain(':continueReview:r2:');
 	});
 });

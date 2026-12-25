@@ -1944,8 +1944,8 @@ export class Lenz implements INodeType {
 						type: 'string',
 						default: '',
 						displayOptions: {
-							show: {
-								'/verifier': ['fact'],
+							hide: {
+								'/verifier': ['citation'],
 							},
 						},
 						description:
@@ -2761,6 +2761,26 @@ export class Lenz implements INodeType {
 		// collapse onto one key — the collision 0.2.0 was released to fix.
 		const executionId = this.getExecutionId();
 		const nodeKey = bodyFingerprint({ node: node.id || node.name });
+		// Loop iterations over the same Continue Review node inside one execution
+		// share executionId, nodeKey, itemIndex, path, and body (e.g. maxChecks: 20),
+		// so include n8n's per-run index on continuations (stable across Retry On Fail
+		// of the same run, distinct across successive loop iterations).
+		const readRunIndex = (): number | undefined => {
+			const fromExecuteData =
+				typeof this.getExecuteData === 'function' ? this.getExecuteData()?.runIndex : undefined;
+			if (typeof fromExecuteData === 'number' && Number.isInteger(fromExecuteData) && fromExecuteData >= 0) {
+				return fromExecuteData;
+			}
+			if (typeof this.getWorkflowDataProxy === 'function') {
+				const proxy = this.getWorkflowDataProxy(0);
+				const fromProxy = proxy?.$runIndex ?? proxy?.$thisRunIndex;
+				if (typeof fromProxy === 'number' && Number.isInteger(fromProxy) && fromProxy >= 0) {
+					return fromProxy;
+				}
+			}
+			return undefined;
+		};
+		const runIndex = readRunIndex();
 		// The fingerprint covers the PATH as well as the body so two different
 		// endpoints with similar bodies never share an idempotency key.
 		const buildIdempotencyKey = (
@@ -2782,7 +2802,8 @@ export class Lenz implements INodeType {
 			} else {
 				bodyPrint = bodyFingerprint({ path, body });
 			}
-			return `n8n:${executionId}:${nodeKey}:${operation}:${itemIndex}:${bodyPrint}`;
+			const runSegment = operation === 'continueReview' && runIndex !== undefined ? `:r${runIndex}` : '';
+			return `n8n:${executionId}:${nodeKey}:${operation}${runSegment}:${itemIndex}:${bodyPrint}`;
 		};
 
 		// A text parameter, trimmed. n8n hands a string field an expression's raw
@@ -3633,12 +3654,23 @@ export class Lenz implements INodeType {
 
 					const rawMaxChecks = options.maxChecks;
 					let maxChecks: number | undefined;
-					if (rawMaxChecks !== undefined && rawMaxChecks !== null && String(rawMaxChecks).trim() !== '') {
-						const n = Number(rawMaxChecks);
-						if (typeof rawMaxChecks === 'boolean' || !Number.isInteger(n) || n < 1) {
+					if (rawMaxChecks !== undefined && rawMaxChecks !== null) {
+						if (typeof rawMaxChecks === 'number') {
+							if (!Number.isInteger(rawMaxChecks) || rawMaxChecks < 1) {
+								failOption('Max Checks must be a whole number of 1 or more');
+							}
+							maxChecks = rawMaxChecks;
+						} else if (typeof rawMaxChecks === 'string') {
+							if (rawMaxChecks.trim() !== '') {
+								const n = Number(rawMaxChecks);
+								if (!Number.isInteger(n) || n < 1) {
+									failOption('Max Checks must be a whole number of 1 or more');
+								}
+								maxChecks = n;
+							}
+						} else {
 							failOption('Max Checks must be a whole number of 1 or more');
 						}
-						maxChecks = n;
 					}
 
 					const body: IDataObject = {};
