@@ -1,14 +1,24 @@
 ### Unreleased
 
-### Fixes
+### Breaking Changes
 
-- **Check** said Math and Logic cost 0 checks when clean. They cost 1 check per statement, clean or not. (Inside **Review Draft**, clean ones are still 0.)
-- **Max Checks** on Review Draft accepts any whole number from 0 up; it refused more than 100. The default is still 30. A blank or non-numeric expression is refused instead of being sent as 0.
+- **Max Checks** on **Review Draft** is now empty by default, and empty checks all extracted statements and citations. The default used to be 30, so a workflow that never set it can check, and cost, more than before on a long draft. To keep the old limit, set it to `30`.
+- **Max Checks** on **Review Draft** must be a whole number of 1 or more; `0` is rejected. To extract factual statements without checking them, use **Extract → Extract Statements**.
 
 ### Features
 
-- Review Draft and Extract accept `.html`, `.htm`, `.md`, `.markdown` and `.txt` files. A `.txt` or `.md` file that is really a web page, as an expired link often gives, is refused.
-- **Export** can return a PDF sign-off report (**Export Format**). Word is still the default. A review of a URL can only be exported as PDF.
+- **Review → Continue** (`continueReview`) picks up an existing review: it checks the remaining `unchecked[]` items, resumes any verifiers in `pending_verifiers`, and retries failed items that were not charged. Optional **Item IDs**, **Verifiers**, and **Max Checks** narrow the run, and findings are added to the same review.
+- **Review → Get** takes an optional **Run ID** (`getReviewOptions.runId`) to report a specific continuation in the `continuation` block.
+- Reviews with a webhook URL send `review.continuation.completed`, `review.continuation.failed`, and `review.continuation.cancelled` for their continuations.
+- **Review Draft** and **Extract Statements** accept `.html`, `.htm`, `.md`, `.markdown` and `.txt` files. A `.txt` or `.md` file that is really a web page, as an expired link often gives, is refused.
+- **Review → Export** can return a PDF sign-off report (**Export Format**). Word is still the default. A review of a URL can only be exported as PDF.
+
+### Changes
+
+- **Check → Check Statements** now offers the **Fact** and **Citation** verifiers only. For math or logic checks, use **Review → Review Draft** with **Verifiers** set to **Math** or **Logic**. **Context** on Check Statements is shown for **Fact** only.
+- **Review ID** and **Review Index** on Check Statements are deprecated in favor of **Review → Continue**. Both parameter keys stay in place, so saved workflows that use them keep working.
+- **Extract → Extract Statements** is now described as factual statement extraction, and **Review Draft** names all six verifiers (`fact`, `citation`, `math`, `visual` on `.pdf` and `.docx` files, `logic`, and `reference`). Descriptions only: requests and output are unchanged.
+- **Max Checks** on **Review Draft** no longer stops at 100. A higher number used to be refused; it is now used as entered.
 
 ### 1.0.0 (2026-12-24)
 

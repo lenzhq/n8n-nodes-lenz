@@ -108,7 +108,7 @@ async function runNode(
 
 describe('Phase 4: stripped-deprecated behavioral tests (canonical operations)', () => {
 	describe('reviewDraft outgoing requests omit escalate and max_citations', () => {
-		it('POST /review sends top-level max_checks (and suggest_edits) and never escalate or max_citations', async () => {
+		it('POST /review omits max_checks when blank (and sends suggest_edits) and never escalate or max_citations', async () => {
 			const { calls } = await runNode(
 				{
 					operation: 'reviewDraft',
@@ -122,14 +122,14 @@ describe('Phase 4: stripped-deprecated behavioral tests (canonical operations)',
 			);
 
 			const body = calls[0].body as IDataObject;
-			expect(body.max_checks).toBe(30);
+			expect(body).not.toHaveProperty('max_checks');
 			expect(body.suggest_edits).toBe(true);
 			expect(body.visibility).toBe('private');
 			expect(body).not.toHaveProperty('escalate');
 			expect(body).not.toHaveProperty('max_citations');
 		});
 
-		it('POST /review/file sends max_checks and suggest_edits without escalate or max_citations', async () => {
+		it('POST /review/file omits max_checks when blank and sends suggest_edits without escalate or max_citations', async () => {
 			const { calls } = await runNode(
 				{
 					operation: 'reviewDraft',
@@ -143,7 +143,7 @@ describe('Phase 4: stripped-deprecated behavioral tests (canonical operations)',
 			);
 
 			const bodyString = (calls[0].body as Buffer).toString('utf8');
-			expect(bodyString).toContain('name="max_checks"\r\n\r\n30');
+			expect(bodyString).not.toContain('name="max_checks"');
 			expect(bodyString).toContain('name="suggest_edits"\r\n\r\ntrue');
 			expect(bodyString).not.toContain('name="escalate"');
 			expect(bodyString).not.toContain('name="max_citations"');
@@ -470,5 +470,115 @@ describe('Canonical API capabilities (v3)', () => {
 			created_after: '2026-10-11T00:00:00Z',
 		});
 		expect(output[0]).toMatchObject({ review_id: 'rev_fail', passed: null });
+	});
+
+	it('continueReview calls POST /reviews/{review_id}/continue and polls GET /reviews/{review_id}?run_id= with stripped-deprecated responses', async () => {
+		let polls = 0;
+		const { calls, output } = await runNode(
+			{
+				operation: 'continueReview',
+				reviewId: 'rev_cont_1',
+				continueOptions: {
+					itemIds: 'itm_a, itm_b',
+					maxChecks: 5,
+					waitForCompletion: true,
+				},
+			},
+			(opts) => {
+				if (opts.method === 'POST' && opts.url === '/reviews/rev_cont_1/continue') {
+					return {
+						review_id: 'rev_cont_1',
+						continuation: {
+							run_id: 'rev_run_1',
+							status: 'queued',
+							progress: { total: 2, completed: 0, failed: 0, remaining: 2 },
+							credits: { charged: 0 },
+							failure: null,
+						},
+						poll_after_seconds: 2,
+					};
+				}
+				polls += 1;
+				return stripReviewDeprecated({
+					review_id: 'rev_cont_1',
+					status: 'completed',
+					result: polls === 1 ? 'clean' : 'issues_found',
+					continuation: {
+						run_id: 'rev_run_1',
+						status: polls === 1 ? 'running' : 'completed',
+						progress: { total: 2, completed: polls === 1 ? 1 : 2, failed: 0, remaining: polls === 1 ? 1 : 0 },
+						credits: { charged: polls === 1 ? 1 : 2 },
+						failure: null,
+					},
+					pending_verifiers: [],
+					stats: {
+						completed: 2,
+						failed: 0,
+						unchecked: 0,
+						triage: { fix: polls === 1 ? 0 : 1, review: 0, ok: 1, not_checked: 0 },
+						sources: 4,
+						domains: 2,
+					},
+					warnings: [],
+					unchecked: [],
+					findings: [
+						{
+							item_id: 'itm_a',
+							index: 0,
+							verifier: 'fact',
+							status: 'completed',
+							triage: 'fix',
+							statement: 'Test.',
+							verdict: 'Inaccurate',
+							confidence: 'high',
+							rationale: 'Refuted.',
+						},
+					],
+					credits: { charged: 2 },
+				});
+			},
+			3,
+		);
+
+		expect(calls[0].method).toBe('POST');
+		expect(calls[0].url).toBe('/reviews/rev_cont_1/continue');
+		expect(calls[0].body).toEqual({ item_ids: ['itm_a', 'itm_b'], max_checks: 5 });
+		expect(calls[1].method).toBe('GET');
+		expect(calls[1].url).toBe('/reviews/rev_cont_1');
+		expect(calls[1].qs).toEqual({ run_id: 'rev_run_1' });
+		expect(polls).toBe(2);
+		expect(output[0]).toMatchObject({
+			review_id: 'rev_cont_1',
+			passed: false,
+			result: 'issues_found',
+			continuation: { run_id: 'rev_run_1', status: 'completed' },
+		});
+	});
+
+	it('getReview forwards optional runId as query parameter run_id', async () => {
+		const { calls } = await runNode(
+			{
+				operation: 'getReview',
+				reviewId: 'rev_r1',
+				getReviewOptions: { runId: '  rev_run_9  ', triage: ['fix'] },
+			},
+			() =>
+				stripReviewDeprecated({
+					review_id: 'rev_r1',
+					status: 'completed',
+					result: 'issues_found',
+					continuation: { run_id: 'rev_run_9', status: 'completed', progress: { total: 1, completed: 1, failed: 0, remaining: 0 }, credits: { charged: 1 }, failure: null },
+					stats: { completed: 1, failed: 0, unchecked: 0, triage: { fix: 1, review: 0, ok: 0, not_checked: 0 }, sources: 2, domains: 1 },
+					warnings: [],
+					unchecked: [],
+					findings: [],
+					credits: { charged: 1 },
+				}),
+			3,
+		);
+
+		expect(calls[0].url).toBe('/reviews/rev_r1');
+		expect(calls[0].qs).toEqual({ triage: ['fix'], run_id: 'rev_run_9' });
+		expect(calls[0].arrayFormat).toBe('repeat');
 	});
 });

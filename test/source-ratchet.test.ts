@@ -15,6 +15,7 @@ describe('Phase 4: repo-local endpoint ratchet (targeting n8n 1.0)', () => {
 
 	const CANONICAL_OPERATIONS = new Set([
 		'reviewDraft',
+		'continueReview',
 		'getReview',
 		'listReviews',
 		'cancelReview',

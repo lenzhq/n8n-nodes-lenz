@@ -320,11 +320,6 @@ const CONFLICT_MAX_RETRIES = 10;
 // what every saved review node reads. The property defaults and the execute
 // fallback both read it, so they cannot drift apart.
 const JOB_MAX_WAIT_DEFAULT_SECONDS = 600;
-// Review Draft on node version 2 always sends `max_checks`, this when the
-// option is not added. Sent explicitly, not left to the API: on API version
-// 2026-10-11 an absent `max_checks` also skips the citation check, and the
-// node's Max Checks promises one budget across every verifier.
-const REVIEW_MAX_CHECKS_DEFAULT = 30;
 // How many earlier accepted IDs a hard failure names (see earlierJobsNote).
 const EARLIER_JOBS_SHOWN = 100;
 
@@ -1014,7 +1009,7 @@ function statedPollAfterMs(progress: unknown): number | undefined {
 }
 
 export type FindingVerifier = 'fact' | 'citation' | 'math' | 'visual' | 'logic' | 'reference';
-export type UncheckedVerifier = 'fact' | 'citation' | 'visual';
+export type UncheckedVerifier = FindingVerifier;
 export type FindingTriage = 'fix' | 'review' | 'ok' | 'not_checked';
 export type JobResult = 'clean' | 'needs_review' | 'issues_found' | 'incomplete' | 'unchecked';
 
@@ -1026,11 +1021,15 @@ export interface TriageCounts {
 }
 
 export interface Finding extends IDataObject {
+	/**
+	 * Optional opaque identifier (`itm_...`) for this finding within its parent review.
+	 * Pass in `itemIds` on Continue (Review resource) to retry an unbilled failed item.
+	 */
+	item_id?: string | null;
 	index: number;
 	/**
+	 * @deprecated Use `item_id` with Continue on the Review resource instead.
 	 * Optional 0-based index within the parent review for this verifier.
-	 * Usable as `review_index` when calling Check Statements with a `review_id`
-	 * for `fact`, `citation`, `math`, or `logic` (not `visual`).
 	 */
 	review_index?: number | null;
 	verifier: FindingVerifier;
@@ -1048,8 +1047,10 @@ export interface Finding extends IDataObject {
 }
 
 export interface UncheckedItem extends IDataObject {
+	item_id?: string | null;
 	verifier: UncheckedVerifier;
-	index: number;
+	/** @deprecated Use `item_id` with Continue on the Review resource instead. */
+	index?: number | null;
 	statement?: string | null;
 	citation?: string | null;
 	positions?: IDataObject[] | null;
@@ -1523,29 +1524,76 @@ export function errorBodyAsNodeReads(
 	return out;
 }
 
-// The canonical review budget: top-level `max_checks` (always sent, default
-// REVIEW_MAX_CHECKS_DEFAULT) and `suggest_edits` when set. Never sends
-// deprecated `escalate` or `max_citations`. Saved v1..1.4 nodes carrying
-// legacy `maxCitations: 0` are NOT mapped to `max_checks: 0` (which would
-// disable fact checks too).
-function reviewBudget(options: IDataObject, fail: (message: string) => never): IDataObject {
-	const raw = options.maxChecks;
-	const budget: IDataObject = {};
-	if (raw === undefined) {
-		budget.max_checks = REVIEW_MAX_CHECKS_DEFAULT;
-	} else {
-		// An empty or non-numeric expression is refused, never defaulted: the
-		// user may have meant 0.
-		const text = typeof raw === 'number' || typeof raw === 'string' ? String(raw).trim() : '';
-		const n = Number(text);
-		if (text === '' || !Number.isSafeInteger(n) || n < 0) {
-			fail('Max Checks must be a whole number, 0 or more');
+const MAX_CHECKS_ERROR = 'Max Checks must be a whole number of 1 or more';
+
+function parseMaxChecks(raw: unknown, fail: (message: string) => never): number | undefined {
+	if (raw === undefined || raw === null) return undefined;
+	if (typeof raw === 'number') {
+		if (!Number.isSafeInteger(raw) || raw < 1) {
+			fail(MAX_CHECKS_ERROR);
 		}
-		budget.max_checks = n;
+		return raw;
 	}
+	if (typeof raw === 'string') {
+		const trimmed = raw.trim();
+		if (trimmed === '') return undefined;
+		const n = Number(trimmed);
+		if (!Number.isSafeInteger(n) || n < 1) {
+			fail(MAX_CHECKS_ERROR);
+		}
+		return n;
+	}
+	fail(MAX_CHECKS_ERROR);
+}
+
+// The canonical review budget: optional top-level `max_checks` (omitted when
+// blank so Lenz checks all extracted statements and citations) and
+// `suggest_edits` when set. Never sends deprecated `escalate` or
+// `max_citations`.
+function reviewBudget(options: IDataObject, fail: (message: string) => never): IDataObject {
+	const budget: IDataObject = {};
+	const maxChecks = parseMaxChecks(options.maxChecks, fail);
+	if (maxChecks !== undefined) budget.max_checks = maxChecks;
 	if (options.suggestEdits !== undefined) budget.suggest_edits = Boolean(options.suggestEdits);
 	return budget;
 }
+
+// Server-side caps on POST /reviews/{review_id}/continue `item_ids`.
+const MAX_CONTINUE_ITEM_IDS = 200;
+const MAX_CONTINUE_ITEM_ID_CHARS = 64;
+
+const REVIEW_VERIFIER_OPTIONS: INodePropertyOptions[] = [
+	{
+		name: 'Citation',
+		value: 'citation',
+		description: 'Verify cited URLs, DOIs, and legal references against their sources',
+	},
+	{
+		name: 'Fact',
+		value: 'fact',
+		description: 'Verify factual statements against primary and authoritative sources',
+	},
+	{
+		name: 'Logic',
+		value: 'logic',
+		description: 'Check internal logical consistency and structural references',
+	},
+	{
+		name: 'Math',
+		value: 'math',
+		description: 'Check arithmetic, percentages, totals, and unit conversions',
+	},
+	{
+		name: 'Reference',
+		value: 'reference',
+		description: 'Check internal document cross-references (sections, tables, figures, appendices)',
+	},
+	{
+		name: 'Visual',
+		value: 'visual',
+		description: 'Check figures, charts, and tables in uploaded PDF and Word documents',
+	},
+];
 
 const AUTHENTICATION_OPTIONS = [
 	{
@@ -1695,7 +1743,7 @@ export class Lenz implements INodeType {
 					{
 						name: 'Check Statements',
 						value: 'check',
-						description: 'Run the fact, citation, math, or logic verifier on up to 20 statements',
+						description: 'Run the fact or citation verifier on up to 20 statements',
 						action: 'Check statements',
 					},
 					{
@@ -1732,8 +1780,8 @@ export class Lenz implements INodeType {
 						name: 'Extract Statements',
 						value: 'extract',
 						description:
-							'Pull verifiable statements out of text, an uploaded file (.docx, .pdf, .html, .md, .txt, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm), or a public web page, Google Doc, PDF, YouTube video, image, or audio URL. 1 check per call that returns at least one statement (a call that finds none, or is answered from the cache, costs nothing), capped at 1,000 calls per account per day, shared across your API keys (resets 00:00 UTC).',
-						action: 'Extract statements from text',
+							'Pull factual statements out of text, an uploaded file (.docx, .pdf, .html, .md, .txt, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm), or a public web page, Google Doc, PDF, YouTube video, image, or audio URL. 1 check per call that returns at least one statement (a call that finds none, or is answered from the cache, costs nothing), capped at 1,000 calls per account per day, shared across your API keys (resets 00:00 UTC).',
+						action: 'Extract factual statements from text',
 					},
 				],
 				default: 'extract',
@@ -1753,6 +1801,13 @@ export class Lenz implements INodeType {
 						description:
 							'Stop a running review and every check it is running. You pay only for what it delivered; the rest is refunded. A review that already finished is returned unchanged.',
 						action: 'Cancel a review',
+					},
+					{
+						name: 'Continue',
+						value: 'continueReview',
+						description:
+							'Run the unchecked items of an existing review, resume any pending verifiers, or retry failed items that were not charged. Findings are added to the same review.',
+						action: 'Continue a review',
 					},
 					{
 						name: 'Export',
@@ -1777,7 +1832,7 @@ export class Lenz implements INodeType {
 						name: 'Review Draft',
 						value: 'reviewDraft',
 						description:
-							'Review a whole draft, URL, or uploaded file (.docx, .pdf, .html, .md, .txt, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm): find its statements and run the fact, citation, math, and logic checks on them (plus visual checks on .pdf and .docx files)',
+							'Review a whole draft, URL, or uploaded file (.docx, .pdf, .html, .md, .txt, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm): find its statements and run up to six verifiers on them: fact, citation, math, visual (.pdf and .docx files only), logic, and reference',
 						action: 'Review a draft',
 					},
 				],
@@ -1802,24 +1857,13 @@ export class Lenz implements INodeType {
 						description:
 							'Check factual accuracy against primary and authoritative sources (1 check per statement)',
 					},
-					{
-						name: 'Logic',
-						value: 'logic',
-						description:
-							'Check internal logical consistency and argument soundness (1 check per statement)',
-					},
-					{
-						name: 'Math',
-						value: 'math',
-						description:
-							'Check arithmetic, percentages, totals, and unit conversions (1 check per statement)',
-					},
 				],
 				default: 'fact',
 				displayOptions: {
 					show: { operation: ['check'] },
 				},
-				description: 'Which verifier to run on the submitted statements',
+				description:
+					'Which verifier to run on the submitted statements. For math or logic checks, use Review Draft with Verifiers set to Math or Logic.',
 			},
 			{
 				displayName: 'Items',
@@ -1851,7 +1895,7 @@ export class Lenz implements INodeType {
 								type: 'string',
 								default: '',
 								description:
-									'Optional context for this statement: brief entity or scope disambiguation (up to 1,000 characters, not evidence) for Fact, or surrounding text/table context (up to 10,000 characters) for Math and Logic',
+									'Optional context for this statement: brief entity or scope disambiguation (up to 1,000 characters, not evidence, Fact verifier only)',
 							},
 							{
 								displayName: 'DOI',
@@ -1876,7 +1920,7 @@ export class Lenz implements INodeType {
 								default: '',
 								placeholder: '0',
 								description:
-									'Optional 0-based index within the parent review for this verifier (from unchecked[].index or finding.review_index; with Review ID)',
+									'Deprecated: use Continue on the Review resource instead. Kept for saved workflows: 0-based index of the item within the parent review (with Review ID).',
 							},
 							{
 								displayName: 'Source Text',
@@ -1893,8 +1937,7 @@ export class Lenz implements INodeType {
 								type: 'string',
 								typeOptions: { rows: 2 },
 								default: '',
-								description:
-									'The statement to check (optional when Review ID and Review Index are set)',
+								description: 'The statement to check',
 							},
 							{
 								displayName: 'URL',
@@ -1924,12 +1967,12 @@ export class Lenz implements INodeType {
 						type: 'string',
 						default: '',
 						displayOptions: {
-							show: {
-								'/verifier': ['fact', 'math', 'logic'],
+							hide: {
+								'/verifier': ['citation'],
 							},
 						},
 						description:
-							'Optional shared context applied to any item without its own Context: brief entity or scope disambiguation (up to 1,000 characters, not evidence) for Fact, or surrounding text/table context (up to 10,000 characters) for Math and Logic',
+							'Optional shared context applied to any item without its own Context: brief entity or scope disambiguation (up to 1,000 characters, not evidence)',
 					},
 					{
 						displayName: 'Exclude Sources',
@@ -1969,7 +2012,7 @@ export class Lenz implements INodeType {
 						type: 'string',
 						default: '',
 						description:
-							'Optional review_id of an existing review to inherit its context, language, excluded sources, and supplied sources, and record findings on it',
+							'Deprecated: use Continue on the Review resource instead. Kept for saved workflows: review_id of the parent review to inherit settings from and record findings on.',
 					},
 					{
 						displayName: 'Suggest Rewrite',
@@ -2088,7 +2131,7 @@ export class Lenz implements INodeType {
 					hide: { inputSource: ['binary'] },
 				},
 				description:
-					"The text to pull the verifiable statements out of, or a single public web page, Google Doc, PDF, YouTube video, image, or audio URL. Lenz reads the page, a Google Doc, a PDF (.pdf), a YouTube video's transcript, an image (.png, .jpg, .jpeg, .webp), or an audio recording (.mp3, .m4a, .wav, .ogg, .webm), and extracts the statements from its first 50,000 characters; pages behind a login can't be read. A URL call typically takes 5-40 seconds.",
+					"The text to pull the factual statements out of, or a single public web page, Google Doc, PDF, YouTube video, image, or audio URL. Lenz reads the page, a Google Doc, a PDF (.pdf), a YouTube video's transcript, an image (.png, .jpg, .jpeg, .webp), or an audio recording (.mp3, .m4a, .wav, .ogg, .webm), and extracts the factual statements from its first 50,000 characters; pages behind a login can't be read. A URL call typically takes 5-40 seconds.",
 			},
 			{
 				displayName: 'Options',
@@ -2235,10 +2278,10 @@ export class Lenz implements INodeType {
 						displayName: 'Max Checks',
 						name: 'maxChecks',
 						type: 'number',
-						default: REVIEW_MAX_CHECKS_DEFAULT,
-						typeOptions: { minValue: 0 },
+						default: '',
+						typeOptions: { minValue: 1 },
 						description:
-							'The most checks the review runs across the draft, most check-worthy statements first: fact and citation checks, plus math, logic and visual issues found (0 or more, default 30; enter a higher number to check everything in a long draft). Clean math, logic and visual checks cost nothing. Statements past the cap are listed in unchecked.',
+							'Optional cap on how many checks the review runs across the draft, most check-worthy statements first: fact and citation checks, plus math, visual (PDF and DOCX uploads), logic and reference issues found (a whole number, 1 or more). Leave empty to check all extracted statements and citations. Clean math, visual, logic and reference checks cost nothing extra. Statements and citations past the cap are listed in unchecked; run them with Continue. To extract factual statements without checking them, use Extract Statements.',
 					},
 					{
 						displayName: 'Max Wait (Seconds)',
@@ -2273,38 +2316,7 @@ export class Lenz implements INodeType {
 						displayName: 'Verifiers',
 						name: 'verifiers',
 						type: 'multiOptions',
-						options: [
-							{
-								name: 'Citation',
-								value: 'citation',
-								description: 'Verify cited URLs, DOIs, and legal references against their sources',
-							},
-							{
-								name: 'Fact',
-								value: 'fact',
-								description: 'Verify factual statements against primary and authoritative sources',
-							},
-							{
-								name: 'Logic',
-								value: 'logic',
-								description: 'Check internal logical consistency and structural references',
-							},
-							{
-								name: 'Math',
-								value: 'math',
-								description: 'Check arithmetic, percentages, totals, and unit conversions',
-							},
-							{
-								name: 'Reference',
-								value: 'reference',
-								description: 'Check internal document cross-references (sections, tables, figures, appendices)',
-							},
-							{
-								name: 'Visual',
-								value: 'visual',
-								description: 'Check figures, charts, and tables in uploaded PDF and Word documents',
-							},
-						],
+						options: REVIEW_VERIFIER_OPTIONS,
 						default: [],
 						description: 'Optional subset of verifiers to run. Leave empty to run all six verifiers.',
 					},
@@ -2352,9 +2364,65 @@ export class Lenz implements INodeType {
 				default: '',
 				required: true,
 				displayOptions: {
-					show: { operation: ['getReview', 'exportReview', 'cancelReview'] },
+					show: { operation: ['getReview', 'continueReview', 'exportReview', 'cancelReview'] },
 				},
 				description: 'The review_id Review Draft returned',
+			},
+			{
+				displayName: 'Options',
+				name: 'continueOptions',
+				type: 'collection',
+				placeholder: 'Add Option',
+				default: {},
+				displayOptions: {
+					show: { operation: ['continueReview'] },
+				},
+				options: [
+					{
+						displayName: 'Item IDs',
+						name: 'itemIds',
+						type: 'string',
+						default: '',
+						placeholder: 'itm_abc123, itm_def456',
+						description:
+							'Optional comma- or newline-separated item_id values (itm_..., up to 200), or an expression returning an array of them: unchecked items to run, or failed findings that were not charged to retry. Leave empty to run all eligible items. Cannot be combined with Verifiers.',
+					},
+					{
+						displayName: 'Max Checks',
+						name: 'maxChecks',
+						type: 'number',
+						default: '',
+						typeOptions: { minValue: 1 },
+						description:
+							'Optional cap on how many checks this continuation runs (a whole number, 1 or more). Leave empty to run all eligible items.',
+					},
+					{
+						displayName: 'Max Wait (Seconds)',
+						name: 'maxWaitSeconds',
+						type: 'number',
+						default: JOB_MAX_WAIT_DEFAULT_SECONDS,
+						typeOptions: { minValue: 10, maxValue: 900 },
+						description:
+							'With Wait for Completion on: the longest to keep polling before returning Status "timeout" with the review and run IDs. A ceiling, not a delay. Giving up never cancels the continuation; fetch it later with Get on the Review resource.',
+					},
+					{
+						displayName: 'Verifiers',
+						name: 'verifiers',
+						type: 'multiOptions',
+						options: REVIEW_VERIFIER_OPTIONS,
+						default: [],
+						description:
+							'Optional subset of verifiers to continue. Leave empty to continue all six verifiers. Cannot be combined with Item IDs.',
+					},
+					{
+						displayName: 'Wait for Completion',
+						name: 'waitForCompletion',
+						type: 'boolean',
+						default: true,
+						description:
+							'Whether to poll until the continuation finishes. Turn off to return the run ID immediately and collect the result later with Get on the Review resource, or the webhook set on the original review.',
+					},
+				],
 			},
 			{
 				displayName: 'Export Format',
@@ -2406,6 +2474,14 @@ export class Lenz implements INodeType {
 						default: false,
 						description:
 							'Whether to return only flagged findings and failures (cannot be combined with Triage Filter)',
+					},
+					{
+						displayName: 'Run ID',
+						name: 'runId',
+						type: 'string',
+						default: '',
+						description:
+							'Optional run_id of the continuation to report in the continuation block. Leave empty for the active or most recent one.',
 					},
 					{
 						displayName: 'Triage Filter',
@@ -2730,6 +2806,26 @@ export class Lenz implements INodeType {
 		// collapse onto one key — the collision 0.2.0 was released to fix.
 		const executionId = this.getExecutionId();
 		const nodeKey = bodyFingerprint({ node: node.id || node.name });
+		// Loop iterations over the same Continue Review node inside one execution
+		// share executionId, nodeKey, itemIndex, path, and body (e.g. maxChecks: 20),
+		// so include n8n's per-run index on continuations (stable across Retry On Fail
+		// of the same run, distinct across successive loop iterations).
+		const readRunIndex = (): number | undefined => {
+			const fromExecuteData =
+				typeof this.getExecuteData === 'function' ? this.getExecuteData()?.runIndex : undefined;
+			if (typeof fromExecuteData === 'number' && Number.isInteger(fromExecuteData) && fromExecuteData >= 0) {
+				return fromExecuteData;
+			}
+			if (typeof this.getWorkflowDataProxy === 'function') {
+				const proxy = this.getWorkflowDataProxy(0);
+				const fromProxy = proxy?.$runIndex ?? proxy?.$thisRunIndex;
+				if (typeof fromProxy === 'number' && Number.isInteger(fromProxy) && fromProxy >= 0) {
+					return fromProxy;
+				}
+			}
+			return undefined;
+		};
+		const runIndex = readRunIndex();
 		// The fingerprint covers the PATH as well as the body so two different
 		// endpoints with similar bodies never share an idempotency key.
 		const buildIdempotencyKey = (
@@ -2751,7 +2847,8 @@ export class Lenz implements INodeType {
 			} else {
 				bodyPrint = bodyFingerprint({ path, body });
 			}
-			return `n8n:${executionId}:${nodeKey}:${operation}:${itemIndex}:${bodyPrint}`;
+			const runSegment = operation === 'continueReview' && runIndex !== undefined ? `:r${runIndex}` : '';
+			return `n8n:${executionId}:${nodeKey}:${operation}${runSegment}:${itemIndex}:${bodyPrint}`;
 		};
 
 		// A text parameter, trimmed. n8n hands a string field an expression's raw
@@ -3017,19 +3114,24 @@ export class Lenz implements INodeType {
 			itemIndex: number,
 			waitSeconds: number,
 			opts: {
-				terminal: readonly string[];
-				pollAfterMs: (body: IDataObject) => number | undefined;
-			// `cancelled` (by Cancel Review / Cancel Citation Check, here or in another
-			// workflow) is final too: waiting on it would only end in a false timeout.
-			} = {
-				terminal: ['completed', 'failed', 'cancelled'],
-				pollAfterMs: (body) => statedPollAfterMs(body) ?? statedPollAfterMs(body.progress),
-			},
+				terminal?: readonly string[];
+				pollAfterMs?: (body: IDataObject) => number | undefined;
+				statusOf?: (body: IDataObject) => string;
+				qs?: IDataObject;
+			} = {},
 		): Promise<{
 			terminal?: IDataObject;
 			lastStatus: string;
 			lastError?: { message: string; status: number | null };
 		}> => {
+			// `cancelled` (by Cancel Review / Cancel Check, here or in another
+			// workflow) is final too: waiting on it would only end in a false timeout.
+			const terminal = opts.terminal ?? ['completed', 'failed', 'cancelled'];
+			const pollAfterMs =
+				opts.pollAfterMs ??
+				((body: IDataObject) => statedPollAfterMs(body) ?? statedPollAfterMs(body.progress));
+			const statusOf = opts.statusOf ?? ((body: IDataObject) => (body.status as string) ?? '');
+			const reqExtra = opts.qs ? { qs: opts.qs } : undefined;
 			const deadline = Date.now() + waitSeconds * 1000;
 			let lastStatus = '';
 			let pollIdx = 0;
@@ -3038,7 +3140,7 @@ export class Lenz implements INodeType {
 			while (true) {
 				let job: IDataObject;
 				try {
-					job = await lenzRequest('GET', path);
+					job = await lenzRequest('GET', path, undefined, reqExtra);
 				} catch (pollError) {
 					const code = statusCodeOf(pollError);
 					const retryable =
@@ -3064,12 +3166,12 @@ export class Lenz implements INodeType {
 				}
 				unclassifiedRetries = 0;
 				lastError = undefined;
-				const state = job.status as string;
+				const state = statusOf(job);
 				lastStatus = state || lastStatus;
-				if (opts.terminal.includes(state)) {
+				if (terminal.includes(state)) {
 					return { terminal: job, lastStatus };
 				}
-				if (!(await waitForNextPoll(pollIdx, deadline, opts.pollAfterMs(job)))) {
+				if (!(await waitForNextPoll(pollIdx, deadline, pollAfterMs(job)))) {
 					return { lastStatus, lastError };
 				}
 				pollIdx += 1;
@@ -3098,7 +3200,43 @@ export class Lenz implements INodeType {
 			);
 		};
 
-		// POST /review, /review/file, or /check. Two refusals are retried here because they
+		const parseReviewVerifiers = (
+			rawVerifiers: unknown,
+			failOption: (message: string) => never,
+		): FindingVerifier[] => {
+			if (rawVerifiers === undefined || rawVerifiers === null) {
+				return [];
+			}
+			let rawEntries: unknown[];
+			if (Array.isArray(rawVerifiers)) {
+				rawEntries = rawVerifiers;
+			} else if (typeof rawVerifiers === 'string') {
+				rawEntries = rawVerifiers.split(',');
+			} else {
+				failOption('Verifiers must be a list of verifier names');
+				rawEntries = [];
+			}
+			const cleaned: string[] = [];
+			for (const entry of rawEntries) {
+				if (typeof entry !== 'string') {
+					failOption('Verifiers must contain only verifier names');
+				}
+				const trimmed = (entry as string).trim();
+				if (trimmed) cleaned.push(trimmed);
+			}
+			const invalid = cleaned.filter(
+				(v) => !VALID_REVIEW_VERIFIER_SET.has(v as FindingVerifier),
+			);
+			if (invalid.length > 0) {
+				failOption(
+					`Invalid Verifiers value(s): ${invalid.join(', ')}. Allowed values: ${VALID_REVIEW_VERIFIERS.join(', ')}`,
+				);
+			}
+			const chosen = new Set(cleaned);
+			return VALID_REVIEW_VERIFIERS.filter((v) => chosen.has(v));
+		};
+
+		// POST /review, /review/file, /reviews/{review_id}/continue, or /check. Two refusals are retried here because they
 		// clear on their own and the request is safe to resend (same
 		// Idempotency-Key, nothing charged by a refusal):
 		//  - 429 review_in_flight / check_in_flight: three already run on the
@@ -3109,15 +3247,16 @@ export class Lenz implements INodeType {
 		//    When the body names the job, that IS the accepted job; otherwise
 		//    retry shortly, a few times.
 		const submitJob = async (
-			path: '/review' | '/review/file' | '/check',
+			path: string,
 			body: IDataObject,
 			operation: string,
 			itemIndex: number,
-			idKey: 'review_id' | 'check_id',
+			idKey: 'review_id' | 'check_id' | 'run_id',
 			multipart?: {
 				file: { filename: string; contentType: string; content: Buffer };
 				fields: Record<string, string>;
 			},
+			parentReviewId?: string,
 		): Promise<IDataObject> => {
 			const slotDeadline = Date.now() + IN_FLIGHT_WAIT_BUDGET_MS;
 			let conflicts = 0;
@@ -3132,7 +3271,18 @@ export class Lenz implements INodeType {
 					const errBody = responseBodyOf(submitError);
 					if (code === 409 && errBody.code === 'idempotency_conflict') {
 						const named = typeof errBody[idKey] === 'string' ? (errBody[idKey] as string) : '';
-						if (named) return { [idKey]: named, status: 'queued' };
+						if (named) {
+							if (idKey === 'run_id') {
+								return {
+									review_id:
+										typeof errBody.review_id === 'string' && errBody.review_id
+											? errBody.review_id
+											: (parentReviewId ?? ''),
+									continuation: { run_id: named, status: 'queued' },
+								};
+							}
+							return { [idKey]: named, status: 'queued' };
+						}
 						if (conflicts < CONFLICT_MAX_RETRIES) {
 							conflicts += 1;
 							await sleep(CONFLICT_RETRY_DELAY_MS);
@@ -3175,7 +3325,21 @@ export class Lenz implements INodeType {
 			id: string,
 			getOperation: string,
 			polled: { lastStatus: string; lastError?: { message: string; status: number | null } },
+			runId?: string,
 		): IDataObject => {
+			if (runId) {
+				return {
+					status: 'timeout',
+					passed: null,
+					review_id: id,
+					run_id: runId,
+					last_status: polled.lastStatus || null,
+					last_error: polled.lastError?.message ?? null,
+					last_error_status: polled.lastError?.status ?? null,
+					message:
+						'The continuation was still running when Max Wait ran out. The node did not cancel it: fetch it with Get Review using this review_id and run_id, or raise Max Wait (Seconds).',
+				};
+			}
 			const cancelOp = idKey === 'review_id' ? 'Cancel Review' : 'Cancel Check';
 			return {
 				status: 'timeout',
@@ -3191,7 +3355,9 @@ export class Lenz implements INodeType {
 		for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
 			// The ID of a review or check this item has already PAID for, held
 			// outside the try so the catch below can still hand it back.
-			let pendingJob: { key: 'review_id' | 'check_id'; id: string; receipt: string } | undefined;
+			let pendingJob:
+				| { key: 'review_id' | 'check_id'; id: string; runId?: string; receipt: string }
+				| undefined;
 			try {
 				const operation = this.getNodeParameter('operation', itemIndex) as string;
 
@@ -3353,7 +3519,7 @@ export class Lenz implements INodeType {
 					const failOption = (message: string): never => {
 						throw new NodeOperationError(this.getNode(), message, { itemIndex });
 					};
-					// Always send canonical top-level `max_checks` (and `suggest_edits`),
+					// Send canonical top-level `max_checks` (when set) and `suggest_edits`,
 					// never deprecated `escalate` or `max_citations`.
 					const budget = reviewBudget(options, failOption);
 					const rawContext = options.context;
@@ -3396,37 +3562,7 @@ export class Lenz implements INodeType {
 							);
 						}
 					}
-					const rawReviewVerifiers = options.verifiers;
-					let reviewVerifiers: FindingVerifier[] = [];
-					if (rawReviewVerifiers !== undefined && rawReviewVerifiers !== null) {
-						let rawEntries: unknown[];
-						if (Array.isArray(rawReviewVerifiers)) {
-							rawEntries = rawReviewVerifiers;
-						} else if (typeof rawReviewVerifiers === 'string') {
-							rawEntries = rawReviewVerifiers.split(',');
-						} else {
-							failOption('Verifiers must be a list of verifier names');
-							rawEntries = [];
-						}
-						const cleaned: string[] = [];
-						for (const entry of rawEntries) {
-							if (typeof entry !== 'string') {
-								failOption('Verifiers must contain only verifier names');
-							}
-							const trimmed = (entry as string).trim();
-							if (trimmed) cleaned.push(trimmed);
-						}
-						const invalid = cleaned.filter(
-							(v) => !VALID_REVIEW_VERIFIER_SET.has(v as FindingVerifier),
-						);
-						if (invalid.length > 0) {
-							failOption(
-								`Invalid Verifiers value(s): ${invalid.join(', ')}. Allowed values: ${VALID_REVIEW_VERIFIERS.join(', ')}`,
-							);
-						}
-						const chosen = new Set(cleaned);
-						reviewVerifiers = VALID_REVIEW_VERIFIERS.filter((v) => chosen.has(v));
-					}
+					const reviewVerifiers = parseReviewVerifiers(options.verifiers, failOption);
 					const additionalFields = this.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject;
 					const suppliedSources = parseSuppliedSources(
 						(additionalFields.supplied_sources as IDataObject | undefined)?.sources,
@@ -3440,7 +3576,7 @@ export class Lenz implements INodeType {
 						if (language) fields.language = language;
 						if (visibility) fields.visibility = visibility;
 						if (webhookUrl) fields.webhook_url = webhookUrl;
-						fields.max_checks = String(budget.max_checks);
+						if (budget.max_checks !== undefined) fields.max_checks = String(budget.max_checks);
 						if (budget.suggest_edits !== undefined) fields.suggest_edits = String(budget.suggest_edits);
 						if (reviewVerifiers.length > 0) fields.verifiers = JSON.stringify(reviewVerifiers);
 						if (suppliedSources.length > 0) fields.supplied_sources = JSON.stringify(suppliedSources);
@@ -3509,6 +3645,136 @@ export class Lenz implements INodeType {
 							? withPassed(polled.terminal)
 							: jobTimeout('review_id', reviewId, 'Get Review', polled);
 					}
+				} else if (operation === 'continueReview') {
+					const reviewId = readText('reviewId', itemIndex);
+					if (!reviewId) {
+						returnData.push({
+							json: { skipped: true, reason: 'empty_input' },
+							pairedItem: { item: itemIndex },
+						});
+						continue;
+					}
+					const options = this.getNodeParameter('continueOptions', itemIndex, {}) as IDataObject;
+					const failOption = (message: string): never => {
+						throw new NodeOperationError(this.getNode(), message, { itemIndex });
+					};
+					const wait =
+						options.waitForCompletion !== undefined ? Boolean(options.waitForCompletion) : true;
+					const waitSeconds = wait ? readWaitSeconds(itemIndex, jobWait(options.maxWaitSeconds)) : 0;
+
+					const rawItemIds = options.itemIds;
+					const itemIds: string[] = [];
+					if (rawItemIds !== undefined && rawItemIds !== null) {
+						let rawEntries: unknown[];
+						if (typeof rawItemIds === 'string') {
+							rawEntries = rawItemIds.split(/[\r\n,]+/);
+						} else if (Array.isArray(rawItemIds)) {
+							rawEntries = rawItemIds;
+						} else {
+							failOption(
+								'Item IDs must be text or an array of item_id strings, but the expression returned another type',
+							);
+							rawEntries = [];
+						}
+						const seenIds = new Set<string>();
+						for (const entry of rawEntries) {
+							if (typeof entry !== 'string') {
+								failOption(
+									'Item IDs must be text or an array of item_id strings, but the expression returned another type',
+								);
+							}
+							const itemId = (entry as string).trim();
+							if (!itemId) continue;
+							if (itemId.length > MAX_CONTINUE_ITEM_ID_CHARS) {
+								failOption(
+									`Each entry in Item IDs can be at most ${MAX_CONTINUE_ITEM_ID_CHARS} characters, got ${itemId.length}`,
+								);
+							}
+							if (!seenIds.has(itemId)) {
+								seenIds.add(itemId);
+								itemIds.push(itemId);
+							}
+						}
+						if (itemIds.length > MAX_CONTINUE_ITEM_IDS) {
+							failOption(
+								`Item IDs can hold at most ${MAX_CONTINUE_ITEM_IDS} entries, got ${itemIds.length}`,
+							);
+						}
+					}
+
+					const continueVerifiers = parseReviewVerifiers(options.verifiers, failOption);
+					if (itemIds.length > 0 && continueVerifiers.length > 0) {
+						failOption('Cannot combine Item IDs with Verifiers — set one or the other');
+					}
+
+					const maxChecks = parseMaxChecks(options.maxChecks, failOption);
+
+					const body: IDataObject = {};
+					if (itemIds.length > 0) body.item_ids = itemIds;
+					if (continueVerifiers.length > 0) body.verifiers = continueVerifiers;
+					if (maxChecks !== undefined) body.max_checks = maxChecks;
+
+					const accepted = await submitJob(
+						`/reviews/${encodeURIComponent(reviewId)}/continue`,
+						body,
+						operation,
+						itemIndex,
+						'run_id',
+						undefined,
+						reviewId,
+					);
+
+					// A 200 OK no-op (nothing eligible left) returns the full review directly
+					// with top-level `status`; a 202 Accepted receipt carries `{ review_id,
+					// continuation, poll_after_seconds }` with no top-level `status`.
+					if (typeof accepted.status === 'string') {
+						responseData = withPassed(accepted);
+					} else {
+						const returnedReviewId = asText(accepted.review_id) || reviewId;
+						const cont = asObject(accepted.continuation);
+						const runId = asText(cont.run_id);
+						if (!runId) {
+							throw new NodeOperationError(
+								this.getNode(),
+								'Lenz accepted the continuation but returned no run_id, so its progress cannot be tracked. Fetch the review with Get Review.',
+								{ itemIndex },
+							);
+						}
+						acceptedJobs.push(`review_id ${returnedReviewId} (run_id ${runId})`);
+						pendingJob = {
+							key: 'review_id',
+							id: returnedReviewId,
+							runId,
+							receipt: `The continuation was accepted and is running: fetch it with Get Review using review_id ${returnedReviewId} and run_id ${runId}.`,
+						};
+						const contStatus = asText(cont.status) || 'queued';
+						if (!wait) {
+							responseData = {
+								status: contStatus,
+								review_id: returnedReviewId,
+								run_id: runId,
+								continuation: cont,
+								...(accepted.poll_after_seconds !== undefined
+									? { poll_after_seconds: accepted.poll_after_seconds }
+									: {}),
+								message:
+									'Submitted. Fetch it with Get Review using this review_id and run_id, or wait for the webhook if the original review set one.',
+							};
+						} else {
+							const polled = await pollJob(
+								`/reviews/${encodeURIComponent(returnedReviewId)}`,
+								itemIndex,
+								waitSeconds,
+								{
+									qs: { run_id: runId },
+									statusOf: (res) => asText(asObject(res.continuation).status),
+								},
+							);
+							responseData = polled.terminal
+								? withPassed(polled.terminal)
+								: jobTimeout('review_id', returnedReviewId, 'Get Review', polled, runId);
+						}
+					}
 				} else if (operation === 'getReview') {
 					const reviewId = readText('reviewId', itemIndex);
 					if (!reviewId) {
@@ -3520,6 +3786,7 @@ export class Lenz implements INodeType {
 					}
 					const getReviewOptions = this.getNodeParameter('getReviewOptions', itemIndex, {}) as IDataObject;
 					const issuesOnly = Boolean(getReviewOptions.issuesOnly ?? false);
+					const runId = readOptionText(getReviewOptions, 'runId', itemIndex);
 					const rawTriage = (getReviewOptions.triage ?? []) as unknown;
 					const triageList = (
 						Array.isArray(rawTriage)
@@ -3554,9 +3821,12 @@ export class Lenz implements INodeType {
 							: issuesOnly
 								? ['fix', 'review', 'not_checked']
 								: [];
+					const qs: IDataObject = {};
+					if (effectiveTriage.length > 0) qs.triage = effectiveTriage;
+					if (runId) qs.run_id = runId;
 					const getReviewExtra =
-						effectiveTriage.length > 0
-							? { qs: { triage: effectiveTriage }, arrayFormat: 'repeat' as const }
+						Object.keys(qs).length > 0
+							? { qs, ...(effectiveTriage.length > 0 ? { arrayFormat: 'repeat' as const } : {}) }
 							: undefined;
 					responseData = withPassed(
 						await lenzRequest(
@@ -4029,7 +4299,11 @@ export class Lenz implements INodeType {
 			} catch (error) {
 				hydrateBinaryError(error);
 				// This item's own job, left out of the "earlier items" note.
-				const currentJob = pendingJob ? `${pendingJob.key} ${pendingJob.id}` : undefined;
+				const currentJob = pendingJob
+					? pendingJob.runId
+						? `${pendingJob.key} ${pendingJob.id} (run_id ${pendingJob.runId})`
+						: `${pendingJob.key} ${pendingJob.id}`
+					: undefined;
 				// n8n's own words for an OAuth credential that was created but never
 				// connected ("Unable to sign without access token") name a mechanism,
 				// not a fix. The request never left n8n: nothing reached Lenz and
@@ -4067,6 +4341,9 @@ export class Lenz implements INodeType {
 					// the success paths.
 					if (pendingJob) {
 						json[pendingJob.key] = pendingJob.id;
+						if (pendingJob.runId) {
+							json.run_id = pendingJob.runId;
+						}
 					}
 					const status = statusCodeOf(error);
 					if (status !== undefined) {
@@ -4076,9 +4353,19 @@ export class Lenz implements INodeType {
 					if (typeof body.code === 'string' && body.code) {
 						json.code = body.code;
 					}
-					// The review to cancel instead, when Lenz names it.
-					if (body.code === 'use_review_cancel' && typeof body.review_id === 'string' && body.review_id) {
+					// The review to cancel instead, or continuation conflict metadata, when Lenz names it.
+					if (
+						(body.code === 'use_review_cancel' || body.code === 'review_running') &&
+						typeof body.review_id === 'string' &&
+						body.review_id
+					) {
 						json.review_id = body.review_id;
+					}
+					if (body.code === 'review_running' && typeof body.run_id === 'string' && body.run_id) {
+						json.run_id = body.run_id;
+					}
+					if (body.code === 'item_not_continuable' && Array.isArray(body.item_ids)) {
+						json.item_ids = body.item_ids;
 					}
 					// Both spellings, via the shared parser. This used to read
 					// `body.retry_after` alone — a key a 429 does not carry, so
