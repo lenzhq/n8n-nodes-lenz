@@ -1,4 +1,4 @@
-### Unreleased
+### 1.0.0 (2026-12-25)
 
 ### Breaking Changes
 
@@ -19,10 +19,6 @@
 - **Review ID** and **Review Index** on Check Statements are deprecated in favor of **Review → Continue**. Both parameter keys stay in place, so saved workflows that use them keep working.
 - **Extract → Extract Statements** is now described as factual statement extraction, and **Review Draft** names all six verifiers (`fact`, `citation`, `math`, `visual` on `.pdf` and `.docx` files, `logic`, and `reference`). Descriptions only: requests and output are unchanged.
 - **Max Checks** on **Review Draft** no longer stops at 100. A higher number used to be refused; it is now used as entered.
-
-### 1.0.0 (2026-12-24)
-
-### Breaking Changes
 
 - Clean-slate node `version: 3` exposing only the five canonical resources (**Review**, **Extract**, **Check**, **Certificate**, and **Account**) and removing retired 1.x versions/operations (#139).
 - All optional parameters are now nested in operation **Options** collections (`reviewOptions`, `extractOptions`, `checkOptions`, `getReviewOptions`), with `verifier` and `inputSource` marked required — resolving all 27 `@n8n/community-nodes/non-required-fields-in-collection` warnings from n8n Creators Portal review.
