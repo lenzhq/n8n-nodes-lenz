@@ -31,6 +31,7 @@ describe('Lenz v3 canonical parameter schema', () => {
 
 	it.each([
 		['reviewDraft', ['inputSource', 'binaryPropertyName', 'draft', 'reviewOptions', 'additionalFields']],
+		['continueReview', ['reviewId', 'continueOptions']],
 		['getReview', ['reviewId', 'getReviewOptions']],
 		['listReviews', ['returnAll', 'limit', 'reviewFilters']],
 		['cancelReview', ['reviewId']],
@@ -73,6 +74,13 @@ describe('Lenz v3 canonical parameter schema', () => {
 			'waitForCompletion',
 			'webhookUrl',
 		]);
+		expect(collectionKeys('continueOptions')).toEqual([
+			'itemIds',
+			'maxChecks',
+			'maxWaitSeconds',
+			'verifiers',
+			'waitForCompletion',
+		]);
 		expect(collectionKeys('extractOptions')).toEqual([
 			'context',
 			'endPage',
@@ -81,7 +89,7 @@ describe('Lenz v3 canonical parameter schema', () => {
 			'locate',
 			'startPage',
 		]);
-		expect(collectionKeys('getReviewOptions')).toEqual(['issuesOnly', 'triage']);
+		expect(collectionKeys('getReviewOptions')).toEqual(['issuesOnly', 'runId', 'triage']);
 		expect(collectionKeys('reviewFilters')).toEqual(['createdAfter', 'status']);
 		expect(collectionKeys('checkFilters')).toEqual(['createdAfter', 'reviewId', 'status', 'verifier']);
 		expect(collectionKeys('certificateFilters')).toEqual([
@@ -91,7 +99,7 @@ describe('Lenz v3 canonical parameter schema', () => {
 			'status',
 		]);
 
-		for (const name of ['reviewOptions', 'checkOptions']) {
+		for (const name of ['reviewOptions', 'continueOptions', 'checkOptions']) {
 			const wait = (props.find((p) => p.name === name)?.options as INodeProperties[]).find(
 				(o) => o.name === 'maxWaitSeconds',
 			);
@@ -113,8 +121,11 @@ describe('Lenz v3 canonical parameter schema', () => {
 		expect(fieldNames).toEqual(['cite', 'doi', 'published_date', 'text', 'title', 'url']);
 	});
 
-	it('check omits depth and exposes items.review_index + checkOptions.reviewId', () => {
+	it('check exposes fact and citation verifiers, omits depth, and preserves backwards-compat review_index + reviewId keys', () => {
 		const checkProps = forOperation('check');
+		const verifierProp = checkProps.find((p) => p.name === 'verifier');
+		const verifierValues = ((verifierProp?.options as Array<{ value: string }>) ?? []).map((o) => o.value);
+		expect(verifierValues).toEqual(['citation', 'fact']);
 		expect(checkProps.some((p) => p.name === 'depth')).toBe(false);
 		expect(checkProps.some((p) => p.name === 'citationIndexes')).toBe(false);
 		const itemsProp = checkProps.find((p) => p.name === 'items');
@@ -147,7 +158,7 @@ describe('Lenz v3 canonical parameter schema', () => {
 
 		const checkOpts = props.find((p) => p.name === 'checkOptions')?.options as INodeProperties[];
 		expect(checkOpts.find((o) => o.name === 'context')?.displayOptions).toEqual({
-			show: { '/verifier': ['fact', 'math', 'logic'] },
+			show: { '/verifier': ['fact'] },
 		});
 		expect(checkOpts.find((o) => o.name === 'excludeSources')?.displayOptions).toEqual({
 			show: { '/verifier': ['fact'] },

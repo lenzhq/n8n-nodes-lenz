@@ -43,7 +43,7 @@ Generated from `n8n-nodes-lenz`. Do not hand-edit.
 | `operation` | What it does | Parameters |
 |---|---|---|
 | `cancelCheck` | Stop a running check. You pay only for the items it completed; the rest is refunded. A check that already finished is returned unchanged. | `checkId`**\*** |
-| `check` | Run the fact, citation, math, or logic verifier on up to 20 statements | `verifier`**\***, `items`, `checkOptions` (`context` *(fact/math/logic only)*, `excludeSources` *(fact only)*, `language`, `maxWaitSeconds`, `reviewId`, `suggestRewrite`, `visibility`, `waitForCompletion`, `webhookUrl`), `additionalFields` (`supplied_sources`) |
+| `check` | Run the fact or citation verifier on up to 20 statements | `verifier`**\***, `items`, `checkOptions` (`context` *(fact only)*, `excludeSources` *(fact only)*, `language`, `maxWaitSeconds`, `reviewId`, `suggestRewrite`, `visibility`, `waitForCompletion`, `webhookUrl`), `additionalFields` (`supplied_sources`) |
 | `deleteCheck` | Permanently delete a check and its stored statements and findings | `checkId`**\*** |
 | `getCheck` | Retrieve a check by its ID | `checkId`**\*** |
 | `listChecks` | Retrieve the checks stored in your Lenz account | `returnAll`, `limit`, `checkFilters` (`createdAfter`, `reviewId`, `status`, `verifier`) |
@@ -52,17 +52,18 @@ Generated from `n8n-nodes-lenz`. Do not hand-edit.
 
 | `operation` | What it does | Parameters |
 |---|---|---|
-| `extract` | Pull verifiable statements out of text, an uploaded file (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm), or a public web page, Google Doc, PDF, YouTube video, image, or audio URL. 1 check per call that returns at least one statement (a call that finds none, or is answered from the cache, costs nothing), capped at 1,000 calls per account per day, shared across your API keys (resets 00:00 UTC). | `inputSource`**\***, `binaryPropertyName`**\*** *(when `inputSource: "binary"`)*, `text`**\*** *(when `inputSource: "text"`)*, `extractOptions` (`context` *(text only)*, `endPage` *(binary only)*, `focus`, `language`, `locate`, `startPage` *(binary only)*) |
+| `extract` | Pull factual statements out of text, an uploaded file (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm), or a public web page, Google Doc, PDF, YouTube video, image, or audio URL. 1 check per call that returns at least one statement (a call that finds none, or is answered from the cache, costs nothing), capped at 1,000 calls per account per day, shared across your API keys (resets 00:00 UTC). | `inputSource`**\***, `binaryPropertyName`**\*** *(when `inputSource: "binary"`)*, `text`**\*** *(when `inputSource: "text"`)*, `extractOptions` (`context` *(text only)*, `endPage` *(binary only)*, `focus`, `language`, `locate`, `startPage` *(binary only)*) |
 
 ### `resource: "review"` — Review
 
 | `operation` | What it does | Parameters |
 |---|---|---|
 | `cancelReview` | Stop a running review and every check it is running. You pay only for what it delivered; the rest is refunded. A review that already finished is returned unchanged. | `reviewId`**\*** |
+| `continueReview` | Run the unchecked items of an existing review, resume any pending verifiers, or retry failed items that were not charged. Findings are added to the same review. | `reviewId`**\***, `continueOptions` (`itemIds`, `maxChecks`, `maxWaitSeconds`, `verifiers`, `waitForCompletion`) |
 | `exportReview` | Download an annotated Word document (.docx) with inline verification comments for a completed text or file review | `reviewId`**\***, `binaryPropertyName`**\*** |
-| `getReview` | Retrieve a review by its ID | `reviewId`**\***, `getReviewOptions` (`issuesOnly`, `triage`) |
+| `getReview` | Retrieve a review by its ID | `reviewId`**\***, `getReviewOptions` (`issuesOnly`, `runId`, `triage`) |
 | `listReviews` | Retrieve the reviews stored in your Lenz account | `returnAll`, `limit`, `reviewFilters` (`createdAfter`, `status`) |
-| `reviewDraft` | Review a whole draft, URL, or uploaded file (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm): find its statements and run the fact, citation, math, and logic checks on them (plus visual checks on .pdf and .docx files) | `inputSource`**\***, `binaryPropertyName`**\*** *(when `inputSource: "binary"`)*, `draft`**\*** *(when `inputSource: "text"`)*, `reviewOptions` (`context` *(text only)*, `endPage` *(binary only)*, `excludeSources`, `language`, `maxChecks`, `maxWaitSeconds`, `startPage` *(binary only)*, `suggestEdits`, `verifiers`, `visibility`, `waitForCompletion`, `webhookUrl`), `additionalFields` (`supplied_sources`) |
+| `reviewDraft` | Review a whole draft, URL, or uploaded file (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm): find its statements and run up to six verifiers on them: fact, citation, math, visual (.pdf and .docx files only), logic, and reference | `inputSource`**\***, `binaryPropertyName`**\*** *(when `inputSource: "binary"`)*, `draft`**\*** *(when `inputSource: "text"`)*, `reviewOptions` (`context` *(text only)*, `endPage` *(binary only)*, `excludeSources`, `language`, `maxChecks`, `maxWaitSeconds`, `startPage` *(binary only)*, `suggestEdits`, `verifiers`, `visibility`, `waitForCompletion`, `webhookUrl`), `additionalFields` (`supplied_sources`) |
 
 `*` = required. Parameters not listed for an operation are not shown by the node and
 must not appear in the workflow JSON for it.
@@ -75,13 +76,13 @@ must not appear in the workflow JSON for it.
 
 Pick the resource and operation that match the shape of the input:
 
-- **`resource: "review"`, `operation: "reviewDraft"` — whole-document default.** Checks a whole draft in one call across up to six verifiers: `fact`, `citation`, `math`, `visual` (on `.pdf` and `.docx` uploads), `logic`, and `reference` (narrow optionally via `reviewOptions.verifiers`). Accepts plain text up to **150,000 characters** (`draft`), a single public `http(s)` URL (web page, Google Doc, PDF, YouTube video, image, or audio recording, read up to **50,000 characters**), or a binary file (`inputSource: "binary"` with `binaryPropertyName`, `.docx`, `.pdf` up to 300 pages with optional `reviewOptions.startPage` / `reviewOptions.endPage`, image, or audio up to 10 MB; login-gated pages on Facebook, Instagram, Threads, and LinkedIn cannot be read). `reviewOptions.maxChecks` (`0` to `100`, default `30`) caps total checks across the draft, most check-worthy statements first; any remaining statements and citations come back in `unchecked[]`. Set `reviewOptions.suggestEdits: true` (`0` extra checks) when character-offset inline edits (`suggestion.edits`) are wanted alongside `suggestion.rewrite`.
-- **`resource: "extract"`, `operation: "extract"` — pull statements out without checking them.** Extracts atomic, self-contained statements (`statements[]`: `[{ statement, positions }]`) from text, a public URL (up to 50,000 characters), or a binary upload. Standalone `extract` costs **1 check** per uncached call returning at least one statement (**0 checks** when no statements are found or on a cache hit), capped at **1,000 calls per account per day** (resets `00:00 UTC`). Use `extract` before `check` only when something happens **between** extraction and checking: narrowing with `extractOptions.focus` (up to 300 characters, `0` extra checks), filtering or deduplicating in code, asking a person which statements to verify, or routing different statements to different verifiers. When the whole document is being checked directly, use `reviewDraft` instead (extraction inside `reviewDraft` has no separate extraction fee).
-- **`resource: "check"`, `operation: "check"` — run one verifier on 1 to 20 statements.** Runs `verifier` (`"fact"`, `"citation"`, `"math"`, or `"logic"`) on up to `20` items and returns `findings[]` plus top-level `passed` (also supports `getCheck`, `listChecks`, `cancelCheck`, and `deleteCheck`):
+- **`resource: "review"`, `operation: "reviewDraft"` — whole-document default.** Checks a whole draft in one call across up to six verifiers: `fact`, `citation`, `math`, `visual` (on `.pdf` and `.docx` uploads), `logic`, and `reference` (narrow optionally via `reviewOptions.verifiers`). Accepts plain text up to **150,000 characters** (`draft`), a single public `http(s)` URL (web page, Google Doc, PDF, YouTube video, image, or audio recording, read up to **50,000 characters**), or a binary file (`inputSource: "binary"` with `binaryPropertyName`, `.docx`, `.pdf` up to 300 pages with optional `reviewOptions.startPage` / `reviewOptions.endPage`, image, or audio up to 10 MB; login-gated pages on Facebook, Instagram, Threads, and LinkedIn cannot be read). `reviewOptions.maxChecks` (`0` to `100`, default `30`) caps total checks across the draft, most check-worthy statements first; any remaining statements and citations come back in `unchecked[]`, each with an `item_id` (`itm_...`), and verifiers that still have items to find are listed in `pending_verifiers`; run both with `continueReview`. Set `reviewOptions.suggestEdits: true` (`0` extra checks) when character-offset inline edits (`suggestion.edits`) are wanted alongside `suggestion.rewrite`.
+- **`resource: "review"`, `operation: "continueReview"` — check what an existing review left unchecked.** Takes `reviewId` and adds new findings to the same review. With no `continueOptions`, it checks every eligible `unchecked[]` item and resumes any verifiers in `pending_verifiers`, across all six verifiers. Narrow it with either `continueOptions.itemIds` (up to `200` comma- or newline-separated `item_id` values, or an array expression; also retries failed `findings[]` items that were not charged) or `continueOptions.verifiers` (a subset of the six) — never both. `continueOptions.maxChecks` (`1` or more) caps the run; omit it to run all eligible items. The webhook URL, visibility, language, supplied sources, and excluded sources carry over from the original review. When nothing eligible remains, it returns the full review at **0 checks**. Only one continuation can be active per review at a time (HTTP `409`, `review_running`).
+- **`resource: "extract"`, `operation: "extract"` — pull factual statements out without checking them.** Extracts atomic, self-contained **factual** statements (`statements[]`: `[{ statement, positions }]`) from text, a public URL (up to 50,000 characters), or a binary upload. Standalone `extract` costs **1 check** per uncached call returning at least one statement (**0 checks** when no statements are found or on a cache hit), capped at **1,000 calls per account per day** (resets `00:00 UTC`). Use `extract` before `check` only when something happens **between** extraction and checking: narrowing with `extractOptions.focus` (up to 300 characters, `0` extra checks), filtering or deduplicating in code, asking a person which statements to verify, or routing different statements to different verifiers. When the whole document is being checked directly, use `reviewDraft` instead (extraction inside `reviewDraft` has no separate extraction fee).
+- **`resource: "check"`, `operation: "check"` — run one verifier on 1 to 20 statements.** Runs `verifier` (`"fact"` or `"citation"`) on up to `20` items and returns `findings[]` plus top-level `passed` (also supports `getCheck`, `listChecks`, `cancelCheck`, and `deleteCheck`):
   - `verifier: "fact"` — adaptive multi-model verification against primary and authoritative sources (**1 check** per statement). When a statement escalates to the full four-stage pipeline (**Framing → Research → Panel Review → Conclusion**, with three independent reviewers on models from different vendors), that escalation is prepaid at **0 extra checks**. There is **no `depth` parameter** on `check` — never emit one.
   - `verifier: "citation"` — checks whether each cited URL, DOI, statute, regulation, or case exists and supports what the statement attributes to it (**1 check** per checked citation; unreadable or cached sources cost **0 checks**). Each item requires `statement` plus one locator (`url`, `doi`, or `cite`), with optional `source_text` and `published_date`.
-  - `verifier: "math"` — closed-book check of arithmetic, percentages, table sums, rates, and unit conversions (**0 checks** when clean — clean items pass silently without emitting a finding; **1 check** per surfaced issue).
-  - `verifier: "logic"` — closed-book check of internal logical consistency (**0 checks** when clean; **1 check** per surfaced issue).
+  - `math` and `logic` are deprecated on `check` — never emit them there. Use `reviewDraft` with `reviewOptions.verifiers` set to `["math"]` or `["logic"]` instead.
 - **`resource: "certificate"`, `operation: "listCertificates"` or `"getCertificate"`** — lists (`certificateFilters`: `status`, `reviewId`, `checkId`, `createdAfter`) or retrieves signed Covered Verification warranty certificates by `certificate_id`.
 - **`resource: "account"`, `operation: "usage"` or `"webhookSecret"`** — `usage` inspects the account's check balance (`credits.remaining`), per-capability costs (`costs`), daily `extract` cap, and `plan`; `webhookSecret` generates or retrieves the signing secret required before passing a `webhookUrl` over OAuth.
 
@@ -91,9 +92,9 @@ Do not set narrowing or unverified-rewrite options silently — mention them if 
 
 - **`reviewOptions.context` on `reviewDraft`** (text reviews only, not binary uploads): optional brief surrounding text or title (up to `1,500` characters) used only to disambiguate subjects and pronouns in `draft` — not extracted, checked, or treated as evidence.
 - **`reviewOptions.excludeSources` on `reviewDraft`** (text and binary uploads): optional comma- or newline-separated URLs, DOIs, or bare domains (up to `20` entries) excluded from fact search evidence (citations still inspect the cited page itself).
-- **`checkOptions.context` on `check`** (shared `checkOptions.context` or per-item `items.item[].context`): up to `1,000` characters on `fact` (disambiguates pronouns, dates, or named entities — never treated as evidence) and up to `10,000` characters on `math` and `logic`. Omit on `citation`.
+- **`checkOptions.context` on `check` (`fact` only)** (shared `checkOptions.context` or per-item `items.item[].context`): up to `1,000` characters that disambiguate pronouns, dates, or named entities — never treated as evidence. Omit on `citation`.
 - **`checkOptions.excludeSources` on `check` (`fact` only)**: comma- or newline-separated URLs, DOIs, or bare domains (up to `20` entries) excluded from retrieval so the caller's own domain or prior drafts cannot verify a new draft.
-- **`checkOptions.reviewId` + `items.item[].review_index` on `check`**: links a check to an existing review (`review_id`), inheriting its context, language, excluded sources, and supplied sources and recording findings onto it — filter `review.unchecked[]` by `item.verifier` (`"fact"` or `"citation"`; skip `"visual"`, which is not supported on `check`) so each `check` call runs a single matching `verifier` on up to `20` `{ review_index: item.index }` entries, or pass `finding.review_index` from a parent review finding (`fact`, `citation`, `math`, or `logic`; not `visual`).
+- **`getReviewOptions.runId` on `getReview`**: reports a specific continuation run in the `continuation` block. Omit it for the active or most recent continuation. Pair it with the `run_id` that `continueReview` returns when `waitForCompletion` is `false` or the wait times out.
 - **`checkOptions.suggestRewrite` on `check` / `reviewOptions.suggestEdits` on `reviewDraft`** (`0` extra checks): adds proposed corrections (`suggestion.rewrite` and, on reviews, `suggestion.edits`). Proposed rewrites and edits are not independently re-verified — route them to a reviewer rather than overwriting text silently.
 - **`extractOptions.focus` on `extract`** (`0` extra checks, max `300` characters): keeps only extracted statements matching the hint. When none match, `status` is `"no_match"` with `statements: []` — unfocused statements are never substituted.
 - **`extractOptions.context` on `extract`** (text extractions only, not binary uploads or bare URLs): optional brief surrounding text or title (up to `1,500` characters) used only to disambiguate subjects and pronouns in `text` — not extracted or treated as evidence.
@@ -120,7 +121,19 @@ Match the exact parameter structures n8n expects at `typeVersion: 3`:
     }
   }
   ```
-- **`check` (`fact`, `math`, `logic`):**
+- **`continueReview`:**
+  ```json
+  {
+    "resource": "review",
+    "operation": "continueReview",
+    "reviewId": "={{ $json.review_id }}",
+    "continueOptions": {
+      "maxChecks": 20
+    }
+  }
+  ```
+  Optional settings (`itemIds`, `maxChecks`, `maxWaitSeconds`, `verifiers`, `waitForCompletion`) live under `continueOptions`. Leave it as `{}` to run everything eligible.
+- **`check` (`fact`):**
   ```json
   {
     "resource": "check",
@@ -133,13 +146,13 @@ Match the exact parameter structures n8n expects at `typeVersion: 3`:
     }
   }
   ```
-  `items` also accepts an expression evaluating to an array of up to `20` `{ statement, context?, url?, doi?, cite?, source_text?, published_date?, review_index? }` objects (for example `"items": "={{ $json.batch }}"`). Optional settings on `check` (`context`, `excludeSources`, `language`, `maxWaitSeconds`, `reviewId`, `suggestRewrite`, `visibility`, `waitForCompletion`, `webhookUrl`) live under `checkOptions`.
+  `items` also accepts an expression evaluating to an array of up to `20` `{ statement, context?, url?, doi?, cite?, source_text?, published_date? }` objects (for example `"items": "={{ $json.batch }}"`). Optional settings on `check` (`context`, `excludeSources`, `language`, `maxWaitSeconds`, `suggestRewrite`, `visibility`, `waitForCompletion`, `webhookUrl`) live under `checkOptions`.
 
 ## Output shapes and branching
 
-### `reviewDraft` / `getReview` and `check` / `getCheck`
+### `reviewDraft` / `continueReview` / `getReview` and `check` / `getCheck`
 
-With `waitForCompletion: true` (the default), both return one item per input item carrying `passed`, `status`, `result`, `stats`, and `findings[]`:
+With `waitForCompletion: true` (the default), these return one item per input item carrying `passed`, `status`, `result`, `stats`, and `findings[]`:
 
 ```json
 {
@@ -155,7 +168,7 @@ With `waitForCompletion: true` (the default), both return one item per input ite
   "findings": [
     {
       "index": 0,
-      "review_index": 0,
+      "item_id": "itm_...",
       "verifier": "fact",
       "status": "completed",
       "triage": "fix",
@@ -173,7 +186,7 @@ With `waitForCompletion: true` (the default), both return one item per input ite
     }
   ],
   "unchecked": [
-    { "verifier": "fact", "index": 30, "statement": "...", "citation": null, "positions": [] }
+    { "item_id": "itm_...", "verifier": "fact", "index": 30, "statement": "...", "citation": null, "positions": [] }
   ],
   "credits": { "charged": 1 }
 }
@@ -185,9 +198,10 @@ Canonical `result`, `findings[].triage`, and `findings[].verdict` (entries in `f
 
 - **Accuracy verifiers (`fact`, `math`, `logic`):** `"Accurate"`, `"Mostly accurate"` (`triage: "ok"`, or `"review"` when `confidence === "low"`); `"Mixed"`, `"No Public Record"` (`triage: "review"`); `"Mostly inaccurate"`, `"Inaccurate"` (`triage: "fix"`, or `"review"` when `confidence === "low"`). `"No Public Record"` means public sources neither confirm nor refute the statement — on both `reviewDraft` and `check` it sets `triage: "review"` (`result: "needs_review"` when no `"fix"` findings exist, top-level `passed: false`), so inspect `finding.verdict === "No Public Record"` if you want uncorroborated statements routed separately from contradicted ones.
 - **Citation verifiers (`citation`, `visual`):** `"Supported"` (`triage: "ok"`), `"Partly supported"` (`triage: "review"`), `"Contradicted"` and `"Unsupported"` (`triage: "fix"`), `"Not checked"` (`triage: "not_checked"`, or `"review"` on `"inconclusive"` / `"unclear_pairing"`; when every finding is `"not_checked"`, job `result` is `"unchecked"` and top-level `passed` is `false`).
-- **Internal verifiers (`math`, `visual`, `logic`):** clean checks pass silently and emit no finding; surfaced findings carry `triage: "fix"` or `"review"`, and failed checks carry `triage: "not_checked"`.
+- **Internal verifiers (`math`, `visual`, `logic`, `reference`):** clean checks pass silently and emit no finding; surfaced findings carry `triage: "fix"` or `"review"`, and failed checks carry `triage: "not_checked"`.
 - **`finding.fact.coverage`:** owner-only warranty status and signed certificate metadata on qualifying Pro and Scale `fact` findings (`null` or absent otherwise; never present on `citation`, `math`, `visual`, or `logic`).
-- **`finding.review_index` & `unchecked[].verifier`:** when present, `finding.review_index` is the 0-based index within the parent review for that verifier (usable as `items[].review_index` with `reviewId` on `check` for `fact`, `citation`, `math`, or `logic`, not `visual`; absent on older payloads or standalone checks without a parent review). `unchecked[]` entries carry `verifier` (`"fact"`, `"citation"`, or `"visual"`); only `"fact"` and `"citation"` can be passed to `check`.
+- **`item_id` & `pending_verifiers` (reviews only):** `item_id` (`itm_...`) identifies an `unchecked[]` entry or a finding within its review. Pass the ones you want to `continueReview` as `continueOptions.itemIds`: any eligible `unchecked[]` item, or a failed finding that was not charged. Items that already completed, or failed and were billed, return HTTP `409` (`item_not_continuable`). `pending_verifiers` lists verifiers that still have items to find; `continueReview` without `itemIds` resumes them.
+- **`continuation` (continued reviews only):** `{ run_id, status, progress, credits, failure }` for one continuation run. `continuation.status` ends as `"completed"`, `"failed"`, or `"cancelled"`. If the original review set a webhook URL, Lenz sends `review.continuation.completed`, `review.continuation.failed`, or `review.continuation.cancelled` to it.
 
 ### `extract`
 
@@ -328,12 +342,12 @@ Then wire that **Code** node straight into `check` with `"items": "={{ $json.bat
 ## Rules
 
 1. **Omit the `credentials` block.** You cannot know my credential ID, and a placeholder ID pastes as a broken reference. Left out, n8n lets me select my credential in one click.
-2. **Use `typeVersion: 3` and the exact `type`, `resource`, `operation`, and parameter names in the generated table above.** Never emit retired v1 resources or operations (`claim`, `verification`, `assess`, `verify`, `verifyBatch`, `select`, `checkCitations`), and never invent parameters (`depth` on `check`, `escalate` on `reviewDraft`, or `citationOptions`).
-3. **Respect item and budget caps.** `check` accepts at most `20` items per call; `reviewDraft` `reviewOptions.maxChecks` accepts `0` to `100` (default `30`).
-4. **Warn about serial polling latency on loops.** With `waitForCompletion: true` (the default inside `reviewOptions` / `checkOptions`), items execute sequentially and each review or full fact check can run for up to minutes (ceiling `maxWaitSeconds`, default `600`). For large batches, suggest `waitForCompletion: false` with a `webhookUrl` or note the wall-clock time.
+2. **Use `typeVersion: 3` and the exact `type`, `resource`, `operation`, and parameter names in the generated table above.** Never emit retired v1 resources or operations (`claim`, `verification`, `assess`, `verify`, `verifyBatch`, `select`, `checkCitations`), never invent parameters (`depth` on `check`, `escalate` on `reviewDraft`, or `citationOptions`), and never emit the deprecated `checkOptions.reviewId` or `review_index` on `check` — use `continueReview`.
+3. **Respect item and budget caps.** `check` accepts at most `20` items per call; `reviewDraft` `reviewOptions.maxChecks` accepts `0` to `100` (default `30`); `continueReview` accepts at most `200` `itemIds`, and `continueOptions.maxChecks` must be `1` or more (no default cap).
+4. **Warn about serial polling latency on loops.** With `waitForCompletion: true` (the default inside `reviewOptions` / `continueOptions` / `checkOptions`), items execute sequentially and each review or full fact check can run for up to minutes (ceiling `maxWaitSeconds`, default `600`). For large batches, suggest `waitForCompletion: false` with a `webhookUrl` or note the wall-clock time.
 5. **Prefer the smallest workflow that completes the job.** Do not insert `extract` ahead of `reviewDraft` when the whole draft is being checked directly.
 6. **If the workflow produces findings, route on them — and check `status` BEFORE `passed`.**
-   - Operations that emit `passed`: `reviewDraft`, `getReview`, `listReviews`, `cancelReview`, `check`, `getCheck`, `listChecks`, `cancelCheck` (when `waitForCompletion` is `true` on `reviewDraft` and `check`; with `waitForCompletion: false`, they return `{ status, review_id | check_id, message }` without `passed`). `extract`, `exportReview`, `deleteCheck`, `listCertificates`, `getCertificate`, `usage`, and `webhookSecret` never emit `passed`.
+   - Operations that emit `passed`: `reviewDraft`, `continueReview`, `getReview`, `listReviews`, `cancelReview`, `check`, `getCheck`, `listChecks`, `cancelCheck` (when `waitForCompletion` is `true` on `reviewDraft`, `continueReview`, and `check`; with `waitForCompletion: false`, `reviewDraft` and `check` return `{ status, review_id | check_id, message }` and `continueReview` returns `{ status, review_id, run_id, continuation, poll_after_seconds, message }`, all without `passed`). After `continueReview`, also check `continuation.status` when `continuation` is present, to catch a run that failed or was cancelled. `extract`, `exportReview`, `deleteCheck`, `listCertificates`, `getCertificate`, `usage`, and `webhookSecret` never emit `passed`.
    - Non-verdict states (`timeout`, `failed`, `cancelled`, `running`, `queued`) carry `passed: null` (or omit it), which a boolean IF evaluates as `false`. Always gate on `{{ $json.status }}` equals `"completed"` first, route non-completed runs to their own handling node, and then branch on `{{ $json.passed }}` with concrete nodes on both branches.
 7. **`language` must be one of the lowercase ISO 639-1 codes listed under the generated table, or `"auto"`.** Leave it out for English. `"auto"` is supported on `reviewDraft`, `extract`, and `check`, and answers in the language of the submitted text or page.
 
@@ -342,7 +356,7 @@ Then wire that **Code** node straight into `check` with `"items": "={{ $json.bat
 Read your own JSON back and confirm all five — fix any violation before outputting:
 
 1. Does every Lenz node set `"type": "n8n-nodes-lenz.lenz"` and `"typeVersion": 3`, using only `review`, `extract`, `check`, `certificate`, or `account` operations and parameters from the generated table?
-2. If the workflow ends in `reviewDraft`, `getReview`, `check`, or `getCheck` (with `waitForCompletion` on), does an **IF** node check `status === "completed"` before branching on `passed`, with both branches wired to real nodes?
+2. If the workflow ends in `reviewDraft`, `continueReview`, `getReview`, `check`, or `getCheck` (with `waitForCompletion` on), does an **IF** node check `status === "completed"` before branching on `passed`, with both branches wired to real nodes?
 3. Are you reading the canonical output fields (`findings[]`, `unchecked[]`, `statements[]`, `passed`) rather than retired v1 shapes, and chunking `statements` to `<= 20` items if feeding `extract` into `check`?
 4. Is the `credentials` block omitted from every node?
 5. Does the JSON parse cleanly, with every `connections` target matching an existing node `name`?
