@@ -5056,6 +5056,30 @@ describe('Lenz node - v3 upgrade guard, option validation, and real n8n paramete
 		);
 		expect(checkCitation?.checkOptions).toEqual({ waitForCompletion: false });
 
+		for (const legacyVerifier of ['math', 'logic']) {
+			const legacyCheck = NodeHelpers.getNodeParameters(
+				props,
+				{
+					resource: 'check',
+					operation: 'check',
+					verifier: legacyVerifier,
+					checkOptions: {
+						context: 'Surrounding table context',
+						excludeSources: 'should-be-hidden.com',
+						waitForCompletion: false,
+					},
+				},
+				true,
+				false,
+				{ typeVersion: 3 } as never,
+				desc,
+			);
+			expect(legacyCheck?.checkOptions).toEqual({
+				context: 'Surrounding table context',
+				waitForCompletion: false,
+			});
+		}
+
 		const extractBinary = NodeHelpers.getNodeParameters(
 			props,
 			{
@@ -5074,5 +5098,575 @@ describe('Lenz node - v3 upgrade guard, option validation, and real n8n paramete
 			desc,
 		);
 		expect(extractBinary?.extractOptions).toEqual({ startPage: 2, endPage: 5 });
+
+		const continueParams = NodeHelpers.getNodeParameters(
+			props,
+			{
+				resource: 'review',
+				operation: 'continueReview',
+				reviewId: 'rev_abc',
+				continueOptions: {
+					itemIds: 'itm_1, itm_2',
+					maxChecks: 10,
+					waitForCompletion: false,
+				},
+			},
+			true,
+			false,
+			{ typeVersion: 3 } as never,
+			desc,
+		);
+		expect(continueParams?.continueOptions).toEqual({
+			itemIds: 'itm_1, itm_2',
+			maxChecks: 10,
+			waitForCompletion: false,
+		});
+	});
+});
+
+describe('Lenz node - Continue Review, Get Review runId, and Check/Extract alignment', () => {
+	it('continueReview skips empty reviewId without making a request', async () => {
+		const { output, calls } = await runNode(
+			{ operation: 'continueReview', reviewId: '   ' },
+			noCall,
+		);
+		expect(calls).toHaveLength(0);
+		expect(output[0].json).toEqual({ skipped: true, reason: 'empty_input' });
+	});
+
+	it('continueReview submits empty body by default, URL-encodes reviewId, sends Idempotency-Key, and polls continuation.status', async () => {
+		let polls = 0;
+		const { calls, output } = await runNode(
+			{ operation: 'continueReview', reviewId: 'rev/123' },
+			(opts) => {
+				if (opts.method === 'POST') {
+					return {
+						review_id: 'rev/123',
+						continuation: {
+							run_id: 'run_456',
+							status: 'queued',
+							progress: { total: 3, completed: 0, failed: 0, remaining: 3 },
+							credits: { charged: 0 },
+							failure: null,
+						},
+						poll_after_seconds: 3,
+					};
+				}
+				polls += 1;
+				return {
+					review_id: 'rev/123',
+					status: 'completed',
+					result: polls < 2 ? 'clean' : 'needs_review',
+					poll_after_seconds: polls < 2 ? 2 : null,
+					continuation: {
+						run_id: 'run_456',
+						status: polls < 2 ? 'running' : 'completed',
+						progress: { total: 3, completed: polls < 2 ? 1 : 3, failed: 0, remaining: polls < 2 ? 2 : 0 },
+						credits: { charged: polls < 2 ? 1 : 3 },
+						failure: null,
+					},
+					pending_verifiers: [],
+					findings: [],
+					unchecked: [],
+				};
+			},
+		);
+
+		expect(calls[0].method).toBe('POST');
+		expect(calls[0].url).toBe('/reviews/rev%2F123/continue');
+		expect(calls[0].body).toEqual({});
+		expect(calls[0].headers?.['Idempotency-Key']).toEqual(expect.stringMatching(/^n8n:/));
+		expect(calls[1].method).toBe('GET');
+		expect(calls[1].url).toBe('/reviews/rev%2F123');
+		expect(calls[1].qs).toEqual({ run_id: 'run_456' });
+		expect(polls).toBe(2);
+		expect(output[0].json).toMatchObject({
+			review_id: 'rev/123',
+			status: 'completed',
+			result: 'needs_review',
+			passed: false,
+			continuation: { run_id: 'run_456', status: 'completed' },
+		});
+	});
+
+	it('continueReview returns 200 no-op full review immediately without polling', async () => {
+		const { calls, output } = await runNode(
+			{ operation: 'continueReview', reviewId: 'rev_noop', continueOptions: { waitForCompletion: true } },
+			() => ({
+				review_id: 'rev_noop',
+				status: 'completed',
+				result: 'clean',
+				continuation: null,
+				pending_verifiers: [],
+				findings: [],
+				unchecked: [],
+				credits: { charged: 0 },
+			}),
+		);
+		expect(calls).toHaveLength(1);
+		expect(output[0].json).toMatchObject({
+			review_id: 'rev_noop',
+			status: 'completed',
+			result: 'clean',
+			passed: true,
+		});
+	});
+
+	it('continueReview with waitForCompletion: false returns continuation receipt without polling', async () => {
+		const { calls, output } = await runNode(
+			{
+				operation: 'continueReview',
+				reviewId: 'rev_async',
+				continueOptions: {
+					verifiers: ['reference', 'fact', 'reference'],
+					maxChecks: 150,
+					waitForCompletion: false,
+				},
+			},
+			() => ({
+				review_id: 'rev_async',
+				continuation: {
+					run_id: 'run_async_1',
+					status: 'queued',
+					progress: { total: 4, completed: 0, failed: 0, remaining: 4 },
+					credits: { charged: 0 },
+					failure: null,
+				},
+				poll_after_seconds: 3,
+			}),
+		);
+		expect(calls).toHaveLength(1);
+		expect(calls[0].body).toEqual({ verifiers: ['fact', 'reference'], max_checks: 150 });
+		expect(output[0].json).toMatchObject({
+			status: 'queued',
+			review_id: 'rev_async',
+			run_id: 'run_async_1',
+			poll_after_seconds: 3,
+			continuation: { run_id: 'run_async_1', status: 'queued' },
+		});
+		expect(output[0].json).not.toHaveProperty('passed');
+	});
+
+	it('continueReview fetches full review on idempotent 202 replay whose continuation is already terminal', async () => {
+		const { calls, output } = await runNode(
+			{ operation: 'continueReview', reviewId: 'rev_rep', continueOptions: { waitForCompletion: true } },
+			(opts) => {
+				if (opts.method === 'POST') {
+					return {
+						review_id: 'rev_rep',
+						continuation: { run_id: 'run_done', status: 'completed', progress: { total: 1, completed: 1, failed: 0, remaining: 0 }, credits: { charged: 1 }, failure: null },
+						poll_after_seconds: null,
+					};
+				}
+				return {
+					review_id: 'rev_rep',
+					status: 'completed',
+					result: 'clean',
+					continuation: { run_id: 'run_done', status: 'completed', progress: { total: 1, completed: 1, failed: 0, remaining: 0 }, credits: { charged: 1 }, failure: null },
+					findings: [],
+					unchecked: [],
+				};
+			},
+		);
+		expect(calls).toHaveLength(2);
+		expect(calls[1].qs).toEqual({ run_id: 'run_done' });
+		expect(output[0].json).toMatchObject({ review_id: 'rev_rep', passed: true });
+	});
+
+	it('continueReview parses comma/newline/array itemIds with deduplication and validates all option rules before submitting', async () => {
+		const fromString = await runNode(
+			{
+				operation: 'continueReview',
+				reviewId: 'rev_ids',
+				continueOptions: {
+					itemIds: ' itm_1, itm_2\nitm_1\r\n  itm_3  ',
+					waitForCompletion: false,
+				},
+			},
+			() => ({ review_id: 'rev_ids', continuation: { run_id: 'run_1', status: 'queued' } }),
+		);
+		expect(fromString.calls[0].body).toEqual({ item_ids: ['itm_1', 'itm_2', 'itm_3'] });
+
+		const fromArray = await runNode(
+			{
+				operation: 'continueReview',
+				reviewId: 'rev_ids',
+				continueOptions: {
+					itemIds: ['itm_a', '  itm_b  ', 'itm_a', ''],
+					waitForCompletion: false,
+				},
+			},
+			() => ({ review_id: 'rev_ids', continuation: { run_id: 'run_2', status: 'queued' } }),
+		);
+		expect(fromArray.calls[0].body).toEqual({ item_ids: ['itm_a', 'itm_b'] });
+
+		await expect(
+			runNode(
+				{
+					operation: 'continueReview',
+					reviewId: 'rev_bad',
+					continueOptions: { itemIds: 'itm_1', verifiers: ['fact'] },
+				},
+				noCall,
+			),
+		).rejects.toThrow(/Cannot combine Item IDs with Verifiers/);
+
+		await expect(
+			runNode(
+				{
+					operation: 'continueReview',
+					reviewId: 'rev_bad',
+					continueOptions: { maxChecks: 0 },
+				},
+				noCall,
+			),
+		).rejects.toThrow(/Max Checks must be a whole number of 1 or more/);
+
+		await expect(
+			runNode(
+				{
+					operation: 'continueReview',
+					reviewId: 'rev_bad',
+					continueOptions: { maxChecks: 1.5 },
+				},
+				noCall,
+			),
+		).rejects.toThrow(/Max Checks must be a whole number of 1 or more/);
+
+		await expect(
+			runNode(
+				{
+					operation: 'continueReview',
+					reviewId: 'rev_bad',
+					continueOptions: { maxChecks: true },
+				},
+				noCall,
+			),
+		).rejects.toThrow(/Max Checks must be a whole number of 1 or more/);
+
+		for (const badMaxChecks of [[], [5], {}]) {
+			await expect(
+				runNode(
+					{
+						operation: 'continueReview',
+						reviewId: 'rev_bad',
+						continueOptions: { maxChecks: badMaxChecks },
+					},
+					noCall,
+				),
+			).rejects.toThrow(/Max Checks must be a whole number of 1 or more/);
+		}
+
+		await expect(
+			runNode(
+				{
+					operation: 'continueReview',
+					reviewId: 'rev_bad',
+					continueOptions: { itemIds: 42 },
+				},
+				noCall,
+			),
+		).rejects.toThrow(/Item IDs must be text or an array of item_id strings/);
+
+		await expect(
+			runNode(
+				{
+					operation: 'continueReview',
+					reviewId: 'rev_bad',
+					continueOptions: { itemIds: ['itm_ok', 123] },
+				},
+				noCall,
+			),
+		).rejects.toThrow(/Item IDs must be text or an array of item_id strings/);
+
+		await expect(
+			runNode(
+				{
+					operation: 'continueReview',
+					reviewId: 'rev_bad',
+					continueOptions: { itemIds: 'x'.repeat(65) },
+				},
+				noCall,
+			),
+		).rejects.toThrow(/at most 64 characters/);
+
+		await expect(
+			runNode(
+				{
+					operation: 'continueReview',
+					reviewId: 'rev_bad',
+					continueOptions: { itemIds: Array.from({ length: 201 }, (_, i) => `itm_${i}`) },
+				},
+				noCall,
+			),
+		).rejects.toThrow(/at most 200 entries/);
+	});
+
+	it('continueReview handles missing run_id, timeout, 429 review_in_flight, 409 idempotency_conflict, and continuation 409/410 errors', async () => {
+		await expect(
+			runNode(
+				{ operation: 'continueReview', reviewId: 'rev_no_run' },
+				() => ({ review_id: 'rev_no_run', continuation: {} }),
+			),
+		).rejects.toThrow(/returned no run_id/);
+
+		let now = Date.now();
+		const nowSpy = jest.spyOn(Date, 'now').mockImplementation(() => (now += 6000));
+		try {
+			const timedOut = await runNode(
+				{
+					operation: 'continueReview',
+					reviewId: 'rev_to',
+					continueOptions: { maxWaitSeconds: 10, waitForCompletion: true },
+				},
+				(opts) => {
+					if (opts.method === 'POST') {
+						return { review_id: 'rev_to', continuation: { run_id: 'run_to', status: 'queued' } };
+					}
+					return {
+						review_id: 'rev_to',
+						status: 'completed',
+						continuation: { run_id: 'run_to', status: 'running' },
+					};
+				},
+			);
+			expect(timedOut.output[0].json).toMatchObject({
+				status: 'timeout',
+				passed: null,
+				review_id: 'rev_to',
+				run_id: 'run_to',
+				last_status: 'running',
+			});
+			expect(String(timedOut.output[0].json.message)).toContain('run_id');
+		} finally {
+			nowSpy.mockRestore();
+		}
+
+		let conflictAttempts = 0;
+		const conflictNamed = await runNode(
+			{
+				operation: 'continueReview',
+				reviewId: 'rev_conf',
+				continueOptions: { waitForCompletion: false },
+			},
+			() => {
+				conflictAttempts += 1;
+				throw apiError(409, {
+					code: 'idempotency_conflict',
+					detail: 'In flight',
+					review_id: 'rev_conf',
+					run_id: 'run_from_409',
+				});
+			},
+		);
+		expect(conflictAttempts).toBe(1);
+		expect(conflictNamed.output[0].json).toMatchObject({
+			review_id: 'rev_conf',
+			run_id: 'run_from_409',
+			status: 'queued',
+		});
+
+		let inFlightAttempts = 0;
+		const retriedInFlight = await runNode(
+			{
+				operation: 'continueReview',
+				reviewId: 'rev_if',
+				continueOptions: { waitForCompletion: false },
+			},
+			() => {
+				inFlightAttempts += 1;
+				if (inFlightAttempts === 1) {
+					throw apiError(429, { code: 'review_in_flight', detail: 'Busy', retry_after: 5 });
+				}
+				return { review_id: 'rev_if', continuation: { run_id: 'run_if', status: 'queued' } };
+			},
+		);
+		expect(inFlightAttempts).toBe(2);
+		expect(retriedInFlight.output[0].json).toMatchObject({ review_id: 'rev_if', run_id: 'run_if' });
+
+		const running409 = await runNode(
+			{ operation: 'continueReview', reviewId: 'rev_busy' },
+			() => {
+				throw apiError(409, {
+					code: 'review_running',
+					detail: 'A continuation is already running.',
+					review_id: 'rev_busy',
+					run_id: 'run_active',
+				});
+			},
+			true,
+		);
+		expect(running409.output[0].json).toMatchObject({
+			status_code: 409,
+			code: 'review_running',
+			review_id: 'rev_busy',
+			run_id: 'run_active',
+		});
+
+		const itemConflict409 = await runNode(
+			{ operation: 'continueReview', reviewId: 'rev_done', continueOptions: { itemIds: 'itm_1' } },
+			() => {
+				throw apiError(409, {
+					code: 'item_not_continuable',
+					detail: 'Item already completed.',
+					review_id: 'rev_done',
+					item_ids: ['itm_1'],
+				});
+			},
+			true,
+		);
+		expect(itemConflict409.output[0].json).toMatchObject({
+			status_code: 409,
+			code: 'item_not_continuable',
+			item_ids: ['itm_1'],
+		});
+
+		const expired410 = await runNode(
+			{ operation: 'continueReview', reviewId: 'rev_exp' },
+			() => {
+				throw apiError(410, {
+					code: 'content_expired',
+					detail: 'Review content expired.',
+					review_id: 'rev_exp',
+				});
+			},
+			true,
+		);
+		expect(expired410.output[0].json).toMatchObject({
+			status_code: 410,
+			code: 'content_expired',
+		});
+
+		// Post-submit non-retryable poll error preserves both review_id and run_id on continueOnFail and throw
+		const pollFailContinue = await runNode(
+			{ operation: 'continueReview', reviewId: 'rev_pf', continueOptions: { waitForCompletion: true } },
+			(opts) => {
+				if (opts.method === 'POST') {
+					return { review_id: 'rev_pf', continuation: { run_id: 'run_pf', status: 'queued' } };
+				}
+				throw apiError(404, { code: 'not_found', detail: 'Continuation run not found.' });
+			},
+			true,
+		);
+		expect(pollFailContinue.output[0].json).toMatchObject({
+			review_id: 'rev_pf',
+			run_id: 'run_pf',
+			status_code: 404,
+		});
+
+		await expect(
+			runNode(
+				{ operation: 'continueReview', reviewId: 'rev_pf2', continueOptions: { waitForCompletion: true } },
+				(opts) => {
+					if (opts.method === 'POST') {
+						return { review_id: 'rev_pf2', continuation: { run_id: 'run_pf2', status: 'queued' } };
+					}
+					throw apiError(404, { code: 'not_found', detail: 'Continuation run not found.' });
+				},
+			),
+		).rejects.toMatchObject({
+			description: expect.stringContaining('run_id run_pf2'),
+		});
+	});
+
+	it('getReview supports runId alone and preserves item_id, pending_verifiers, continuation, and all 6 unchecked verifiers', async () => {
+		const uncheckedItems: UncheckedItem[] = [
+			{ item_id: 'itm_f', verifier: 'fact', index: 0, statement: 'F', citation: null },
+			{ item_id: 'itm_c', verifier: 'citation', index: 0, statement: 'C', citation: 'https://example.com' },
+			{ item_id: 'itm_m', verifier: 'math', index: 0, statement: 'M', citation: null },
+			{ item_id: 'itm_v', verifier: 'visual', index: 0, statement: 'V', citation: 'Figure 1' },
+			{ item_id: 'itm_l', verifier: 'logic', index: 0, statement: 'L', citation: null },
+			{ item_id: 'itm_r', verifier: 'reference', index: 0, statement: 'R', citation: null },
+		];
+		const { calls, output } = await runNode(
+			{ operation: 'getReview', reviewId: 'rev_u', getReviewOptions: { runId: 'run_7' } },
+			() => ({
+				review_id: 'rev_u',
+				status: 'completed',
+				result: 'clean',
+				continuation: {
+					run_id: 'run_7',
+					status: 'completed',
+					progress: { total: 1, completed: 1, failed: 0, remaining: 0 },
+					credits: { charged: 1 },
+					failure: null,
+				},
+				pending_verifiers: ['reference'],
+				findings: [
+					{
+						item_id: 'itm_done',
+						index: 0,
+						verifier: 'fact',
+						status: 'completed',
+						triage: 'ok',
+						statement: 'Done.',
+						verdict: 'Accurate',
+						confidence: 'high',
+					},
+				],
+				unchecked: uncheckedItems,
+			}),
+		);
+		expect(calls[0].qs).toEqual({ run_id: 'run_7' });
+		expect(calls[0].arrayFormat).toBeUndefined();
+		expect(output[0].json).toMatchObject({
+			review_id: 'rev_u',
+			passed: true,
+			pending_verifiers: ['reference'],
+			continuation: { run_id: 'run_7', status: 'completed' },
+		});
+		expect((output[0].json.findings as Finding[])[0].item_id).toBe('itm_done');
+		expect((output[0].json.unchecked as UncheckedItem[]).map((u) => u.verifier)).toEqual([
+			'fact',
+			'citation',
+			'math',
+			'visual',
+			'logic',
+			'reference',
+		]);
+	});
+
+	it('extract operation explicitly describes factual statement extraction', () => {
+		const desc = new Lenz().description;
+		const extractOpProp = desc.properties.find(
+			(p) => p.name === 'operation' && (p.displayOptions?.show?.resource as string[] | undefined)?.includes('extract'),
+		);
+		const extractOp = (extractOpProp?.options as Array<{ value: string; description?: string; action?: string }>)?.[0];
+		expect(extractOp?.description).toMatch(/factual statements/i);
+		expect(extractOp?.action).toMatch(/factual statements/i);
+	});
+
+	it('continueReview includes runIndex in Idempotency-Key so loop iterations differ while retries of the same run stay stable', async () => {
+		const runWithIndex = async (opts: { executeDataRunIndex?: number; proxyRunIndex?: number }) => {
+			const built = createContext(
+				{
+					operation: 'continueReview',
+					reviewId: 'rev_loop',
+					continueOptions: { maxChecks: 20, waitForCompletion: false },
+				},
+				() => ({ review_id: 'rev_loop', continuation: { run_id: 'run_loop', status: 'queued' } }),
+			);
+			const ctx = built.ctx as unknown as Record<string, unknown>;
+			if (opts.executeDataRunIndex !== undefined) {
+				ctx.getExecuteData = jest.fn(() => ({ runIndex: opts.executeDataRunIndex }));
+			}
+			if (opts.proxyRunIndex !== undefined) {
+				ctx.getWorkflowDataProxy = jest.fn(() => ({ $runIndex: opts.proxyRunIndex }));
+			}
+			await new Lenz().execute.call(built.ctx);
+			return String(built.calls[0].headers?.['Idempotency-Key'] ?? '');
+		};
+
+		const iter0Attempt1 = await runWithIndex({ executeDataRunIndex: 0 });
+		const iter0Attempt2 = await runWithIndex({ executeDataRunIndex: 0 });
+		const iter1 = await runWithIndex({ executeDataRunIndex: 1 });
+		const iter2ViaProxy = await runWithIndex({ proxyRunIndex: 2 });
+
+		expect(iter0Attempt1).toBe(iter0Attempt2);
+		expect(iter0Attempt1).not.toBe(iter1);
+		expect(iter1).not.toBe(iter2ViaProxy);
+		expect(iter0Attempt1).toContain(':continueReview:r0:');
+		expect(iter1).toContain(':continueReview:r1:');
+		expect(iter2ViaProxy).toContain(':continueReview:r2:');
 	});
 });

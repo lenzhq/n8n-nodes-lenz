@@ -114,6 +114,7 @@ function parametersFor(operationValue) {
 							showInputSource: child.displayOptions?.show?.['/inputSource'],
 							hideInputSource: child.displayOptions?.hide?.['/inputSource'],
 							showVerifier: child.displayOptions?.show?.['/verifier'],
+							hideVerifier: child.displayOptions?.hide?.['/verifier'],
 						}))
 					: [],
 		}));
@@ -176,6 +177,20 @@ for (const opProp of operationProps) {
 									}
 									if (Array.isArray(c.showVerifier) && c.showVerifier.length > 0) {
 										return `\`${c.name}\` *(${c.showVerifier.join('/')} only)*`;
+									}
+									if (Array.isArray(c.hideVerifier) && c.hideVerifier.length > 0) {
+										const verifierProp = properties.find(
+											(prop) =>
+												prop.name === 'verifier' &&
+												(show(prop).operation ?? []).includes(op.value) &&
+												shownAtTypeVersion(prop),
+										);
+										const visibleVerifiers = (verifierProp?.options ?? [])
+											.map((o) => o.value)
+											.filter((v) => !c.hideVerifier.includes(v));
+										if (visibleVerifiers.length > 0) {
+											return `\`${c.name}\` *(${visibleVerifiers.join('/')} only)*`;
+										}
 									}
 									return `\`${c.name}\``;
 								})

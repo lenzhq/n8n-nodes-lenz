@@ -1,3 +1,17 @@
+### Unreleased
+
+### Features
+
+- **Review → Continue** (`continueReview`) picks up an existing review: it checks the remaining `unchecked[]` items, resumes any verifiers in `pending_verifiers`, and retries failed items that were not charged. Optional **Item IDs**, **Verifiers**, and **Max Checks** narrow the run, and findings are added to the same review.
+- **Review → Get** takes an optional **Run ID** (`getReviewOptions.runId`) to report a specific continuation in the `continuation` block.
+- Reviews with a webhook URL send `review.continuation.completed`, `review.continuation.failed`, and `review.continuation.cancelled` for their continuations.
+
+### Changes
+
+- **Check → Check Statements** now offers the **Fact** and **Citation** verifiers only. For math or logic checks, use **Review → Review Draft** with **Verifiers** set to **Math** or **Logic**. **Context** on Check Statements is shown for **Fact** only.
+- **Review ID** and **Review Index** on Check Statements are deprecated in favor of **Review → Continue**. Both parameter keys stay in place, so saved workflows that use them keep working.
+- **Extract → Extract Statements** is now described as factual statement extraction, and **Review Draft** names all six verifiers (`fact`, `citation`, `math`, `visual` on `.pdf` and `.docx` files, `logic`, and `reference`). Descriptions only: requests and output are unchanged.
+
 ### 1.0.0 (2026-12-24)
 
 ### Breaking Changes
