@@ -108,7 +108,7 @@ async function runNode(
 
 describe('Phase 4: stripped-deprecated behavioral tests (canonical operations)', () => {
 	describe('reviewDraft outgoing requests omit escalate and max_citations', () => {
-		it('POST /review sends top-level max_checks (and suggest_edits) and never escalate or max_citations', async () => {
+		it('POST /review omits max_checks when blank (and sends suggest_edits) and never escalate or max_citations', async () => {
 			const { calls } = await runNode(
 				{
 					operation: 'reviewDraft',
@@ -122,14 +122,14 @@ describe('Phase 4: stripped-deprecated behavioral tests (canonical operations)',
 			);
 
 			const body = calls[0].body as IDataObject;
-			expect(body.max_checks).toBe(30);
+			expect(body).not.toHaveProperty('max_checks');
 			expect(body.suggest_edits).toBe(true);
 			expect(body.visibility).toBe('private');
 			expect(body).not.toHaveProperty('escalate');
 			expect(body).not.toHaveProperty('max_citations');
 		});
 
-		it('POST /review/file sends max_checks and suggest_edits without escalate or max_citations', async () => {
+		it('POST /review/file omits max_checks when blank and sends suggest_edits without escalate or max_citations', async () => {
 			const { calls } = await runNode(
 				{
 					operation: 'reviewDraft',
@@ -143,7 +143,7 @@ describe('Phase 4: stripped-deprecated behavioral tests (canonical operations)',
 			);
 
 			const bodyString = (calls[0].body as Buffer).toString('utf8');
-			expect(bodyString).toContain('name="max_checks"\r\n\r\n30');
+			expect(bodyString).not.toContain('name="max_checks"');
 			expect(bodyString).toContain('name="suggest_edits"\r\n\r\ntrue');
 			expect(bodyString).not.toContain('name="escalate"');
 			expect(bodyString).not.toContain('name="max_citations"');

@@ -1385,7 +1385,7 @@ describe('Lenz node - Review', () => {
 		credits: { charged: 12 },
 	});
 
-	it('submits the draft with canonical top-level max_checks and suggest_edits (never escalate), polls, and adds passed', async () => {
+	it('submits the draft with canonical suggest_edits and omits max_checks when unset (never escalate), polls, and adds passed', async () => {
 		let polls = 0;
 		const { output, calls } = await runNode(
 			{
@@ -1409,7 +1409,6 @@ describe('Lenz node - Review', () => {
 			text: 'The Eiffel Tower opened in 1887.',
 			language: 'en',
 			visibility: 'unlisted',
-			max_checks: 30,
 			suggest_edits: true,
 		});
 		// Billable submit carries an Idempotency-Key, so an n8n retry cannot pay twice.
@@ -1996,11 +1995,11 @@ describe('Lenz node - Review', () => {
 		});
 	});
 
-	it('sends top-level max_checks (default 30) and no escalate block when no option is set', async () => {
+	it('omits max_checks and sends no escalate block when no option is set', async () => {
 		const { calls, output } = await runNode({ operation: 'reviewDraft', draft: 'x' }, (options) =>
 			options.method === 'POST' ? { review_id: 'rev_1', status: 'queued' } : completedReview('clean'),
 		);
-		expect(calls[0].body).toEqual({ text: 'x', visibility: 'private', max_checks: 30 });
+		expect(calls[0].body).toEqual({ text: 'x', visibility: 'private' });
 		expect((output[0].json as IDataObject).passed).toBe(true);
 	});
 
@@ -2337,21 +2336,29 @@ describe('Lenz node - Review hardening', () => {
 		expect((err as { description?: string }).description ?? '').toMatch(/Nothing was charged/);
 	});
 
-	it('ignores legacy escalate verdicts option and sends canonical max_checks (default 30)', async () => {
+	it('ignores legacy escalate verdicts option and omits max_checks when unset', async () => {
 		const { calls } = await runNode(
 			{ operation: 'reviewDraft', draft: 'x', reviewOptions: { verdicts: 'False, Mixed' } },
 			(options) => (options.method === 'POST' ? { review_id: 'rev_1', status: 'queued' } : { ...done, result: 'clean' }),
 		);
-		expect(calls[0].body).toEqual({ text: 'x', visibility: 'private', max_checks: 30 });
+		expect(calls[0].body).toEqual({ text: 'x', visibility: 'private' });
 		expect(calls[0].body).not.toHaveProperty('escalate');
 	});
 
 	it.each([
-		[{ maxChecks: 101 }, /Max Checks/],
+		[{ maxChecks: 0 }, /Max Checks must be a whole number of 1 or more/],
+		[{ maxChecks: -1 }, /Max Checks must be a whole number of 1 or more/],
 	])('refuses option %j before anything is charged', async (options, message) => {
 		const ctx = createContext({ operation: 'reviewDraft', draft: 'x', reviewOptions: options }, noCall);
 		await expect(new Lenz().execute.call(ctx.ctx)).rejects.toThrow(message);
 		expect(ctx.httpMock).not.toHaveBeenCalled();
+	});
+
+	it.each([1, 250, '1', ' 250 '])('sends valid Max Checks (%p) as entered', async (maxChecks) => {
+		const { calls } = await runNode({ operation: 'reviewDraft', draft: 'x', reviewOptions: { maxChecks } }, (options) =>
+			options.method === 'POST' ? { review_id: 'rev_1', status: 'queued' } : { ...done, result: 'clean' },
+		);
+		expect((calls[0].body as IDataObject).max_checks).toBe(Number(maxChecks));
 	});
 
 	it('sends the Webhook URL from Options', async () => {
@@ -2397,7 +2404,7 @@ describe('Lenz node - second review fixes', () => {
 			{ operation: 'reviewDraft', draft: 'x', reviewOptions: { verdicts: [], confidence: ['low'] } },
 			accept,
 		);
-		expect(calls[0].body).toEqual({ text: 'x', visibility: 'private', max_checks: 30 });
+		expect(calls[0].body).toEqual({ text: 'x', visibility: 'private' });
 		expect(calls[0].body).not.toHaveProperty('escalate');
 	});
 
@@ -2477,9 +2484,36 @@ describe('Lenz node - second review fixes', () => {
 		expect(String(json.error_description)).toMatch(/Nothing new was charged/);
 	});
 
-	it.each(['', null, -1, 101, 2.5])('refuses an invalid Max Checks expression (%p) before submitting', async (maxChecks) => {
+	it.each([undefined, null, '', '   '])('omits max_checks when Max Checks is blank (%p)', async (maxChecks) => {
+		const { calls } = await runNode(
+			{ operation: 'reviewDraft', draft: 'x', reviewOptions: { maxChecks, waitForCompletion: false } },
+			accept,
+		);
+		expect(calls[0].body).toEqual({ text: 'x', visibility: 'private' });
+		expect(calls[0].body).not.toHaveProperty('max_checks');
+	});
+
+	it.each([undefined, null, '', '   '])('omits max_checks from POST /review/file multipart when Max Checks is blank (%p)', async (maxChecks) => {
+		const { calls } = await runNode(
+			{
+				operation: 'reviewDraft',
+				inputSource: 'binary',
+				binaryPropertyName: 'file',
+				reviewOptions: { maxChecks, waitForCompletion: false },
+			},
+			accept,
+			false,
+			1,
+			{ typeVersion: 3 },
+			[{ file: { buffer: Buffer.from('Paris is in France.'), fileName: 'notes.txt', mimeType: 'text/plain' } }],
+		);
+		expect(calls[0].url).toBe('/review/file');
+		expect((calls[0].body as Buffer).toString('utf8')).not.toContain('name="max_checks"');
+	});
+
+	it.each([0, -1, 2.5, 'five', [], true])('refuses an invalid Max Checks expression (%p) before submitting', async (maxChecks) => {
 		const ctx = createContext({ operation: 'reviewDraft', draft: 'x', reviewOptions: { maxChecks } }, noCall);
-		await expect(new Lenz().execute.call(ctx.ctx)).rejects.toThrow(/Max Checks must be a whole number from 0 to 100/);
+		await expect(new Lenz().execute.call(ctx.ctx)).rejects.toThrow(/Max Checks must be a whole number of 1 or more/);
 		expect(ctx.httpMock).not.toHaveBeenCalled();
 	});
 
@@ -2841,6 +2875,75 @@ describe('Lenz node - file upload and export', () => {
 			expect(Buffer.from(item.binary!.exportedDoc.data, 'base64')).toEqual(docxBytes);
 		});
 
+		it('exportReview: downloads the PDF report when Export Format is PDF', async () => {
+			const { calls, output } = await runNode(
+				{ operation: 'exportReview', reviewId: 'rev_123', binaryPropertyName: 'data', exportFormat: 'pdf' },
+				() => ({ statusCode: 200, headers: {}, body: Buffer.from('%PDF-1.7') }),
+			);
+			expect(calls[0].qs).toEqual({ format: 'pdf' });
+			expect(output[0].json).toEqual({
+				review_id: 'rev_123',
+				format: 'pdf',
+				file_name: 'lenz-check-rev_123.pdf',
+				export_source: null,
+			});
+			expect(output[0].binary!.data.mimeType).toBe('application/pdf');
+		});
+
+		it('exportReview: refuses an unknown Export Format before any request', async () => {
+			const ctx = createContext({ operation: 'exportReview', reviewId: 'rev_123', exportFormat: 'constructor' }, noCall);
+			await expect(new Lenz().execute.call(ctx.ctx)).rejects.toThrow(/Export Format must be docx or pdf/);
+			expect(ctx.httpMock).not.toHaveBeenCalled();
+		});
+
+		it('normalizeUploadFile: accepts HTML, Markdown and text by name, never by type alone', () => {
+			expect(normalizeUploadFile('page.html')).toEqual({ filename: 'page.html', contentType: 'text/html' });
+			expect(normalizeUploadFile('notes.markdown')).toEqual({ filename: 'notes.markdown', contentType: 'text/markdown' });
+			expect(normalizeUploadFile('NOTES.TXT', 'text/plain; charset=utf-8')).toEqual({
+				filename: 'NOTES.TXT',
+				contentType: 'text/plain',
+			});
+			expect(normalizeUploadFile(undefined, 'text/html').filename).toBe('upload');
+			expect(normalizeUploadFile('export.html', 'application/pdf')).toEqual({
+				filename: 'export.html.pdf',
+				contentType: 'application/pdf',
+			});
+		});
+
+		it.each([
+			['notes.txt', 'text/html'],
+			['notes.md', 'application/xhtml+xml'],
+		])('refuses %s that is really %s, before any request', async (fileName, mimeType) => {
+			await expect(
+				runNode(
+					{ operation: 'reviewDraft', inputSource: 'binary', binaryPropertyName: 'file', reviewOptions: {} },
+					noCall,
+					false,
+					1,
+					{ typeVersion: 3 },
+					[{ file: { buffer: Buffer.from('<html>Sign in</html>'), fileName, mimeType } }],
+				),
+			).rejects.toThrow(/not a text file/);
+		});
+
+		it('sends a text file that an n8n node labelled application/json', async () => {
+			const { calls } = await runNode(
+				{
+					operation: 'reviewDraft',
+					inputSource: 'binary',
+					binaryPropertyName: 'file',
+					reviewOptions: { waitForCompletion: false },
+				},
+				() => ({ review_id: 'rev_1', status: 'queued' }),
+				false,
+				1,
+				{ typeVersion: 3 },
+				[{ file: { buffer: Buffer.from('Paris is in France.'), fileName: 'notes.txt', mimeType: 'application/json' } }],
+			);
+			expect(calls[0].url).toBe('/review/file');
+			expect((calls[0].body as Buffer).toString('utf8')).toContain('filename="notes.txt"');
+		});
+
 		it('exportReview: handles 409 error with binary response body', async () => {
 			const errorJson = JSON.stringify({
 				detail: 'Review is still processing',
@@ -3038,7 +3141,7 @@ describe('Lenz node - file upload and export', () => {
 			const bodyString = (capturedOptions!.body as Buffer).toString('utf8');
 
 			expect(bodyString).not.toContain('name="escalate"');
-			expect(bodyString).toContain('name="max_checks"\r\n\r\n30');
+			expect(bodyString).not.toContain('name="max_checks"');
 			expect(bodyString).toContain('name="suggest_edits"\r\n\r\ntrue');
 
 			expect(bodyString).toContain('name="supplied_sources"');
@@ -4015,12 +4118,13 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 		]);
 	});
 
-	it('reviewDraft on @version 2 sends top-level max_checks (default 30) and suggest_edits instead of escalate', async () => {
+	it('reviewDraft omits max_checks when blank, sends explicit values >= 1, and rejects invalid values', async () => {
 		const defaultRun = await runNode(
 			{
 				operation: 'reviewDraft',
 				draft: '  The Eiffel Tower is 330 metres tall.  ',
-			 reviewOptions: { waitForCompletion: false }},
+				reviewOptions: { waitForCompletion: false },
+			},
 			() => ({ review_id: 'rev_v2_default', status: 'queued' }),
 			false,
 			1,
@@ -4029,15 +4133,15 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 		expect(defaultRun.calls[0].body).toEqual({
 			text: 'The Eiffel Tower is 330 metres tall.',
 			visibility: 'private',
-			max_checks: 30,
 		});
+		expect(defaultRun.calls[0].body).not.toHaveProperty('max_checks');
 		expect(defaultRun.calls[0].body).not.toHaveProperty('escalate');
 
 		const customRun = await runNode(
 			{
 				operation: 'reviewDraft',
 				draft: 'A custom budget draft.',
-				reviewOptions: { maxChecks: 50, suggestEdits: true , waitForCompletion: false},
+				reviewOptions: { maxChecks: 50, suggestEdits: true, waitForCompletion: false },
 			},
 			() => ({ review_id: 'rev_v2_custom', status: 'queued' }),
 			false,
@@ -4051,24 +4155,24 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			suggest_edits: true,
 		});
 
-		const zeroRun = await runNode(
+		const minRun = await runNode(
 			{
 				operation: 'reviewDraft',
-				draft: 'Zero budget draft.',
-				reviewOptions: { maxChecks: 0 , waitForCompletion: false},
+				draft: 'One-check budget draft.',
+				reviewOptions: { maxChecks: 1, waitForCompletion: false },
 			},
-			() => ({ review_id: 'rev_v2_zero', status: 'queued' }),
+			() => ({ review_id: 'rev_v2_one', status: 'queued' }),
 			false,
 			1,
 			{ typeVersion: 3 },
 		);
-		expect(zeroRun.calls[0].body).toEqual({
-			text: 'Zero budget draft.',
+		expect(minRun.calls[0].body).toEqual({
+			text: 'One-check budget draft.',
 			visibility: 'private',
-			max_checks: 0,
+			max_checks: 1,
 		});
 
-		for (const bad of ['', 'five', -1, 101, 2.5]) {
+		for (const bad of [0, 'five', -1, 2.5, [], true]) {
 			await expect(
 				runNode(
 					{
@@ -4081,7 +4185,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 					1,
 					{ typeVersion: 3 },
 				),
-			).rejects.toThrow(/Max Checks must be a whole number from 0 to 100/);
+			).rejects.toThrow(/Max Checks must be a whole number of 1 or more/);
 		}
 	});
 

@@ -320,11 +320,6 @@ const CONFLICT_MAX_RETRIES = 10;
 // what every saved review node reads. The property defaults and the execute
 // fallback both read it, so they cannot drift apart.
 const JOB_MAX_WAIT_DEFAULT_SECONDS = 600;
-// Review Draft on node version 2 always sends `max_checks`, this when the
-// option is not added. Sent explicitly, not left to the API: on API version
-// 2026-10-11 an absent `max_checks` also skips the citation check, and the
-// node's Max Checks promises one budget across every verifier.
-const REVIEW_MAX_CHECKS_DEFAULT = 30;
 // How many earlier accepted IDs a hard failure names (see earlierJobsNote).
 const EARLIER_JOBS_SHOWN = 100;
 
@@ -761,7 +756,17 @@ export const EXT_TO_MIME: Record<string, string> = {
 	'.wav': 'audio/wav',
 	'.ogg': 'audio/ogg',
 	'.webm': 'audio/webm',
+	'.html': 'text/html',
+	'.htm': 'text/html',
+	'.md': 'text/markdown',
+	'.markdown': 'text/markdown',
+	'.txt': 'text/plain',
 };
+
+// Text files are accepted by their name only, as the API does, so they are not
+// in MIME_TO_EXT: `text/html` alone is what an expired link or a sign-in page
+// gives, and does not make a file a draft.
+const TEXT_EXTENSIONS = new Set(['.html', '.htm', '.md', '.markdown', '.txt']);
 
 export const SUPPORTED_UPLOAD_EXTENSIONS = EXT_TO_MIME;
 
@@ -809,7 +814,7 @@ export function normalizeUploadFile(fileName?: string, mimeType?: string): { fil
 		mime = 'audio/webm';
 	}
 
-	if (mime in SUPPORTED_UPLOAD_MIMES && !(ext in SUPPORTED_UPLOAD_EXTENSIONS)) {
+	if (mime in SUPPORTED_UPLOAD_MIMES && (!(ext in SUPPORTED_UPLOAD_EXTENSIONS) || TEXT_EXTENSIONS.has(ext))) {
 		filename = (filename || 'upload') + SUPPORTED_UPLOAD_MIMES[mime];
 	} else if (!filename) {
 		filename = 'upload';
@@ -867,8 +872,15 @@ function buildMultipartBody(
 	};
 }
 
-function parseExportFilename(contentDisposition: unknown, fallbackId: string): string {
-	const fallback = `lenz-check-${fallbackId}.docx`;
+// GET /reviews/{id}/export: the draft with the findings marked in it, or the
+// sign-off report.
+const EXPORT_MIME: Record<string, string> = {
+	docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+	pdf: 'application/pdf',
+};
+
+function parseExportFilename(contentDisposition: unknown, fallbackId: string, format: string): string {
+	const fallback = `lenz-check-${fallbackId}.${format}`;
 	if (typeof contentDisposition !== 'string') return fallback;
 
 	const sanitize = (name: string): string => {
@@ -1512,25 +1524,36 @@ export function errorBodyAsNodeReads(
 	return out;
 }
 
-// The canonical review budget: top-level `max_checks` (always sent, default
-// REVIEW_MAX_CHECKS_DEFAULT) and `suggest_edits` when set. Never sends
-// deprecated `escalate` or `max_citations`. Saved v1..1.4 nodes carrying
-// legacy `maxCitations: 0` are NOT mapped to `max_checks: 0` (which would
-// disable fact checks too).
-function reviewBudget(options: IDataObject, fail: (message: string) => never): IDataObject {
-	const raw = options.maxChecks;
-	const budget: IDataObject = {};
-	if (raw === undefined) {
-		budget.max_checks = REVIEW_MAX_CHECKS_DEFAULT;
-	} else {
-		// An empty or non-numeric expression is refused, never defaulted: the
-		// user may have meant 0.
-		const n = Number(raw);
-		if (raw === '' || raw === null || !Number.isInteger(n) || n < 0 || n > 100) {
-			fail('Max Checks must be a whole number from 0 to 100');
+const MAX_CHECKS_ERROR = 'Max Checks must be a whole number of 1 or more';
+
+function parseMaxChecks(raw: unknown, fail: (message: string) => never): number | undefined {
+	if (raw === undefined || raw === null) return undefined;
+	if (typeof raw === 'number') {
+		if (!Number.isSafeInteger(raw) || raw < 1) {
+			fail(MAX_CHECKS_ERROR);
 		}
-		budget.max_checks = n;
+		return raw;
 	}
+	if (typeof raw === 'string') {
+		const trimmed = raw.trim();
+		if (trimmed === '') return undefined;
+		const n = Number(trimmed);
+		if (!Number.isSafeInteger(n) || n < 1) {
+			fail(MAX_CHECKS_ERROR);
+		}
+		return n;
+	}
+	fail(MAX_CHECKS_ERROR);
+}
+
+// The canonical review budget: optional top-level `max_checks` (omitted when
+// blank so Lenz checks all extracted statements and citations) and
+// `suggest_edits` when set. Never sends deprecated `escalate` or
+// `max_citations`.
+function reviewBudget(options: IDataObject, fail: (message: string) => never): IDataObject {
+	const budget: IDataObject = {};
+	const maxChecks = parseMaxChecks(options.maxChecks, fail);
+	if (maxChecks !== undefined) budget.max_checks = maxChecks;
 	if (options.suggestEdits !== undefined) budget.suggest_edits = Boolean(options.suggestEdits);
 	return budget;
 }
@@ -1757,7 +1780,7 @@ export class Lenz implements INodeType {
 						name: 'Extract Statements',
 						value: 'extract',
 						description:
-							'Pull factual statements out of text, an uploaded file (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm), or a public web page, Google Doc, PDF, YouTube video, image, or audio URL. 1 check per call that returns at least one statement (a call that finds none, or is answered from the cache, costs nothing), capped at 1,000 calls per account per day, shared across your API keys (resets 00:00 UTC).',
+							'Pull factual statements out of text, an uploaded file (.docx, .pdf, .html, .md, .txt, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm), or a public web page, Google Doc, PDF, YouTube video, image, or audio URL. 1 check per call that returns at least one statement (a call that finds none, or is answered from the cache, costs nothing), capped at 1,000 calls per account per day, shared across your API keys (resets 00:00 UTC).',
 						action: 'Extract factual statements from text',
 					},
 				],
@@ -1790,8 +1813,8 @@ export class Lenz implements INodeType {
 						name: 'Export',
 						value: 'exportReview',
 						description:
-							'Download an annotated Word document (.docx) with inline verification comments for a completed text or file review',
-						action: 'Export a completed review as a word document',
+							'Download a completed review as a Word document (.docx) with the findings marked in the draft, or as a PDF sign-off report',
+						action: 'Export a completed review as a file',
 					},
 					{
 						name: 'Get',
@@ -1809,7 +1832,7 @@ export class Lenz implements INodeType {
 						name: 'Review Draft',
 						value: 'reviewDraft',
 						description:
-							'Review a whole draft, URL, or uploaded file (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm): find its statements and run up to six verifiers on them: fact, citation, math, visual (.pdf and .docx files only), logic, and reference',
+							'Review a whole draft, URL, or uploaded file (.docx, .pdf, .html, .md, .txt, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm): find its statements and run up to six verifiers on them: fact, citation, math, visual (.pdf and .docx files only), logic, and reference',
 						action: 'Review a draft',
 					},
 				],
@@ -2070,7 +2093,7 @@ export class Lenz implements INodeType {
 						name: 'Binary File',
 						value: 'binary',
 						description:
-							'An uploaded .docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, or .webm file from an input binary field (up to 10 MB)',
+							'An uploaded .docx, .pdf, .html, .md, .txt, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, or .webm file from an input binary field (up to 10 MB)',
 					},
 					{
 						name: 'Text or URL',
@@ -2094,7 +2117,7 @@ export class Lenz implements INodeType {
 					show: { operation: ['extract', 'reviewDraft'], inputSource: ['binary'] },
 				},
 				description:
-					'The name of the input binary field holding the file to upload (.docx, .pdf up to 300 pages, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, or .webm, up to 10 MB)',
+					'The name of the input binary field holding the file to upload (.docx, .pdf up to 300 pages, .html, .md, .txt, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, or .webm, up to 10 MB)',
 			},
 			{
 				displayName: 'Text',
@@ -2255,10 +2278,10 @@ export class Lenz implements INodeType {
 						displayName: 'Max Checks',
 						name: 'maxChecks',
 						type: 'number',
-						default: REVIEW_MAX_CHECKS_DEFAULT,
-						typeOptions: { minValue: 0, maxValue: 100 },
+						default: '',
+						typeOptions: { minValue: 1 },
 						description:
-							'The most checks the review runs across the draft, most check-worthy statements first: fact and citation checks, plus math, logic and visual issues found (0 to 100, default 30). Clean math, logic and visual checks cost nothing. Statements past the cap are listed in unchecked.',
+							'Optional cap on how many checks the review runs across the draft, most check-worthy statements first: fact and citation checks, plus math, visual (PDF and DOCX uploads), logic and reference issues found (a whole number, 1 or more). Leave empty to check all extracted statements and citations. Clean math, visual, logic and reference checks cost nothing extra. Statements and citations past the cap are listed in unchecked; run them with Continue. To extract factual statements without checking them, use Extract Statements.',
 					},
 					{
 						displayName: 'Max Wait (Seconds)',
@@ -2402,6 +2425,28 @@ export class Lenz implements INodeType {
 				],
 			},
 			{
+				displayName: 'Export Format',
+				name: 'exportFormat',
+				type: 'options',
+				options: [
+					{
+						name: 'PDF',
+						value: 'pdf',
+						description: 'A sign-off report that groups the findings by what needs attention. The only format for a review of a URL.',
+					},
+					{
+						name: 'Word',
+						value: 'docx',
+						description: 'The draft with the findings and suggested edits marked in it',
+					},
+				],
+				default: 'docx',
+				required: true,
+				displayOptions: {
+					show: { operation: ['exportReview'] },
+				},
+			},
+			{
 				displayName: 'Put Output File in Field',
 				name: 'binaryPropertyName',
 				type: 'string',
@@ -2410,7 +2455,7 @@ export class Lenz implements INodeType {
 				displayOptions: {
 					show: { operation: ['exportReview'] },
 				},
-				description: 'The name of the output binary field to store the annotated .docx file in',
+				description: 'The name of the output binary field to store the exported file in',
 			},
 			{
 				displayName: 'Options',
@@ -2851,6 +2896,16 @@ export class Lenz implements INodeType {
 				);
 			}
 			const { filename, contentType } = normalizeUploadFile(binaryMeta.fileName, binaryMeta.mimeType);
+			// A .txt or .md link answered with a web page is not the file that was
+			// asked for. (For .html the two look the same.) `application/json` is not
+			// refused: n8n's own nodes can label plain text that way.
+			if (/\.(txt|md|markdown)$/i.test(filename) && /^(text\/html|application\/xhtml\+xml)$/.test(contentType)) {
+				throw new NodeOperationError(
+					this.getNode(),
+					`"${filename}" in binary field "${binaryPropertyName}" is a web page (${contentType}), not a text file. If it was downloaded from a link, the link may have expired or need a sign-in. To review the page itself, name the file .html.`,
+					{ itemIndex },
+				);
+			}
 			return { filename, contentType, content: buffer };
 		};
 
@@ -3464,7 +3519,7 @@ export class Lenz implements INodeType {
 					const failOption = (message: string): never => {
 						throw new NodeOperationError(this.getNode(), message, { itemIndex });
 					};
-					// Always send canonical top-level `max_checks` (and `suggest_edits`),
+					// Send canonical top-level `max_checks` (when set) and `suggest_edits`,
 					// never deprecated `escalate` or `max_citations`.
 					const budget = reviewBudget(options, failOption);
 					const rawContext = options.context;
@@ -3521,7 +3576,7 @@ export class Lenz implements INodeType {
 						if (language) fields.language = language;
 						if (visibility) fields.visibility = visibility;
 						if (webhookUrl) fields.webhook_url = webhookUrl;
-						fields.max_checks = String(budget.max_checks);
+						if (budget.max_checks !== undefined) fields.max_checks = String(budget.max_checks);
 						if (budget.suggest_edits !== undefined) fields.suggest_edits = String(budget.suggest_edits);
 						if (reviewVerifiers.length > 0) fields.verifiers = JSON.stringify(reviewVerifiers);
 						if (suppliedSources.length > 0) fields.supplied_sources = JSON.stringify(suppliedSources);
@@ -3652,26 +3707,7 @@ export class Lenz implements INodeType {
 						failOption('Cannot combine Item IDs with Verifiers — set one or the other');
 					}
 
-					const rawMaxChecks = options.maxChecks;
-					let maxChecks: number | undefined;
-					if (rawMaxChecks !== undefined && rawMaxChecks !== null) {
-						if (typeof rawMaxChecks === 'number') {
-							if (!Number.isInteger(rawMaxChecks) || rawMaxChecks < 1) {
-								failOption('Max Checks must be a whole number of 1 or more');
-							}
-							maxChecks = rawMaxChecks;
-						} else if (typeof rawMaxChecks === 'string') {
-							if (rawMaxChecks.trim() !== '') {
-								const n = Number(rawMaxChecks);
-								if (!Number.isInteger(n) || n < 1) {
-									failOption('Max Checks must be a whole number of 1 or more');
-								}
-								maxChecks = n;
-							}
-						} else {
-							failOption('Max Checks must be a whole number of 1 or more');
-						}
-					}
+					const maxChecks = parseMaxChecks(options.maxChecks, failOption);
 
 					const body: IDataObject = {};
 					if (itemIds.length > 0) body.item_ids = itemIds;
@@ -4174,12 +4210,16 @@ export class Lenz implements INodeType {
 						continue;
 					}
 					const binaryPropertyName = readText('binaryPropertyName', itemIndex, 'data') || 'data';
+					const exportFormat = readText('exportFormat', itemIndex, 'docx').toLowerCase() || 'docx';
+					if (!Object.keys(EXPORT_MIME).includes(exportFormat)) {
+						throw new NodeOperationError(this.getNode(), 'Export Format must be docx or pdf', { itemIndex });
+					}
 					const response = (await lenzRequest(
 						'GET',
 						`/reviews/${encodeURIComponent(reviewId)}/export`,
 						undefined,
 						{
-							qs: { format: 'docx' },
+							qs: { format: exportFormat },
 							encoding: 'arraybuffer',
 							json: false,
 							returnFullResponse: true,
@@ -4206,23 +4246,25 @@ export class Lenz implements INodeType {
 						});
 					}
 
-					const filename = parseExportFilename(response.headers?.['content-disposition'], reviewId);
+					const filename = parseExportFilename(response.headers?.['content-disposition'], reviewId, exportFormat);
 					const exportSourceHeader = response.headers?.['x-lenz-export-source'];
 					const exportSource =
 						typeof exportSourceHeader === 'string' && exportSourceHeader
 							? exportSourceHeader
-							: 'original';
+							: exportFormat === 'docx'
+								? 'original'
+								: null;
 
 					const binaryData = await this.helpers.prepareBinaryData(
 						buffer,
 						filename,
-						'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+						EXPORT_MIME[exportFormat],
 					);
 
 					returnData.push({
 						json: {
 							review_id: reviewId,
-							format: 'docx',
+							format: exportFormat,
 							file_name: filename,
 							export_source: exportSource,
 						},
