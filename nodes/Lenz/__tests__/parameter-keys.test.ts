@@ -2,7 +2,7 @@ import type { INodeProperties, INodePropertyCollection } from 'n8n-workflow';
 
 import { Lenz } from '../Lenz.node';
 
-describe('Lenz v3 canonical parameter schema', () => {
+describe('Lenz v4 canonical parameter schema (2027-02-01)', () => {
 	const desc = new Lenz().description;
 	const props = desc.properties;
 	const forOperation = (op: string): INodeProperties[] =>
@@ -13,8 +13,8 @@ describe('Lenz v3 canonical parameter schema', () => {
 			.map((o) => o.name)
 			.sort();
 
-	it('publishes a single clean node version 3 with OAuth default authentication', () => {
-		expect(desc.version).toBe(3);
+	it('publishes a single clean node version 4 with OAuth default authentication', () => {
+		expect(desc.version).toBe(4);
 		const authProps = props.filter((p) => p.name === 'authentication');
 		expect(authProps).toHaveLength(1);
 		expect(authProps[0].default).toBe('oAuth2');
@@ -54,8 +54,7 @@ describe('Lenz v3 canonical parameter schema', () => {
 			'excludeSources',
 			'language',
 			'maxWaitSeconds',
-			'reviewId',
-			'suggestRewrite',
+			'suggestEdits',
 			'visibility',
 			'waitForCompletion',
 			'webhookUrl',
@@ -91,7 +90,7 @@ describe('Lenz v3 canonical parameter schema', () => {
 		]);
 		expect(collectionKeys('getReviewOptions')).toEqual(['issuesOnly', 'runId', 'triage']);
 		expect(collectionKeys('reviewFilters')).toEqual(['createdAfter', 'status']);
-		expect(collectionKeys('checkFilters')).toEqual(['createdAfter', 'reviewId', 'status', 'verifier']);
+		expect(collectionKeys('checkFilters')).toEqual(['createdAfter', 'status', 'verifier']);
 		expect(collectionKeys('certificateFilters')).toEqual([
 			'checkId',
 			'createdAfter',
@@ -121,7 +120,7 @@ describe('Lenz v3 canonical parameter schema', () => {
 		expect(fieldNames).toEqual(['cite', 'doi', 'published_date', 'text', 'title', 'url']);
 	});
 
-	it('check exposes fact and citation verifiers, omits depth, and preserves backwards-compat review_index + reviewId keys', () => {
+	it('check exposes fact and citation verifiers only and omits all deprecated fields', () => {
 		const checkProps = forOperation('check');
 		const verifierProp = checkProps.find((p) => p.name === 'verifier');
 		const verifierValues = ((verifierProp?.options as Array<{ value: string }>) ?? []).map((o) => o.value);
@@ -132,10 +131,18 @@ describe('Lenz v3 canonical parameter schema', () => {
 		const itemFieldNames = ((itemsProp?.options as INodePropertyCollection[])[0]?.values ?? []).map(
 			(v) => v.name,
 		);
-		expect(itemFieldNames).toContain('review_index');
+		expect(itemFieldNames).not.toContain('review_index');
+
+		const checkFilterVerifier = (
+			props.find((p) => p.name === 'checkFilters')?.options as INodeProperties[]
+		).find((o) => o.name === 'verifier');
+		const filterValues = ((checkFilterVerifier?.options as Array<{ value: string }>) ?? []).map(
+			(o) => o.value,
+		);
+		expect(filterValues).toEqual(['', 'citation', 'fact']);
 	});
 
-	it('reviewOptions and extractOptions use root-relative displayOptions for inputSource and verifier', () => {
+	it('reviewOptions, extractOptions, and checkOptions use root-relative displayOptions for inputSource and verifier', () => {
 		const reviewOpts = props.find((p) => p.name === 'reviewOptions')?.options as INodeProperties[];
 		expect(reviewOpts.find((o) => o.name === 'context')?.displayOptions).toEqual({
 			hide: { '/inputSource': ['binary'] },
@@ -161,6 +168,9 @@ describe('Lenz v3 canonical parameter schema', () => {
 			hide: { '/verifier': ['citation'] },
 		});
 		expect(checkOpts.find((o) => o.name === 'excludeSources')?.displayOptions).toEqual({
+			show: { '/verifier': ['fact'] },
+		});
+		expect(checkOpts.find((o) => o.name === 'suggestEdits')?.displayOptions).toEqual({
 			show: { '/verifier': ['fact'] },
 		});
 	});

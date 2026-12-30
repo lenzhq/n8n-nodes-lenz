@@ -1,6 +1,6 @@
 # Build me a Lenz verification workflow for n8n
 
-You are building an **n8n workflow** that uses the Lenz node (`typeVersion: 3`) to check the facts, figures, and citations in text or documents. I will describe what I want checked. You produce a workflow JSON that I paste directly onto my n8n canvas.
+You are building an **n8n workflow** that uses the Lenz node (`typeVersion: 4`) to check the facts, figures, and citations in text or documents. I will describe what I want checked. You produce a workflow JSON that I paste directly onto my n8n canvas.
 
 Lenz checks the facts, figures, and citations in your work so you can sign off or publish with confidence. It verifies factual statements against primary and authoritative sources or supplied reference documents, checks that cited references exist and support what's written, and checks internal math and logical consistency — returning structured `findings[]`, `rationale`, `Sources`, and a ready-to-branch `passed` boolean.
 
@@ -25,7 +25,7 @@ Pick the resource and operation that match the shape of the input:
 - **`resource: "check"`, `operation: "check"` — run one verifier on 1 to 20 statements.** Runs `verifier` (`"fact"` or `"citation"`) on up to `20` items and returns `findings[]` plus top-level `passed` (also supports `getCheck`, `listChecks`, `cancelCheck`, and `deleteCheck`):
   - `verifier: "fact"` — adaptive multi-model verification against primary and authoritative sources (**1 check** per statement). When a statement escalates to the full four-stage pipeline (**Framing → Research → Panel Review → Conclusion**, with three independent reviewers on models from different vendors), that escalation is prepaid at **0 extra checks**. There is **no `depth` parameter** on `check` — never emit one.
   - `verifier: "citation"` — checks whether each cited URL, DOI, statute, regulation, or case exists and supports what the statement attributes to it (**1 check** per checked citation; unreadable or cached sources cost **0 checks**). Each item requires `statement` plus one locator (`url`, `doi`, or `cite`), with optional `source_text` and `published_date`.
-  - `math` and `logic` are deprecated on `check` — never emit them there. Use `reviewDraft` with `reviewOptions.verifiers` set to `["math"]` or `["logic"]` instead.
+  - For `math`, `visual`, `logic`, or `reference` checks, use `reviewDraft` with `reviewOptions.verifiers` instead.
 - **`resource: "certificate"`, `operation: "listCertificates"` or `"getCertificate"`** — lists (`certificateFilters`: `status`, `reviewId`, `checkId`, `createdAfter`) or retrieves signed Covered Verification warranty certificates by `certificate_id`.
 - **`resource: "account"`, `operation: "usage"` or `"webhookSecret"`** — `usage` inspects the account's check balance (`credits.remaining`), per-capability costs (`costs`), daily `extract` cap, and `plan`; `webhookSecret` generates or retrieves the signing secret required before passing a `webhookUrl` over OAuth.
 
@@ -38,10 +38,10 @@ Do not set narrowing or unverified-rewrite options silently — mention them if 
 - **`checkOptions.context` on `check` (`fact` only)** (shared `checkOptions.context` or per-item `items.item[].context`): up to `1,000` characters that disambiguate pronouns, dates, or named entities — never treated as evidence. Omit on `citation`.
 - **`checkOptions.excludeSources` on `check` (`fact` only)**: comma- or newline-separated URLs, DOIs, or bare domains (up to `20` entries) excluded from retrieval so the caller's own domain or prior drafts cannot verify a new draft.
 - **`getReviewOptions.runId` on `getReview`**: reports a specific continuation run in the `continuation` block. Omit it for the active or most recent continuation. Pair it with the `run_id` that `continueReview` returns when `waitForCompletion` is `false` or the wait times out.
-- **`checkOptions.suggestRewrite` on `check` / `reviewOptions.suggestEdits` on `reviewDraft`** (`0` extra checks): adds proposed corrections (`suggestion.rewrite` and, on reviews, `suggestion.edits`). Proposed rewrites and edits are not independently re-verified — route them to a reviewer rather than overwriting text silently.
+- **`checkOptions.suggestEdits` on `check` (`fact` only) / `reviewOptions.suggestEdits` on `reviewDraft`** (`0` extra checks): adds proposed corrections (`suggestion.rewrite` and, on reviews, `suggestion.edits`). Proposed rewrites and edits are not independently re-verified — route them to a reviewer rather than overwriting text silently.
 - **`extractOptions.focus` on `extract`** (`0` extra checks, max `300` characters): keeps only extracted statements matching the hint. When none match, `status` is `"no_match"` with `statements: []` — unfocused statements are never substituted.
 - **`extractOptions.context` on `extract`** (text extractions only, not binary uploads or bare URLs): optional brief surrounding text or title (up to `1,500` characters) used only to disambiguate subjects and pronouns in `text` — not extracted or treated as evidence.
-- **`extractOptions.locate` on `extract`** ("Locate Claims", `0` extra checks): keeps only statements anchored in the input text and populates Unicode code-point offsets in `positions` (`start`, `end`, `passage`; `start` and `end` are `null` for URLs and files). In JavaScript Code nodes, slice with `Array.from(text).slice(start, end).join('')`, not `text.slice(start, end)`.
+- **`extractOptions.locate` on `extract`** ("Locate Statements", `0` extra checks): keeps only statements anchored in the input text and populates Unicode code-point offsets in `statements[].positions` (`start`, `end`, `passage`; `start` and `end` are `null` for URLs and files). In JavaScript Code nodes, slice with `Array.from(text).slice(start, end).join('')`, not `text.slice(start, end)`.
 - **`additionalFields.supplied_sources`** (on `reviewDraft` and `check`): `{ supplied_sources: { sources: [ { text: "...", title: "...", url: "..." } ] } }`. Supplies your own reference documents; forces `private` visibility, bypasses the verdict cache (normally **24h** per account, **1h** for time-sensitive statements; cache hits are near-instant and cost `0` checks), and is ineligible for warranty cover.
 
 ## Where the check belongs
@@ -50,7 +50,7 @@ Place Lenz immediately after the step that produces or ingests the draft, and **
 
 ## Parameter shapes in workflow JSON
 
-Match the exact parameter structures n8n expects at `typeVersion: 3`:
+Match the exact parameter structures n8n expects at `typeVersion: 4`:
 
 - **`reviewDraft`:**
   ```json
@@ -88,7 +88,7 @@ Match the exact parameter structures n8n expects at `typeVersion: 3`:
     }
   }
   ```
-  `items` also accepts an expression evaluating to an array of up to `20` `{ statement, context?, url?, doi?, cite?, source_text?, published_date? }` objects (for example `"items": "={{ $json.batch }}"`). Optional settings on `check` (`context`, `excludeSources`, `language`, `maxWaitSeconds`, `suggestRewrite`, `visibility`, `waitForCompletion`, `webhookUrl`) live under `checkOptions`.
+  `items` also accepts an expression evaluating to an array of up to `20` `{ statement, context?, url?, doi?, cite?, source_text?, published_date? }` objects (for example `"items": "={{ $json.batch }}"`). Optional settings on `check` (`context`, `excludeSources`, `language`, `maxWaitSeconds`, `suggestEdits`, `visibility`, `waitForCompletion`, `webhookUrl`) live under `checkOptions`.
 
 ## Output shapes and branching
 
@@ -116,7 +116,7 @@ With `waitForCompletion: true` (the default), these return one item per input it
       "triage": "fix",
       "statement": "...",
       "positions": [{ "start": 0, "end": 42 }],
-      "verdict": "Inaccurate",
+      "verdict": "Contradicted",
       "confidence": "high",
       "rationale": "...",
       "suggestion": { "rewrite": "...", "edits": [] },
@@ -128,7 +128,7 @@ With `waitForCompletion: true` (the default), these return one item per input it
     }
   ],
   "unchecked": [
-    { "item_id": "itm_...", "verifier": "fact", "index": 30, "statement": "...", "citation": null, "positions": [] }
+    { "item_id": "itm_...", "verifier": "fact", "statement": "...", "citation": null, "positions": [] }
   ],
   "credits": { "charged": 1 }
 }
@@ -136,12 +136,15 @@ With `waitForCompletion: true` (the default), these return one item per input it
 
 *(Note: JSON wire billing keys keep the legacy `credits` name — `credits.charged`, `credits.remaining`, `credits_remaining` — while every count is in **checks**.)*
 
-Canonical `result`, `findings[].triage`, and `findings[].verdict` (entries in `findings[]` carry `triage` — `"fix"`, `"review"`, `"ok"`, or `"not_checked"` — alongside `verdict`, not a per-finding `passed` field; top-level `passed` is `true` only when `status === "completed"` and `result === "clean"`, `false` on `"needs_review"`, `"issues_found"`, `"incomplete"`, or `"unchecked"`, and `null` only while running or on `timeout`, `failed`, or `cancelled`):
+Canonical `2027-02-01` `result`, `findings[].triage`, and `findings[].verdict` (entries in `findings[]` carry `triage` — `"fix"`, `"review"`, `"ok"`, or `"not_checked"` — alongside `verdict`, not a per-finding `passed` field; top-level `passed` is `true` only when `status === "completed"` and `result === "clean"`, `false` on `"needs_review"`, `"issues_found"`, `"incomplete"`, or `"unchecked"`, and `null` only while running or on `timeout`, `failed`, or `cancelled`):
 
-- **Accuracy verifiers (`fact`, `math`, `logic`):** `"Accurate"`, `"Mostly accurate"` (`triage: "ok"`, or `"review"` when `confidence === "low"`); `"Mixed"`, `"No Public Record"` (`triage: "review"`); `"Mostly inaccurate"`, `"Inaccurate"` (`triage: "fix"`, or `"review"` when `confidence === "low"`). `"No Public Record"` means public sources neither confirm nor refute the statement — on both `reviewDraft` and `check` it sets `triage: "review"` (`result: "needs_review"` when no `"fix"` findings exist, top-level `passed: false`), so inspect `finding.verdict === "No Public Record"` if you want uncorroborated statements routed separately from contradicted ones.
-- **Citation verifiers (`citation`, `visual`):** `"Supported"` (`triage: "ok"`), `"Partly supported"` (`triage: "review"`), `"Contradicted"` and `"Unsupported"` (`triage: "fix"`), `"Not checked"` (`triage: "not_checked"`, or `"review"` on `"inconclusive"` / `"unclear_pairing"`; when every finding is `"not_checked"`, job `result` is `"unchecked"` and top-level `passed` is `false`).
+- **Unified 5-verdict scale across all verifiers (1-to-1 triage):**
+  - `"Supported"` → `triage: "ok"`
+  - `"Partly supported"` and `"Insufficient evidence"` → `triage: "review"` (`result: "needs_review"` when no `"fix"` findings exist, top-level `passed: false`). `"Insufficient evidence"` means no public record settles the statement, or the cited source does not address the statement (`not_in_source`) — inspect `finding.verdict === "Insufficient evidence"` if you want uncorroborated statements routed separately from contradicted ones.
+  - `"Partly contradicted"` and `"Contradicted"` → `triage: "fix"` (`result: "issues_found"`, top-level `passed: false`; on citations, `quote_not_in_source`, `page_not_found`, and `doi_not_found` map to `"Contradicted"`, and `metadata_mismatch` maps to `"Partly contradicted"`).
+  - `"Not checked"` → `triage: "not_checked"` (when every finding is `"not_checked"`, job `result` is `"unchecked"` and top-level `passed` is `false`). Failed checks have `verdict: null` and `triage: "not_checked"` (job `result` is `"incomplete"`, `passed: false`).
 - **Internal verifiers (`math`, `visual`, `logic`, `reference`):** clean checks pass silently and emit no finding; surfaced findings carry `triage: "fix"` or `"review"`, and failed checks carry `triage: "not_checked"`.
-- **`finding.fact.coverage`:** owner-only warranty status and signed certificate metadata on qualifying Pro and Scale `fact` findings (`null` or absent otherwise; never present on `citation`, `math`, `visual`, or `logic`).
+- **`finding.fact.coverage`:** owner-only warranty status and signed certificate metadata on qualifying Pro and Scale `fact` findings (`null` or absent otherwise; never present on `citation`, `math`, `visual`, `logic`, or `reference`).
 - **`item_id` & `pending_verifiers` (reviews only):** `item_id` (`itm_...`) identifies an `unchecked[]` entry or a finding within its review. Pass the ones you want to `continueReview` as `continueOptions.itemIds`: any eligible `unchecked[]` item, or a failed finding that was not charged. Items that already completed, or failed and were billed, return HTTP `409` (`item_not_continuable`). `pending_verifiers` lists verifiers that still have items to find; `continueReview` without `itemIds` resumes them.
 - **`continuation` (continued reviews only):** `{ run_id, status, progress, credits, failure }` for one continuation run. `continuation.status` ends as `"completed"`, `"failed"`, or `"cancelled"`. If the original review set a webhook URL, Lenz sends `review.continuation.completed`, `review.continuation.failed`, or `review.continuation.cancelled` to it.
 
@@ -150,9 +153,9 @@ Canonical `result`, `findings[].triage`, and `findings[].verdict` (entries in `f
 `extract` returns `statements[]` alongside `status`:
 
 ```json
-{ "status": "ready",       "not_a_claim": false, "statements": [{ "statement": "Statement A", "positions": null }], "statement": "Statement A" }
-{ "status": "not_a_claim", "not_a_claim": true,  "statements": [], "statement": "" }
-{ "status": "no_match",    "not_a_claim": false, "statements": [], "statement": "", "message": "..." }
+{ "status": "ready",              "statements": [{ "statement": "Statement A", "positions": null }] }
+{ "status": "no_checkable_claim", "statements": [] }
+{ "status": "no_match",           "statements": [], "message": "..." }
 ```
 
 When chaining `extract` into `check`, gate on `status === "ready"` first and chunk `statements` into batches of at most `20` items (the per-call ceiling on `check`):
@@ -213,7 +216,7 @@ Then wire that **Code** node straight into `check` with `"items": "={{ $json.bat
       "id": "a2",
       "name": "Lenz",
       "type": "n8n-nodes-lenz.lenz",
-      "typeVersion": 3,
+      "typeVersion": 4,
       "position": [220, 0]
     },
     {
@@ -282,7 +285,7 @@ Then wire that **Code** node straight into `check` with `"items": "={{ $json.bat
 ## Rules
 
 1. **Omit the `credentials` block.** You cannot know my credential ID, and a placeholder ID pastes as a broken reference. Left out, n8n lets me select my credential in one click.
-2. **Use `typeVersion: 3` and the exact `type`, `resource`, `operation`, and parameter names in the generated table above.** Never emit retired v1 resources or operations (`claim`, `verification`, `assess`, `verify`, `verifyBatch`, `select`, `checkCitations`), never invent parameters (`depth` on `check`, `escalate` on `reviewDraft`, or `citationOptions`), and never emit the deprecated `checkOptions.reviewId` or `review_index` on `check` — use `continueReview`.
+2. **Use `typeVersion: 4` and the exact `type`, `resource`, `operation`, and parameter names in the generated table above.** Never emit retired resources or operations (`claim`, `verification`, `assess`, `verify`, `verifyBatch`, `select`, `checkCitations`), and never invent parameters (`depth`, `checkOptions.reviewId`, `checkFilters.reviewId`, `items[].review_index`, `checkOptions.suggestRewrite`, `escalate`, `max_citations`, `citationOptions`, or `allow_without_supplied`). To check remaining items on a review, use `continueReview` (with top-level `reviewId`).
 3. **Respect item and budget caps.** `check` accepts at most `20` items per call; `reviewDraft` `reviewOptions.maxChecks` must be `1` or more (no default cap; to extract factual statements without checking them, use `extract`); `continueReview` accepts at most `200` `itemIds`, and `continueOptions.maxChecks` must be `1` or more (no default cap).
 4. **Warn about serial polling latency on loops.** With `waitForCompletion: true` (the default inside `reviewOptions` / `continueOptions` / `checkOptions`), items execute sequentially and each review or full fact check can run for up to minutes (ceiling `maxWaitSeconds`, default `600`). For large batches, suggest `waitForCompletion: false` with a `webhookUrl` or note the wall-clock time.
 5. **Prefer the smallest workflow that completes the job.** Do not insert `extract` ahead of `reviewDraft` when the whole draft is being checked directly.
@@ -295,7 +298,7 @@ Then wire that **Code** node straight into `check` with `"items": "={{ $json.bat
 
 Read your own JSON back and confirm all five — fix any violation before outputting:
 
-1. Does every Lenz node set `"type": "n8n-nodes-lenz.lenz"` and `"typeVersion": 3`, using only `review`, `extract`, `check`, `certificate`, or `account` operations and parameters from the generated table?
+1. Does every Lenz node set `"type": "n8n-nodes-lenz.lenz"` and `"typeVersion": 4`, using only `review`, `extract`, `check`, `certificate`, or `account` operations and parameters from the generated table?
 2. If the workflow ends in `reviewDraft`, `continueReview`, `getReview`, `check`, or `getCheck` (with `waitForCompletion` on), does an **IF** node check `status === "completed"` before branching on `passed`, with both branches wired to real nodes?
 3. Are you reading the canonical output fields (`findings[]`, `unchecked[]`, `statements[]`, `passed`) rather than retired v1 shapes, and chunking `statements` to `<= 20` items if feeding `extract` into `check`?
 4. Is the `credentials` block omitted from every node?

@@ -1,418 +1,6 @@
-// Response bodies of the Lenz API (version 2026-10-11), one per case. Copied
-// from recorded responses, with the run-specific values replaced by realistic
-// ones.
+// Canonical Lenz API response shapes (protocol 2027-02-01) with unified 5-verdict scale.
 /* eslint-disable */
 export const shapes: Record<string, any> = {
- "statusFailedLive": {
-  "status": "failed",
-  "task_id": "87b803ba1e33748ece71d934b011522a",
-  "failure": {
-   "code": "research_empty",
-   "detail": "No sources about the claim were found.",
-   "hint": null,
-   "failure_class": "insufficient_evidence",
-   "retryable": false,
-   "docs_url": "https://lenz.io/docs/errors#insufficient-evidence"
-  }
- },
- "statusFailedDurable": {
-  "status": "failed",
-  "task_id": "87b803ba1e33748ece71d934b011522a",
-  "failure": {
-   "code": "conclusion_failed",
-   "detail": "The check stopped while writing the conclusion.",
-   "hint": null,
-   "failure_class": "internal",
-   "retryable": false,
-   "docs_url": "https://lenz.io/docs/errors#internal"
-  }
- },
- "statusNotAClaim": {
-  "status": "failed",
-  "task_id": "87b803ba1e33748ece71d934b011522a",
-  "failure": {
-   "code": "no_checkable_claim",
-   "detail": "No claim in the input could be checked against public evidence.",
-   "hint": "The input is a greeting, not a statement that can be checked. Send one factual claim, or run the text through /extract to enumerate its claims.",
-   "failure_class": "invalid_input",
-   "retryable": false,
-   "docs_url": "https://lenz.io/docs/errors#invalid-input"
-  }
- },
- "statusNeedsInput": {
-  "status": "needs_input",
-  "task_id": "87b803ba1e33748ece71d934b011522a",
-  "reason": "multi_claim",
-  "claims": [
-   {
-    "claim": "The Earth is round."
-   },
-   {
-    "claim": "Water boils at 100C at sea level."
-   }
-  ],
-  "hint": "The text holds several distinct claims. Send the ones to check to POST /verify/{task_id}/select."
- },
- "statusCompletedSameDay": {
-  "status": "completed",
-  "task_id": "87b803ba1e33748ece71d934b011522a",
-  "result": {
-   "verification_id": "ab6b91fe",
-   "claim": "The Earth is round.",
-   "visibility": "private",
-   "depth": "standard",
-   "presumed_intent": "Verify a basic scientific fact",
-   "verdict": "True",
-   "confidence": "high",
-   "lenz_score": 9,
-   "key_finding": "The Earth is approximately spherical in shape.",
-   "executive_summary": "The claim is verified.",
-   "warnings": [
-    "Relies on limited sources"
-   ],
-   "suggested_rewrite": null,
-   "created_at": "2026-09-01T10:00:00.000000+00:00",
-   "completed_at": "2026-09-01T16:00:00.000000+00:00",
-   "url": "https://lenz.io/c/the-earth-is-round-ab6b91fe",
-   "sources": [
-    {
-     "source_name": "NASA",
-     "title": "The shape of the Earth",
-     "url": "https://nasa.example/shape",
-     "snippet": "Satellite imagery shows an oblate spheroid.",
-     "date": "2025-01-15"
-    },
-    {
-     "source_name": "ESA",
-     "title": "Earth from space",
-     "url": "https://esa.example/earth",
-     "snippet": "Orbital measurements confirm the curvature.",
-     "date": "2025-01-16"
-    }
-   ],
-   "audit": {
-    "adjudication_summary": "Both reviewers agreed.",
-    "assessments": [
-     {
-      "panelist_name": "Reviewer A",
-      "focus_area": "Claim Precision & Quantitative Accuracy",
-      "score": 9.0,
-      "reasoning": "Precision analysis reasoning.",
-      "warnings": []
-     },
-     {
-      "panelist_name": "Reviewer B",
-      "focus_area": "Sources",
-      "score": 9.0,
-      "reasoning": "Source audit reasoning.",
-      "warnings": [
-       "weak source A"
-      ]
-     }
-    ],
-    "debate_pro": {
-     "role": "Advocate",
-     "argument": "Satellite imagery and geodesy agree.",
-     "rebuttal": "Flat-Earth objections do not hold."
-    },
-    "debate_con": {
-     "role": "Skeptic",
-     "argument": "The Earth is not a perfect sphere.",
-     "rebuttal": "Oblate, but round for the claim."
-    },
-    "panel_agreement": "unanimous"
-   },
-   "language": "en",
-   "coverage": {
-    "status": "uncovered",
-    "reasons": [
-     "plan"
-    ],
-    "certificate_id": null,
-    "certificate_url": null,
-    "as_of": null,
-    "currency": "EUR",
-    "cap": 10000,
-    "aggregate": 500000,
-    "terms_version": "v1"
-   }
-  }
- },
- "statusCompletedCrossesMidnight": {
-  "status": "completed",
-  "task_id": "87b803ba1e33748ece71d934b011522a",
-  "result": {
-   "verification_id": "ab6b91fe",
-   "claim": "The Earth is round.",
-   "visibility": "private",
-   "depth": "standard",
-   "presumed_intent": "Verify a basic scientific fact",
-   "verdict": "True",
-   "confidence": "high",
-   "lenz_score": 9,
-   "key_finding": "The Earth is approximately spherical in shape.",
-   "executive_summary": "The claim is verified.",
-   "warnings": [
-    "Relies on limited sources"
-   ],
-   "suggested_rewrite": null,
-   "created_at": "2026-09-01T23:58:00.000000+00:00",
-   "completed_at": "2026-09-02T00:03:00.000000+00:00",
-   "url": "https://lenz.io/c/the-earth-is-round-ab6b91fe",
-   "sources": [
-    {
-     "source_name": "NASA",
-     "title": "The shape of the Earth",
-     "url": "https://nasa.example/shape",
-     "snippet": "Satellite imagery shows an oblate spheroid.",
-     "date": "2025-01-15"
-    },
-    {
-     "source_name": "ESA",
-     "title": "Earth from space",
-     "url": "https://esa.example/earth",
-     "snippet": "Orbital measurements confirm the curvature.",
-     "date": "2025-01-16"
-    }
-   ],
-   "audit": {
-    "adjudication_summary": "Both reviewers agreed.",
-    "assessments": [
-     {
-      "panelist_name": "Reviewer A",
-      "focus_area": "Claim Precision & Quantitative Accuracy",
-      "score": 9.0,
-      "reasoning": "Precision analysis reasoning.",
-      "warnings": []
-     },
-     {
-      "panelist_name": "Reviewer B",
-      "focus_area": "Sources",
-      "score": 9.0,
-      "reasoning": "Source audit reasoning.",
-      "warnings": [
-       "weak source A"
-      ]
-     }
-    ],
-    "debate_pro": {
-     "role": "Advocate",
-     "argument": "Satellite imagery and geodesy agree.",
-     "rebuttal": "Flat-Earth objections do not hold."
-    },
-    "debate_con": {
-     "role": "Skeptic",
-     "argument": "The Earth is not a perfect sphere.",
-     "rebuttal": "Oblate, but round for the claim."
-    },
-    "panel_agreement": "unanimous"
-   },
-   "language": "en",
-   "coverage": {
-    "status": "uncovered",
-    "reasons": [
-     "plan"
-    ],
-    "certificate_id": null,
-    "certificate_url": null,
-    "as_of": null,
-    "currency": "EUR",
-    "cap": 10000,
-    "aggregate": 500000,
-    "terms_version": "v1"
-   }
-  }
- },
- "submitReceipt": {
-  "task_id": "87b803ba1e33748ece71d934b011522a",
-  "status": "queued"
- },
- "batchReceipt": {
-  "batch_id": "8a532436abbf0d33",
-  "items": [
-   {
-    "task_id": "d7a66f720d2a34ebd3b3a82786057bea",
-    "claim": "The Earth is round."
-   },
-   {
-    "task_id": "344e9ebf6ccfa38c8ad04f5f874b3c17",
-    "claim": "Water boils at 100C at sea level."
-   }
-  ]
- },
- "selectReceipt": {
-  "batch_id": "8a532436abbf0d33",
-  "items": [
-   {
-    "task_id": "d7a66f720d2a34ebd3b3a82786057bea",
-    "claim": "The Earth is round."
-   },
-   {
-    "task_id": "344e9ebf6ccfa38c8ad04f5f874b3c17",
-    "claim": "Water boils at 100C at sea level."
-   }
-  ]
- },
- "assessNoClaim": {
-  "status": "no_checkable_claim",
-  "claims": [],
-  "failure": {
-   "code": "no_checkable_claim",
-   "detail": "No claim in the input could be checked against public evidence.",
-   "hint": "The input is a greeting, not a statement that can be checked. Send one factual claim, or run the text through /extract to enumerate its claims.",
-   "failure_class": "invalid_input",
-   "retryable": false,
-   "docs_url": "https://lenz.io/docs/errors#invalid-input"
-  },
-  "more_claims": []
- },
- "assessAllErrorRows": {
-  "status": "no_checkable_claim",
-  "claims": [
-   {
-    "claim": "hi",
-    "language": "en",
-    "status": "failed",
-    "verdict": null,
-    "confidence": null,
-    "verification_url": null,
-    "rationale": null,
-    "dissent": null,
-    "suggested_rewrite": null,
-    "more_claims": [],
-    "failure": {
-     "code": "no_checkable_claim",
-     "detail": "No claim in the input could be checked against public evidence.",
-     "hint": "The input is a greeting. Send one factual claim, or run the text through /extract to enumerate its claims.",
-     "failure_class": "invalid_input",
-     "retryable": false,
-     "docs_url": "https://lenz.io/docs/errors#invalid-input"
-    }
-   },
-   {
-    "claim": "hello",
-    "language": "en",
-    "status": "failed",
-    "verdict": null,
-    "confidence": null,
-    "verification_url": null,
-    "rationale": null,
-    "dissent": null,
-    "suggested_rewrite": null,
-    "more_claims": [],
-    "failure": {
-     "code": "no_checkable_claim",
-     "detail": "No claim in the input could be checked against public evidence.",
-     "hint": "The input is a greeting. Send one factual claim, or run the text through /extract to enumerate its claims.",
-     "failure_class": "invalid_input",
-     "retryable": false,
-     "docs_url": "https://lenz.io/docs/errors#invalid-input"
-    }
-   }
-  ],
-  "failure": null,
-  "more_claims": []
- },
- "assessMixedRows": {
-  "status": "ok",
-  "claims": [
-   {
-    "claim": "Water boils at 100 C at sea level.",
-    "language": "en",
-    "status": "completed",
-    "verdict": "True",
-    "confidence": "high",
-    "verification_url": null,
-    "rationale": null,
-    "dissent": null,
-    "suggested_rewrite": null,
-    "more_claims": [],
-    "failure": null
-   },
-   {
-    "claim": "hello there",
-    "language": "en",
-    "status": "failed",
-    "verdict": null,
-    "confidence": null,
-    "verification_url": null,
-    "rationale": null,
-    "dissent": null,
-    "suggested_rewrite": null,
-    "more_claims": [],
-    "failure": {
-     "code": "no_checkable_claim",
-     "detail": "No claim in the input could be checked against public evidence.",
-     "hint": "The input is a greeting. Send one factual claim, or run the text through /extract to enumerate its claims.",
-     "failure_class": "invalid_input",
-     "retryable": false,
-     "docs_url": "https://lenz.io/docs/errors#invalid-input"
-    }
-   },
-   {
-    "claim": "vendor is down",
-    "language": "en",
-    "status": "failed",
-    "verdict": null,
-    "confidence": null,
-    "verification_url": null,
-    "rationale": null,
-    "dissent": null,
-    "suggested_rewrite": null,
-    "more_claims": [],
-    "failure": {
-     "code": "upstream_unavailable",
-     "detail": "A service the check depends on was unavailable.",
-     "hint": "A model provider was unavailable for this item. Retry it; nothing was charged.",
-     "failure_class": "upstream_unavailable",
-     "retryable": true,
-     "docs_url": "https://lenz.io/docs/errors#upstream-unavailable"
-    }
-   },
-   {
-    "claim": "cannot frame",
-    "language": "en",
-    "status": "failed",
-    "verdict": null,
-    "confidence": null,
-    "verification_url": null,
-    "rationale": null,
-    "dissent": null,
-    "suggested_rewrite": null,
-    "more_claims": [],
-    "failure": {
-     "code": "framing_failed",
-     "detail": "The input could not be read as a claim.",
-     "hint": "This item could not be processed; retrying it as-is will not help. Send it rephrased as one factual statement; nothing was charged.",
-     "failure_class": "invalid_input",
-     "retryable": false,
-     "docs_url": "https://lenz.io/docs/errors#invalid-input"
-    }
-   }
-  ],
-  "failure": null,
-  "more_claims": []
- },
- "assessOneClaim": {
-  "status": "ok",
-  "claims": [
-   {
-    "claim": "The registry reported 4,200 filings in 2024.",
-    "language": "en",
-    "status": "completed",
-    "verdict": "True",
-    "confidence": "high",
-    "verification_url": null,
-    "rationale": "The registry lists 4,200 filings for 2024 and has not revised the figure.",
-    "dissent": "The registry figure is provisional, so the 2024 total cannot yet be confirmed.",
-    "suggested_rewrite": null,
-    "more_claims": [],
-    "failure": null
-   }
-  ],
-  "failure": null,
-  "more_claims": []
- },
  "extractRateLimited": {
   "detail": "Daily /extract limit of 1000 reached for this account. The allowance is shared by every key on the account and by extractions run from the Lenz website.",
   "code": "extract_daily_limit",
@@ -433,215 +21,102 @@ export const shapes: Record<string, any> = {
   "retry_after": 60
  },
  "noCredits402": {
-  "detail": "No remaining claim checks.",
+  "detail": "No remaining checks.",
   "code": "no_credits",
   "docs_url": "https://lenz.io/docs/errors#quota",
   "upgrade_url": "https://lenz.io/plans?wall=3f2b8c1e-5a4d-4e6f-9a7b-1c2d3e4f5a6b",
   "wall_id": "3f2b8c1e-5a4d-4e6f-9a7b-1c2d3e4f5a6b",
   "remaining": 0,
-  "resets_at": "2026-09-01T10:00:00+00:00",
+  "resets_at": "2027-03-01T10:00:00+00:00",
   "credits_remaining": 0,
-  "cost": 10
+  "cost": 1
  },
  "reviewCompletedClean": {
   "review_id": "ee80cff5",
-  "view": "full",
   "status": "completed",
   "result": "clean",
-  "outcome": "clean",
-  "created_at": "2026-09-01T10:00:00.000000Z",
-  "completed_at": "2026-09-01T10:00:00.000000Z",
+  "created_at": "2027-02-01T10:00:00.000000Z",
+  "completed_at": "2027-02-01T10:00:10.000000Z",
   "language": "en",
   "policy": {
-   "verdicts": [
-    "False",
-    "Mostly False",
-    "Mixed"
-   ],
-   "confidence": [
-    "low"
-   ],
-   "max_assessments": 20,
-   "max_verifications": 5,
-   "depth": "standard",
-   "max_citations": 0,
+   "max_checks": null,
+   "verifiers": ["fact", "citation", "math", "visual", "logic", "reference"],
    "suggest_edits": false
   },
-  "summary": {
-   "claims_found": 2,
-   "claims_selected": 2,
-   "claim_limit": 20,
-   "claim_limit_exceeded": false,
-   "input_truncated": false,
-   "assessments": {
-    "completed": 2,
-    "failed": 0
-   },
-   "verifications": {
-    "planned": 0,
-    "completed": 0,
-    "failed": 0
-   },
-   "issues": 0,
-   "citations_found": null,
-   "citations_selected": null,
-   "citation_limit": null,
-   "citation_limit_exceeded": null,
-   "citation_checks": null,
-   "citation_issues": 0,
-   "citations_skipped": null
+  "stats": {
+   "completed": 2,
+   "failed": 0,
+   "unchecked": 0,
+   "triage": { "fix": 0, "review": 0, "ok": 2, "not_checked": 0 },
+   "sources": 4,
+   "domains": 3
   },
+  "warnings": [],
+  "unchecked": [],
+  "pending_verifiers": [],
+  "findings": [
+   {
+    "item_id": "itm_0000000000000001",
+    "index": 0,
+    "verifier": "fact",
+    "status": "completed",
+    "triage": "ok",
+    "statement": "Paris is the capital of France.",
+    "positions": [{ "start": 0, "end": 31 }],
+    "verdict": "Supported",
+    "confidence": "high",
+    "rationale": "Official French government sources confirm Paris is the capital of France.",
+    "suggestion": null,
+    "fact": {
+     "sources": [{ "title": "France.fr", "url": "https://france.example/paris" }],
+     "url": "https://lenz.io/workbench/clm_001",
+     "coverage": null
+    }
+   },
+   {
+    "item_id": "itm_0000000000000002",
+    "index": 1,
+    "verifier": "citation",
+    "status": "completed",
+    "triage": "ok",
+    "statement": "Water boils at 100 C at sea level.",
+    "positions": [{ "start": 32, "end": 66 }],
+    "verdict": "Supported",
+    "confidence": null,
+    "rationale": "The cited reference states water boils at 100 C at standard atmospheric pressure.",
+    "suggestion": null,
+    "citation": {
+     "url": "https://physics.example/water",
+     "finding": "supported"
+    }
+   }
+  ],
   "credits": {
    "charged": 2
   },
-  "poll_after_seconds": null,
-  "issues": [],
-  "failures": [],
-  "citation_issues": [],
-  "citation_failures": [],
-  "claims": [
-   {
-    "index": 0,
-    "claim": "The EU AI Act took effect in March 2024.",
-    "positions": null,
-    "result": {
-     "verdict": "True",
-     "confidence": "high",
-     "source": "assessment",
-     "is_issue": false
-    },
-    "assessment": {
-     "status": "completed",
-     "verdict": "True",
-     "confidence": "high",
-     "verification_url": null,
-     "rationale": null,
-     "dissent": null,
-     "suggested_rewrite": null,
-     "more_claims": [],
-     "failure": null
-    },
-    "escalation": {
-     "matched_rules": [],
-     "disposition": "not_selected"
-    },
-    "verification": null,
-    "suggested_edits": null
-   },
-   {
-    "index": 1,
-    "claim": "Paris is the capital of France.",
-    "positions": null,
-    "result": {
-     "verdict": "True",
-     "confidence": "high",
-     "source": "assessment",
-     "is_issue": false
-    },
-    "assessment": {
-     "status": "completed",
-     "verdict": "True",
-     "confidence": "high",
-     "verification_url": null,
-     "rationale": null,
-     "dissent": null,
-     "suggested_rewrite": null,
-     "more_claims": [],
-     "failure": null
-    },
-    "escalation": {
-     "matched_rules": [],
-     "disposition": "not_selected"
-    },
-    "verification": null,
-    "suggested_edits": null
-   }
-  ],
-  "citations": [],
-  "failure": null,
-  "more_claims": [],
-  "more_claim_locations": [],
-  "more_citations": []
+  "failure": null
  },
- "storedVerification": {
-  "verification_id": "0cce5f94",
-  "claim": "The Earth is round.",
-  "visibility": "private",
-  "depth": "standard",
-  "presumed_intent": "Verify a basic scientific fact",
-  "verdict": "True",
-  "confidence": "high",
-  "lenz_score": 9,
-  "key_finding": "The Earth is approximately spherical in shape.",
-  "executive_summary": "The claim is verified.",
-  "warnings": [
-   "Relies on limited sources"
-  ],
-  "suggested_rewrite": null,
-  "created_at": "2026-09-01T10:00:00.000000+00:00",
-  "completed_at": "2026-09-01T10:00:00.000000+00:00",
-  "url": "https://lenz.io/c/the-earth-is-round-0cce5f94",
-  "sources": [
-   {
-    "source_name": "NASA",
-    "title": "The shape of the Earth",
-    "url": "https://nasa.example/shape",
-    "snippet": "Satellite imagery shows an oblate spheroid.",
-    "date": "2025-01-15"
-   },
-   {
-    "source_name": "ESA",
-    "title": "Earth from space",
-    "url": "https://esa.example/earth",
-    "snippet": "Orbital measurements confirm the curvature.",
-    "date": "2025-01-16"
-   }
-  ],
-  "audit": {
-   "adjudication_summary": "Both reviewers agreed.",
-   "assessments": [
-    {
-     "panelist_name": "Reviewer A",
-     "focus_area": "Claim Precision & Quantitative Accuracy",
-     "score": 9.0,
-     "reasoning": "Precision analysis reasoning.",
-     "warnings": []
-    },
-    {
-     "panelist_name": "Reviewer B",
-     "focus_area": "Sources",
-     "score": 9.0,
-     "reasoning": "Source audit reasoning.",
-     "warnings": [
-      "weak source A"
-     ]
-    }
-   ],
-   "debate_pro": {
-    "role": "Advocate",
-    "argument": "Satellite imagery and geodesy agree.",
-    "rebuttal": "Flat-Earth objections do not hold."
-   },
-   "debate_con": {
-    "role": "Skeptic",
-    "argument": "The Earth is not a perfect sphere.",
-    "rebuttal": "Oblate, but round for the claim."
-   },
-   "panel_agreement": "unanimous"
+ "checkCompletedWithScale": {
+  "check_id": "chk_scale_1",
+  "verifier": "fact",
+  "status": "completed",
+  "result": "issues_found",
+  "stats": {
+   "completed": 5,
+   "failed": 0,
+   "unchecked": 0,
+   "triage": { "fix": 2, "review": 2, "ok": 1, "not_checked": 0 },
+   "sources": 10,
+   "domains": 6
   },
-  "language": "en",
-  "coverage": {
-   "status": "uncovered",
-   "reasons": [
-    "plan"
-   ],
-   "certificate_id": null,
-   "certificate_url": null,
-   "as_of": null,
-   "currency": "EUR",
-   "cap": 10000,
-   "aggregate": 500000,
-   "terms_version": "v1"
-  }
+  "warnings": [],
+  "findings": [
+   { "index": 0, "verifier": "fact", "status": "completed", "triage": "ok", "statement": "S1", "verdict": "Supported", "confidence": "high", "rationale": "Confirmed." },
+   { "index": 1, "verifier": "fact", "status": "completed", "triage": "review", "statement": "S2", "verdict": "Partly supported", "confidence": "medium", "rationale": "Missing nuance." },
+   { "index": 2, "verifier": "fact", "status": "completed", "triage": "review", "statement": "S3", "verdict": "Insufficient evidence", "confidence": "medium", "rationale": "No public record." },
+   { "index": 3, "verifier": "fact", "status": "completed", "triage": "fix", "statement": "S4", "verdict": "Partly contradicted", "confidence": "high", "rationale": "Partly wrong." },
+   { "index": 4, "verifier": "fact", "status": "completed", "triage": "fix", "statement": "S5", "verdict": "Contradicted", "confidence": "high", "rationale": "Refuted." }
+  ],
+  "credits": { "charged": 5 }
  }
 };

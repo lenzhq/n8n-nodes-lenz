@@ -24,9 +24,9 @@ Follow the [installation guide](https://docs.n8n.io/integrations/community-nodes
 
 **An installed copy does not update itself.** Updates reach your workflows once you update the package under **Settings → Community Nodes**, then **Update** on `n8n-nodes-lenz`.
 
-- **Node version 3** exposes five canonical resources — **Review**, **Extract**, **Check**, **Certificate**, and **Account** — with optional settings grouped inside **Options** collections (`reviewOptions`, `continueOptions`, `extractOptions`, `checkOptions`, `getReviewOptions`).
-- **Breaking upgrade from node versions `1`–`2`:** Earlier node versions are no longer supported in version 3 (saved v1/v2 nodes fail with an upgrade error instead of running with reset options). Delete and re-add the Lenz node in any existing workflow after updating.
-- **Every Lenz node requests API version `2026-10-11`.** Any **Webhook URL** configured on a Lenz node receives `2026-10-11` webhook payloads.
+- **Node version 4** exposes five canonical resources — **Review**, **Extract**, **Check**, **Certificate**, and **Account** — with optional settings grouped inside **Options** collections (`reviewOptions`, `continueOptions`, `extractOptions`, `checkOptions`, `getReviewOptions`).
+- **Breaking upgrade from node versions `1`–`3`:** Earlier node versions are no longer supported in version 4 (saved v1–v3 nodes fail fast with an upgrade error instead of silently ignoring removed options like `checkOptions.reviewId`, `items[].review_index`, `checkFilters.reviewId`, `math`/`logic` on Check, or renamed `checkOptions.suggestRewrite`). Delete and re-add the Lenz node in any existing workflow after updating.
+- **Every Lenz node requests API version `2027-02-01`.** Any **Webhook URL** configured on a Lenz node receives `2027-02-01` webhook payloads.
 
 ## Operations
 
@@ -47,15 +47,15 @@ Operations are organized under five resources in canonical workflow order: **Rev
 
 | Operation | What it does |
 |---|---|
-| **Extract Statements** | Pulls atomic, self-contained **factual** statements out of plain text, a single public URL (read up to **50,000 characters**; login-gated pages on Facebook, Instagram, Threads, and LinkedIn cannot be read), or an uploaded binary file (`.docx`, `.pdf` up to 300 pages with optional **Start Page** and **End Page**, `.html`, `.md`, `.txt`, `.png`, `.jpg`, `.webp`, `.mp3`, `.m4a`, `.wav`, `.ogg`, `.webm`, up to 10 MB), without checking them. Returns `statements[]` (`[{ statement, positions }]`), `statement` (the first statement when present), and backward-compatible `claims[]` and `identified_claims`. Costs **1 check** per uncached call returning at least one statement (**0 checks** when no statements are found or on a cache hit), capped at **1,000 calls per account per day** (resets `00:00 UTC`, shared across your API keys). Extraction inside **Review Draft** carries no separate extraction charge. **Focus** (up to 300 characters, `0` extra checks) narrows results to matching statements (`status: "no_match"` with an empty list when none match — unfocused statements are never substituted). **Locate Claims** (`locate`, `0` extra checks) keeps only statements anchored in the input text and populates `locations` and each statement's `positions` (`start` and `end` in Unicode code points of the **Text** field — slice in a Code node with `Array.from(text).slice(start, end).join('')`, not `text.slice(start, end)`; on URLs and files `start` and `end` are `null` and the passage is returned). |
+| **Extract Statements** | Pulls atomic, self-contained **factual** statements out of plain text, a single public URL (read up to **50,000 characters**; login-gated pages on Facebook, Instagram, Threads, and LinkedIn cannot be read), or an uploaded binary file (`.docx`, `.pdf` up to 300 pages with optional **Start Page** and **End Page**, `.html`, `.md`, `.txt`, `.png`, `.jpg`, `.webp`, `.mp3`, `.m4a`, `.wav`, `.ogg`, `.webm`, up to 10 MB), without checking them. Returns `status` (`"ready"`, `"no_checkable_claim"`, or `"no_match"`) and `statements[]` (`[{ statement, positions }]`). Costs **1 check** per uncached call returning at least one statement (**0 checks** when no statements are found or on a cache hit), capped at **1,000 calls per account per day** (resets `00:00 UTC`, shared across your API keys). Extraction inside **Review Draft** carries no separate extraction charge. **Focus** (up to 300 characters, `0` extra checks) narrows results to matching statements (`status: "no_match"` with an empty list when none match — unfocused statements are never substituted). **Locate Statements** (`locate`, `0` extra checks) keeps only statements anchored in the input text and populates each statement's `positions` (`start` and `end` in Unicode code points of the **Text** field — slice in a Code node with `Array.from(text).slice(start, end).join('')`, not `text.slice(start, end)`; on URLs and files `start` and `end` are `null` and the passage is returned). |
 
 ### Check — run one verifier on up to 20 statements
 
 | Operation | What it does |
 |---|---|
-| **Check Statements** *(default)* | Runs one **Verifier** (`fact` or `citation`) on `1` to `20` `items[]` and returns `findings[]` plus top-level `passed`. Supports **Context** (`fact` only), **Exclude Sources** (`fact` only), **Suggest Rewrite** (`0` extra checks), **Visibility** (`private` or `unlisted`), **Language**, and **Additional Fields → Supplied Sources**. |
+| **Check Statements** *(default)* | Runs one **Verifier** (`fact` or `citation`) on `1` to `20` `items[]` and returns `findings[]` plus top-level `passed`. Supports **Context** (`fact` only), **Exclude Sources** (`fact` only), **Suggest Edits** (`fact` only, `0` extra checks), **Visibility** (`private` or `unlisted`), **Language**, and **Additional Fields → Supplied Sources**. |
 | **Get** | Retrieves a check by `check_id`. |
-| **Get Many** | Lists the checks stored in your Lenz account, with **Return All**, **Limit**, and optional **Filters** (**Verifier**, **Status**, **Review ID**, and **Created After**). |
+| **Get Many** | Lists the checks stored in your Lenz account, with **Return All**, **Limit**, and optional **Filters** (**Verifier**, **Status**, and **Created After**). |
 | **Cancel** | Stops a running check by `check_id`. You pay only for the items already completed; the rest is refunded. Safe to repeat; a finished check is returned unchanged. |
 | **Delete** | Permanently deletes a check and its stored statements and findings by `check_id`. A check that is still running is stopped first, and unserved items are refunded. Warranty certificates it produced stay available. Safe to repeat. |
 
@@ -65,14 +65,12 @@ Lenz bills from one shared account pool denominated in **checks** (for backwards
 
 - **Fact** (`verifier: "fact"`): Adaptive multi-model verification against primary and authoritative sources (**1 check** per statement). When a statement escalates to the full four-stage pipeline (**Framing → Research → Panel Review → Conclusion**, where three independent reviewers on models from different vendors score source quality, evidence fit, and claim precision), that escalation is prepaid at **0 extra checks**. There is no `depth` parameter on **Check Statements**.
 - **Citation** (`verifier: "citation"`): Verifies whether each cited URL, DOI, statute, regulation, or case exists and supports what the statement attributes to it (**1 check** per checked citation; unreadable or cached sources cost **0 checks**). Each item takes `statement` plus one locator (`url`, `doi`, or `cite`) and optional `source_text` and `published_date`.
-- **Math, Visual, Logic, and Reference** (`math`, `visual`, `logic`, `reference`): Closed-book checks of the document against itself, run through **Review Draft** and **Continue**. **Math** covers arithmetic, percentages, table sums, rates, and unit conversions; **Visual** covers figures, charts, and tables in `.pdf` and `.docx` uploads; **Logic** covers internal logical consistency; **Reference** covers internal cross-references to sections, tables, figures, and appendices. Each surfaced issue costs **1 check**. Clean checks pass silently at **0 extra checks** when the review has other charges; a completed clean review with no other charge costs **1 check**.
-- **Math and Logic on Check Statements are deprecated.** Use **Review → Review Draft** with **Options → Verifiers** set to **Math** or **Logic** instead.
+- **Math, Visual, Logic, and Reference** (`math`, `visual`, `logic`, `reference`): Closed-book checks of the document against itself, run through **Review Draft** and **Continue** (narrow via **Options → Verifiers**). **Math** covers arithmetic, percentages, table sums, rates, and unit conversions; **Visual** covers figures, charts, and tables in `.pdf` and `.docx` uploads; **Logic** covers internal logical consistency; **Reference** covers internal cross-references to sections, tables, figures, and appendices. Each surfaced issue costs **1 check**. Clean checks pass silently at **0 extra checks** when the review has other charges; a completed clean review with no other charge costs **1 check**.
 
 #### Context, source exclusions, and supplied sources
 
 - **Context** (`context`, `fact` only, shared across the request or per item via `items[].context`): Background text up to **1,000 characters**, used to disambiguate pronouns, acronyms, or implicit entities — never treated as evidence for the statement. Not accepted on `citation`.
 - **Exclude Sources** (`excludeSources`, `fact` only): Up to `20` URLs, DOIs, or bare domains (comma- or newline-separated) excluded from retrieval so your own site or prior drafts cannot be cited to verify a new draft.
-- **Review ID and Review Index** (deprecated): Both fields stay on **Check Statements** so saved workflows keep working. To check the remaining items of a review, use **Review → Continue**.
 - **Supplied Sources** (**Additional Fields → Supplied Sources**, on **Review Draft** and **Check Statements**): Your own reference documents or excerpts (`text`, plus optional `title`, `url`, `doi`, `cite`, `published_date`) checked alongside public sources or for paywalled material. Using supplied sources forces `private` visibility, bypasses the verdict cache, and makes the run ineligible for warranty cover.
 
 ### Certificate
@@ -86,7 +84,7 @@ Lenz bills from one shared account pool denominated in **checks** (for backwards
 
 | Operation | What it does |
 |---|---|
-| **Get Usage** | Returns your account's check balance and reset date (`credits.remaining`, `credits.total`, `credits.extra`, `credits.resets_at`), the per-capability check prices (`costs`: `verify: 1`, `assess: 1`, `citation: 1`, `extract: 1`), the daily `extract` call counter, and `plan`. Checks are per account, shared across your API keys and OAuth connections. On node version 2, the retired `ask` block is omitted (`cost_options` is also absent on API version `2026-10-11`); `verify` and `assess` projection blocks remain for backwards compatibility, though new workflows should read `credits.remaining` directly. |
+| **Get Usage** | Returns your account's check balance and reset date (`credits.remaining`, `credits.total`, `credits.extra`, `credits.resets_at`), the per-capability check prices (`costs`), the daily `extract` call counter, `plan`, and `has_webhook_secret`. Checks are per account, shared across your API keys and OAuth connections. |
 | **Get Webhook Secret** | OAuth connections only. Returns `webhook_secret`, the secret Lenz uses to sign webhook deliveries for this connection. Run it once before passing a **Webhook URL** on OAuth; reconnecting creates a fresh connection without a secret until you run this again. API-key webhook secrets are managed at [lenz.io/api-credentials](https://lenz.io/api-credentials). |
 
 ## Findings and verdicts
@@ -95,29 +93,25 @@ Lenz bills from one shared account pool denominated in **checks** (for backwards
 
 Each entry in `findings[]` carries `index`, optional `item_id` (`itm_...` on review findings; pass it to **Review → Continue** to retry a failed item that was not charged), `verifier` (`fact`, `citation`, `math`, `visual`, `logic`, `reference`), `status` (`completed` or `failed`), `triage` (`fix`, `review`, `ok`, or `not_checked`), `statement`, `positions`, `verdict`, `confidence` (`high`, `medium`, or `low`; `null` on `citation` and `visual` findings), `rationale` (1–2 sentences leading with the specific fact, figure, date, or entity), `suggestion` (`{ rewrite, edits }`), and verifier detail (`fact` or `citation`). For internal verifiers (`math`, `visual`, `logic`, `reference`), only findings that need attention (`triage` of `fix` or `review`) and failed checks appear in `findings[]`; clean checks pass silently.
 
-Reviews also report what has not run yet. Each `unchecked[]` entry (`{ item_id, verifier, index, statement, citation, positions }`) is a statement or citation that was never checked, and `pending_verifiers` lists the verifiers that still have items to find. **Review → Continue** runs both. Once a review has been continued, its `continuation` block (`{ run_id, status, progress, credits, failure }`) describes the run: check `continuation.status` for `completed`, `failed`, or `cancelled`.
+Reviews also report what has not run yet. Each `unchecked[]` entry (`{ item_id, verifier, statement, citation, positions }`) is a statement or citation that was never checked, and `pending_verifiers` lists the verifiers that still have items to find. **Review → Continue** runs both. Once a review has been continued, its `continuation` block (`{ run_id, status, progress, credits, failure }`) describes the run: check `continuation.status` for `completed`, `failed`, or `cancelled`.
 
 Verdicts are directional, not absolute. **Confidence** (`high`, `medium`, `low`) reflects how much the reviewers agreed and how certain each reviewer was — it is separate from the 1–10 `score` shown on full report pages, and is never a probability that a verdict is right. Proposed rewrites (`suggestion.rewrite`) and inline span replacements (`suggestion.edits`) are derived from the check's reasoning and are not independently re-verified; have a reviewer inspect them before applying them automatically.
 
-### Canonical `findings[].verdict` labels
+### Canonical `findings[].verdict` labels (`2027-02-01`)
 
-Top-level `result` and `passed` summarize the whole review or check (`passed` is `true` only when `status === "completed"` and `result === "clean"`, `false` on `"needs_review"`, `"issues_found"`, `"incomplete"`, or `"unchecked"`, and `null` only while running or after `timeout`, `failed`, or `cancelled`). Individual entries in `findings[]` expose `triage` and `verdict` rather than a per-finding `passed` field. `triage` combines the verdict with its confidence: `fix` needs a correction, `review` needs a reviewer's judgment, `ok` checks out, and `not_checked` could not be checked.
+Top-level `result` and `passed` summarize the whole review or check (`passed` is `true` only when `status === "completed"` and `result === "clean"`, `false` on `"needs_review"`, `"issues_found"`, `"incomplete"`, or `"unchecked"`, and `null` only while running or after `timeout`, `failed`, or `cancelled`). Individual entries in `findings[]` expose `triage` and `verdict` rather than a per-finding `passed` field. Every verifier shares one unified 5-verdict scale with 1-to-1 `triage` mapping:
 
-| Verifier | `findings[].verdict` values | `finding.triage` |
+| `findings[].verdict` | `finding.triage` | Meaning |
 |---|---|---|
-| Accuracy (`fact`, `math`, `logic`) | `Accurate`, `Mostly accurate` | `ok` (`review` when `confidence` is `low`) |
-| Accuracy (`fact`, `math`, `logic`) | `Mixed` | `review` |
-| Accuracy (`fact`, `math`, `logic`) | `Mostly inaccurate`, `Inaccurate` | `fix` (`review` when `confidence` is `low`) |
-| Accuracy (`fact`) | `No Public Record` | `review` |
-| Citation (`citation`, `visual`) | `Supported` | `ok` |
-| Citation (`citation`, `visual`) | `Partly supported` | `review` |
-| Citation (`citation`, `visual`) | `Contradicted`, `Unsupported` | `fix` |
-| Citation (`citation`, `visual`) | `Not checked` | `not_checked` (`review` when `citation.reason` is `inconclusive` or `unclear_pairing`). When every finding is `not_checked`, job `result` is `"unchecked"` and top-level `passed` is `false`. |
-| Any | `null` (failed before reaching a verdict) | `not_checked` (job `result` is `"incomplete"`, so top-level `passed` is `false`) |
+| `Supported` | `ok` | Evidence supports the statement or citation |
+| `Partly supported` | `review` | Partially supported, missing nuance, or needs reviewer judgment |
+| `Insufficient evidence` | `review` | No public record settles the statement, or the cited source does not address the statement (`not_in_source` on citations) |
+| `Partly contradicted` | `fix` | Partially contradicted by the evidence (`metadata_mismatch` on citations); needs correction |
+| `Contradicted` | `fix` | Contradicted by the evidence (`quote_not_in_source`, `page_not_found`, and `doi_not_found` on citations); needs correction |
+| `Not checked` | `not_checked` | Could not be checked (when every finding is `not_checked`, job `result` is `"unchecked"` and top-level `passed` is `false`) |
+| `null` (failed) | `not_checked` | Failed before reaching a verdict (job `result` is `"incomplete"`, top-level `passed` is `false`) |
 
-*(In the Workbench UI, `Unsupported` expands into specific labels: `Quote not found`, `Not in source`, `Details differ`, `Page not found`, and `DOI not found`.)*
-
-`No Public Record` means no public record in the evidence settles the statement — it is a completed answer, not an error and not a verdict of `Inaccurate`. On both **Review Draft** and **Check Statements**, a `No Public Record` finding sets `triage: "review"` (`result: "needs_review"`, or `"issues_found"` alongside `fix` findings; top-level `passed: false`) so uncorroborated assertions do not slip past sign-off; inspect `finding.verdict === "No Public Record"` when looping over `findings[]` to route uncorroborated statements separately from inaccurate ones.
+`Insufficient evidence` means no public record in the evidence settles the statement, or the cited source does not address what was attributed to it — it is a completed answer, not an error and not a verdict of `Contradicted` (broken or missing citations — `page_not_found` and `doi_not_found` — map to `Contradicted`). On both **Review Draft** and **Check Statements**, an `Insufficient evidence` finding sets `triage: "review"` (`result: "needs_review"`, or `"issues_found"` alongside `fix` findings; top-level `passed: false`) so uncorroborated assertions do not slip past sign-off; inspect `finding.verdict === "Insufficient evidence"` when looping over `findings[]` to route uncorroborated statements separately from contradicted ones.
 
 ### `finding.fact`: Sources, full report link, and warranty coverage
 
@@ -125,7 +119,7 @@ Completed `fact` findings include `finding.fact`:
 
 - **`fact.sources`**: **Sources** examined for the statement, as `[{ title, url }]`.
 - **`fact.url`**: Direct link to the full trace in the Workbench (`https://lenz.io/workbench/<id>`) when a full four-stage report was generated, or `null` otherwise.
-- **`fact.coverage`**: Owner-only warranty status and signed certificate metadata on completed `fact` findings (`null` or absent for non-owners, and never present on `citation`, `math`, `visual`, or `logic`). On paid **Pro** and **Scale** plans, qualifying high-confidence `Accurate` and `Inaccurate` fact checks carry warranty cover up to EUR 10,000 per claim and EUR 500,000 in aggregate when the checked work is published or sent to a client, a court or regulator contradicts the verdict, and damages are awarded on that basis (fines, penalties, and settlements excluded; see [lenz.io/warranty](https://lenz.io/warranty) for the full terms and eligibility rules). You can check a certificate's cryptographic timestamped record offline, and trigger downstream archiving on the `certificate.timestamped` webhook.
+- **`fact.coverage`**: Owner-only warranty status and signed certificate metadata on completed `fact` findings (`null` or absent for non-owners, and never present on `citation`, `math`, `visual`, `logic`, or `reference`). On paid **Pro** and **Scale** plans, qualifying high-confidence `Supported` and `Contradicted` fact checks carry warranty cover up to EUR 10,000 per claim and EUR 500,000 in aggregate when the checked work is published or sent to a client, a court or regulator contradicts the verdict, and damages are awarded on that basis (fines, penalties, and settlements excluded; see [lenz.io/warranty](https://lenz.io/warranty) for the full terms and eligibility rules). You can check a certificate's cryptographic timestamped record offline, and trigger downstream archiving on the `certificate.timestamped` webhook.
 
 ### Verdict cache TTL
 

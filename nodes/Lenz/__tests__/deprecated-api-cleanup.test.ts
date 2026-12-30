@@ -6,67 +6,16 @@ jest.mock('n8n-workflow', () => ({
 	sleep: jest.fn(async () => {}),
 }));
 
-import { Lenz } from '../Lenz.node';
+import { API_VERSION, Lenz } from '../Lenz.node';
 
 void sleep;
-
-const DEPRECATED_REVIEW_KEYS = [
-	'outcome',
-	'summary',
-	'issues',
-	'failures',
-	'citation_issues',
-	'citation_failures',
-	'claims',
-	'citations',
-	'more_claims',
-	'more_claim_locations',
-	'more_citations',
-	'activity',
-];
-const DEPRECATED_FINDING_KEYS = ['is_issue'];
-const DEPRECATED_STATS_KEYS = ['checked', 'issues'];
-const DEPRECATED_EXTRACT_KEYS = ['claims'];
-const DEPRECATED_USAGE_KEYS = ['quota_resets_at', 'cost_options'];
-
-function stripKeys<T extends IDataObject>(obj: T, keys: string[]): IDataObject {
-	const copy = JSON.parse(JSON.stringify(obj)) as IDataObject;
-	for (const k of keys) delete copy[k];
-	return copy;
-}
-
-function stripReviewDeprecated(review: IDataObject): IDataObject {
-	const clean = stripKeys(review, DEPRECATED_REVIEW_KEYS);
-	if (clean.stats && typeof clean.stats === 'object') {
-		for (const k of DEPRECATED_STATS_KEYS) delete (clean.stats as IDataObject)[k];
-	}
-	if (Array.isArray(clean.findings)) {
-		clean.findings = (clean.findings as IDataObject[]).map((f) =>
-			stripKeys(f, DEPRECATED_FINDING_KEYS),
-		);
-	}
-	return clean;
-}
-
-function stripCheckDeprecated(check: IDataObject): IDataObject {
-	const clean = stripKeys(check, ['outcome', 'activity']);
-	if (clean.stats && typeof clean.stats === 'object') {
-		for (const k of DEPRECATED_STATS_KEYS) delete (clean.stats as IDataObject)[k];
-	}
-	if (Array.isArray(clean.findings)) {
-		clean.findings = (clean.findings as IDataObject[]).map((f) =>
-			stripKeys(f, DEPRECATED_FINDING_KEYS),
-		);
-	}
-	return clean;
-}
 
 type Responder = (options: IHttpRequestOptions) => unknown;
 
 async function runNode(
 	params: Record<string, unknown>,
 	responder: Responder,
-	typeVersion = 3,
+	typeVersion = 4,
 	binaryItems?: Array<Record<string, { buffer: Buffer; fileName?: string; mimeType?: string }>>,
 ) {
 	const calls: IHttpRequestOptions[] = [];
@@ -85,7 +34,7 @@ async function runNode(
 			name in params ? params[name] : fallback,
 		),
 		getNode: jest.fn(() => ({ name: 'Lenz', type: 'lenz', typeVersion, position: [0, 0] })),
-		getExecutionId: jest.fn(() => 'exec-phase4'),
+		getExecutionId: jest.fn(() => 'exec-2027'),
 		continueOnFail: jest.fn(() => false),
 		helpers: {
 			httpRequestWithAuthentication: jest.fn(async (_cred: string, options: IHttpRequestOptions) => {
@@ -106,9 +55,9 @@ async function runNode(
 	return { output: result[0].map((item) => item.json as IDataObject), calls };
 }
 
-describe('Phase 4: stripped-deprecated behavioral tests (canonical operations)', () => {
-	describe('reviewDraft outgoing requests omit escalate and max_citations', () => {
-		it('POST /review omits max_checks when blank (and sends suggest_edits) and never escalate or max_citations', async () => {
+describe('Canonical 2027-02-01 protocol tests', () => {
+	describe('reviewDraft outgoing requests omit escalate and max_citations and pin 2027-02-01', () => {
+		it('POST /review omits max_checks when blank (and sends suggest_edits) with X-Lenz-API-Version 2027-02-01', async () => {
 			const { calls } = await runNode(
 				{
 					operation: 'reviewDraft',
@@ -121,6 +70,8 @@ describe('Phase 4: stripped-deprecated behavioral tests (canonical operations)',
 				() => ({ review_id: 'rev_canon', status: 'queued' }),
 			);
 
+			expect(API_VERSION).toBe('2027-02-01');
+			expect(calls[0].headers?.['X-Lenz-API-Version']).toBe('2027-02-01');
 			const body = calls[0].body as IDataObject;
 			expect(body).not.toHaveProperty('max_checks');
 			expect(body.suggest_edits).toBe(true);
@@ -138,7 +89,7 @@ describe('Phase 4: stripped-deprecated behavioral tests (canonical operations)',
 					reviewOptions: { waitForCompletion: false, suggestEdits: true },
 				},
 				() => ({ review_id: 'rev_file_canon', status: 'queued' }),
-				3,
+				4,
 				[{ file: { buffer: Buffer.from('%PDF-1.4 x'), fileName: 'doc.pdf', mimeType: 'application/pdf' } }],
 			);
 
@@ -150,19 +101,18 @@ describe('Phase 4: stripped-deprecated behavioral tests (canonical operations)',
 		});
 	});
 
-	describe('reviewDraft / getReview with all deprecated keys stripped', () => {
+	describe('reviewDraft / getReview canonical 2027-02-01 outputs', () => {
 		it.each([
 			['clean', true],
 			['needs_review', false],
 			['issues_found', false],
 			['incomplete', false],
 			['unchecked', false],
-		])('result=%s produces passed=%s strictly from canonical result', async (resultValue, expectedPassed) => {
-			const payload = stripReviewDeprecated({
+		])('result=%s produces passed=%s strictly from canonical result without legacy compat keys', async (resultValue, expectedPassed) => {
+			const payload: IDataObject = {
 				review_id: `rev_${resultValue}`,
 				status: 'completed',
 				result: resultValue,
-				outcome: resultValue === 'needs_review' ? 'clean' : resultValue,
 				stats: {
 					completed: 2,
 					failed: resultValue === 'incomplete' ? 1 : 0,
@@ -180,7 +130,7 @@ describe('Phase 4: stripped-deprecated behavioral tests (canonical operations)',
 				unchecked: [],
 				findings: [],
 				credits: { charged: 2 },
-			});
+			};
 
 			const { output } = await runNode(
 				{ operation: 'getReview', reviewId: `rev_${resultValue}` },
@@ -188,128 +138,111 @@ describe('Phase 4: stripped-deprecated behavioral tests (canonical operations)',
 			);
 			expect(output[0].result).toBe(resultValue);
 			expect(output[0].passed).toBe(expectedPassed);
-		});
-
-		it('derives claim_limit_reached and citation_limit_reached strictly from warnings and unchecked', async () => {
-			const payload = stripReviewDeprecated({
-				review_id: 'rev_limits',
-				status: 'completed',
-				result: 'clean',
-				stats: { completed: 2, failed: 0, unchecked: 1, triage: { fix: 0, review: 0, ok: 2, not_checked: 0 }, sources: 4, domains: 2 },
-				warnings: [{ code: 'limit_exceeded', verifier: 'citation', message: 'Citation budget reached.' }],
-				unchecked: [{ verifier: 'fact', index: 4, statement: 'Extra statement.', citation: null }],
-				findings: [],
-				credits: { charged: 2 },
-			});
-
-			const { output } = await runNode({ operation: 'getReview', reviewId: 'rev_limits' }, () => payload);
-			expect(output[0].passed).toBe(true);
-			expect(output[0].claim_limit_reached).toBe(true);
-			expect(output[0].citation_limit_reached).toBe(true);
+			expect(output[0]).not.toHaveProperty('claim_limit_reached');
+			expect(output[0]).not.toHaveProperty('citation_limit_reached');
 		});
 	});
 
-	describe('check / getCheck with all deprecated keys stripped', () => {
+	describe('check / getCheck canonical 2027-02-01 outputs with unified 5-verdict scale', () => {
 		it.each([
-			['clean', true],
-			['needs_review', false],
-			['issues_found', false],
-			['incomplete', false],
-			['unchecked', false],
-		])('result=%s produces passed=%s strictly from canonical result', async (resultValue, expectedPassed) => {
-			const payload = stripCheckDeprecated({
-				check_id: `chk_${resultValue}`,
-				verifier: 'fact',
-				status: 'completed',
-				result: resultValue,
-				stats: {
-					completed: 1,
-					failed: resultValue === 'incomplete' ? 1 : 0,
-					unchecked: 0,
-					triage: {
-						fix: resultValue === 'issues_found' ? 1 : 0,
-						review: resultValue === 'needs_review' ? 1 : 0,
-						ok: resultValue === 'clean' ? 1 : 0,
-						not_checked: resultValue === 'incomplete' ? 1 : 0,
+			['clean', 'Supported', 'ok', true],
+			['needs_review', 'Partly supported', 'review', false],
+			['needs_review', 'Insufficient evidence', 'review', false],
+			['issues_found', 'Partly contradicted', 'fix', false],
+			['issues_found', 'Contradicted', 'fix', false],
+			['unchecked', 'Not checked', 'not_checked', false],
+		])(
+			'result=%s verdict=%s triage=%s produces passed=%s',
+			async (resultValue, verdict, triage, expectedPassed) => {
+				const payload: IDataObject = {
+					check_id: `chk_${resultValue}`,
+					verifier: 'fact',
+					status: 'completed',
+					result: resultValue,
+					stats: {
+						completed: 1,
+						failed: 0,
+						unchecked: 0,
+						triage: {
+							fix: triage === 'fix' ? 1 : 0,
+							review: triage === 'review' ? 1 : 0,
+							ok: triage === 'ok' ? 1 : 0,
+							not_checked: triage === 'not_checked' ? 1 : 0,
+						},
+						sources: 4,
+						domains: 2,
 					},
-					sources: 4,
-					domains: 2,
-				},
-				warnings: [],
-				findings: [
-					{
-						index: 0,
-						verifier: 'fact',
-						statement: 'Test statement.',
-						status: resultValue === 'incomplete' ? 'failed' : 'completed',
-						verdict: resultValue === 'clean' ? 'Accurate' : 'No Public Record',
-						confidence: 'high',
-						triage: resultValue === 'clean' ? 'ok' : resultValue === 'needs_review' ? 'review' : resultValue === 'issues_found' ? 'fix' : 'not_checked',
-						rationale: 'Test.',
-					},
-				],
-				credits: { charged: 1 },
-			});
+					warnings: [],
+					findings: [
+						{
+							index: 0,
+							verifier: 'fact',
+							statement: 'Test statement.',
+							status: 'completed',
+							verdict,
+							confidence: 'high',
+							triage,
+							rationale: 'Test.',
+						},
+					],
+					credits: { charged: 1 },
+				};
 
-			const { output } = await runNode({ operation: 'getCheck', checkId: `chk_${resultValue}` }, () => payload);
-			expect(output[0].result).toBe(resultValue);
-			expect(output[0].passed).toBe(expectedPassed);
-		});
+				const { output } = await runNode({ operation: 'getCheck', checkId: `chk_${resultValue}` }, () => payload);
+				expect(output[0].result).toBe(resultValue);
+				expect(output[0].passed).toBe(expectedPassed);
+				expect((output[0].findings as IDataObject[])[0]).toMatchObject({ verdict, triage });
+			},
+		);
 	});
 
-	describe('extract with ExtractOut.claims stripped', () => {
-		it('reads strictly canonical statements[] and computes compat keys', async () => {
-			const payload = stripKeys(
-				{
-					status: 'ready',
-					statements: [
-						{ statement: 'First statement.', positions: [{ start: 0, end: 16, text: 'First statement.' }] },
-						{ statement: 'Second statement.', positions: [{ start: 17, end: 34, text: 'Second statement.' }] },
-					],
-					claims: [{ claim: 'Should not be read', positions: null }],
-					language: 'en',
-				},
-				DEPRECATED_EXTRACT_KEYS,
-			);
+	describe('extract returns canonical 2027-02-01 statements[] without legacy keys', () => {
+		it('passes through canonical statements[] without synthesizing claims or not_a_claim', async () => {
+			const payload: IDataObject = {
+				status: 'ready',
+				statements: [
+					{ statement: 'First statement.', positions: [{ start: 0, end: 16, text: 'First statement.' }] },
+					{ statement: 'Second statement.', positions: [{ start: 17, end: 34, text: 'Second statement.' }] },
+				],
+				language: 'en',
+			};
 
 			const { output } = await runNode(
 				{ operation: 'extract', text: 'First statement. Second statement.', extractOptions: { locate: true } },
 				() => payload,
 			);
-			expect(output[0]).toMatchObject({
-				status: 'ready',
-				statement: 'First statement.',
-				claim: 'First statement.',
-				identified_claims: ['First statement.', 'Second statement.'],
-				not_a_claim: false,
-			});
-			expect(output[0].locations).toHaveLength(2);
+			expect(output[0]).toEqual(payload);
+			expect(output[0]).not.toHaveProperty('claims');
+			expect(output[0]).not.toHaveProperty('claim');
+			expect(output[0]).not.toHaveProperty('identified_claims');
+			expect(output[0]).not.toHaveProperty('candidate_claims');
+			expect(output[0]).not.toHaveProperty('locations');
+			expect(output[0]).not.toHaveProperty('not_a_claim');
 		});
 	});
 
-	describe('usage with quota_resets_at and cost_options stripped', () => {
-		it('computes quota_resets_at and capability blocks strictly from canonical credits and costs', async () => {
-			const payload = stripKeys(
-				{
-					plan: 'pro',
-					plan_label: 'Pro',
-					credits: { total: 500, used: 100, remaining: 400, extra: 50, resets_at: '2026-11-01T00:00:00Z' },
-					costs: { verify: 1, assess: 1, citation: 1, extract: 1 },
-					extract: { calls_today: 2, daily_limit: 1000, unlimited: false },
-					has_webhook_secret: true,
-				},
-				DEPRECATED_USAGE_KEYS,
-			);
+	describe('usage returns canonical 2027-02-01 payload without legacy projection blocks', () => {
+		it('passes through credits, costs, and extract without quota_resets_at, bonus, verify, or assess blocks', async () => {
+			const payload: IDataObject = {
+				plan: 'pro',
+				plan_label: 'Pro',
+				credits: { total: 500, used: 100, remaining: 400, extra: 50, resets_at: '2027-03-01T00:00:00Z' },
+				costs: { fact: 1, citation: 1, extract: 1 },
+				extract: { calls_today: 2, daily_limit: 1000, unlimited: false },
+				has_webhook_secret: true,
+			};
 
 			const { output } = await runNode({ operation: 'usage' }, () => payload);
-			expect(output[0].quota_resets_at).toBe('2026-11-01T00:00:00Z');
-			expect((output[0].credits as IDataObject).bonus).toBe(50);
-			expect((output[0].verify as IDataObject).remaining).toBe(400);
+			expect(output[0]).toEqual(payload);
+			expect(output[0]).not.toHaveProperty('quota_resets_at');
+			expect(output[0]).not.toHaveProperty('verify');
+			expect(output[0]).not.toHaveProperty('assess');
+			expect(output[0].credits as IDataObject).not.toHaveProperty('bonus');
 		});
 	});
 });
 
-describe('Canonical API capabilities (v3)', () => {
+describe('Canonical API capabilities (v4, 2027-02-01)', () => {
 	it('reviewDraft sends optional verifiers on POST /review and POST /review/file', async () => {
 		const jsonRun = await runNode(
 			{
@@ -318,7 +251,7 @@ describe('Canonical API capabilities (v3)', () => {
 				reviewOptions: { waitForCompletion: false, verifiers: ['citation', 'fact'] },
 			},
 			() => ({ review_id: 'rev_vf', status: 'queued' }),
-			3,
+			4,
 		);
 		expect((jsonRun.calls[0].body as IDataObject).verifiers).toEqual(['fact', 'citation']);
 
@@ -330,7 +263,7 @@ describe('Canonical API capabilities (v3)', () => {
 				reviewOptions: { waitForCompletion: false, verifiers: ['math', 'visual'] },
 			},
 			() => ({ review_id: 'rev_file_vf', status: 'queued' }),
-			3,
+			4,
 			[{ file: { buffer: Buffer.from('%PDF-1.4 x'), fileName: 'doc.pdf', mimeType: 'application/pdf' } }],
 		);
 		const bodyString = (fileRun.calls[0].body as Buffer).toString('utf8');
@@ -342,15 +275,15 @@ describe('Canonical API capabilities (v3)', () => {
 			{
 				operation: 'listChecks',
 				limit: 5,
-				checkFilters: { verifier: 'fact', status: 'completed', reviewId: 'rev_1', createdAfter: '2026-10-01T00:00:00Z' },
+				checkFilters: { verifier: 'fact', status: 'completed', createdAfter: '2027-02-01T00:00:00Z' },
 			},
 			() => ({
-				items: [{ check_id: 'chk_10', verifier: 'fact', status: 'completed', result: 'clean', review_id: 'rev_1' }],
+				items: [{ check_id: 'chk_10', verifier: 'fact', status: 'completed', result: 'clean' }],
 				total: 1,
 				page: 1,
 				page_size: 5,
 			}),
-			3,
+			4,
 		);
 		expect(checksRes.calls[0].url).toBe('/checks');
 		expect(checksRes.calls[0].qs).toEqual({
@@ -358,16 +291,14 @@ describe('Canonical API capabilities (v3)', () => {
 			page_size: 5,
 			verifier: 'fact',
 			status: 'completed',
-			review_id: 'rev_1',
-			created_after: '2026-10-01T00:00:00Z',
+			created_after: '2027-02-01T00:00:00Z',
 		});
 		expect(checksRes.output[0]).toMatchObject({ check_id: 'chk_10', passed: true });
-		expect(checksRes.output[0]).not.toHaveProperty('claim_limit_reached');
 
 		const delRes = await runNode(
 			{ operation: 'deleteCheck', checkId: 'chk_10' },
 			() => ({ ok: true }),
-			3,
+			4,
 		);
 		expect(delRes.calls[0].method).toBe('DELETE');
 		expect(delRes.calls[0].url).toBe('/checks/chk_10');
@@ -377,15 +308,15 @@ describe('Canonical API capabilities (v3)', () => {
 			{
 				operation: 'listCertificates',
 				limit: 10,
-				certificateFilters: { status: 'covered', reviewId: 'rev_1', checkId: 'chk_10', createdAfter: '2026-10-01T00:00:00Z' },
+				certificateFilters: { status: 'covered', reviewId: 'rev_1', checkId: 'chk_10', createdAfter: '2027-02-01T00:00:00Z' },
 			},
 			() => ({
-				items: [{ certificate_id: 'cert_1', status: 'covered', verdict: 'Accurate' }],
+				items: [{ certificate_id: 'cert_1', status: 'covered', verdict: 'Supported' }],
 				total: 1,
 				page: 1,
 				page_size: 10,
 			}),
-			3,
+			4,
 		);
 		expect(certsRes.calls[0].url).toBe('/certificates');
 		expect(certsRes.calls[0].qs).toEqual({
@@ -394,18 +325,18 @@ describe('Canonical API capabilities (v3)', () => {
 			status: 'covered',
 			review_id: 'rev_1',
 			check_id: 'chk_10',
-			created_after: '2026-10-01T00:00:00Z',
+			created_after: '2027-02-01T00:00:00Z',
 		});
-		expect(certsRes.output[0]).toEqual({ certificate_id: 'cert_1', status: 'covered', verdict: 'Accurate' });
+		expect(certsRes.output[0]).toEqual({ certificate_id: 'cert_1', status: 'covered', verdict: 'Supported' });
 
 		const certRes = await runNode(
 			{ operation: 'getCertificate', certificateId: 'cert_1' },
-			() => ({ certificate_id: 'cert_1', signature: 'sig_abc', verdict: 'Accurate' }),
-			3,
+			() => ({ certificate_id: 'cert_1', signature: 'sig_abc', verdict: 'Supported' }),
+			4,
 		);
 		expect(certRes.calls[0].method).toBe('GET');
 		expect(certRes.calls[0].url).toBe('/certificates/cert_1');
-		expect(certRes.output[0]).toEqual({ certificate_id: 'cert_1', signature: 'sig_abc', verdict: 'Accurate' });
+		expect(certRes.output[0]).toEqual({ certificate_id: 'cert_1', signature: 'sig_abc', verdict: 'Supported' });
 	});
 
 	it('getReview issuesOnly sends repeatable triage array (fix, review, not_checked) with arrayFormat=repeat and never view=issues', async () => {
@@ -417,7 +348,7 @@ describe('Canonical API capabilities (v3)', () => {
 				result: 'issues_found',
 				findings: [],
 			}),
-			3,
+			4,
 		);
 		expect(calls[0].url).toBe('/reviews/rev_issues');
 		expect(calls[0].qs).toEqual({ triage: ['fix', 'review', 'not_checked'] });
@@ -431,10 +362,10 @@ describe('Canonical API capabilities (v3)', () => {
 				operation: 'check',
 				verifier: 'fact',
 				items: { item: [{ statement: 'Water boils at 100C.' }] },
-				checkOptions: { suggestRewrite: true, waitForCompletion: false },
+				checkOptions: { suggestEdits: true, waitForCompletion: false },
 			},
 			() => ({ check_id: 'chk_edits', status: 'queued' }),
-			3,
+			4,
 		);
 		expect(calls[0].url).toBe('/check');
 		expect(calls[0].body).toEqual({
@@ -445,6 +376,7 @@ describe('Canonical API capabilities (v3)', () => {
 			visibility: 'private',
 		});
 		expect(calls[0].body).not.toHaveProperty('suggest_rewrite');
+		expect(calls[0].body).not.toHaveProperty('review_id');
 	});
 
 	it('listReviews forwards optional status and created_after filters from reviewFilters', async () => {
@@ -452,7 +384,7 @@ describe('Canonical API capabilities (v3)', () => {
 			{
 				operation: 'listReviews',
 				limit: 10,
-				reviewFilters: { status: 'failed', createdAfter: '2026-10-11T00:00:00Z' },
+				reviewFilters: { status: 'failed', createdAfter: '2027-02-01T00:00:00Z' },
 			},
 			() => ({
 				items: [{ review_id: 'rev_fail', status: 'failed', result: null }],
@@ -460,19 +392,19 @@ describe('Canonical API capabilities (v3)', () => {
 				page: 1,
 				page_size: 10,
 			}),
-			3,
+			4,
 		);
 		expect(calls[0].url).toBe('/reviews');
 		expect(calls[0].qs).toEqual({
 			page: 1,
 			page_size: 10,
 			status: 'failed',
-			created_after: '2026-10-11T00:00:00Z',
+			created_after: '2027-02-01T00:00:00Z',
 		});
 		expect(output[0]).toMatchObject({ review_id: 'rev_fail', passed: null });
 	});
 
-	it('continueReview calls POST /reviews/{review_id}/continue and polls GET /reviews/{review_id}?run_id= with stripped-deprecated responses', async () => {
+	it('continueReview calls POST /reviews/{review_id}/continue and polls GET /reviews/{review_id}?run_id=', async () => {
 		let polls = 0;
 		const { calls, output } = await runNode(
 			{
@@ -499,7 +431,7 @@ describe('Canonical API capabilities (v3)', () => {
 					};
 				}
 				polls += 1;
-				return stripReviewDeprecated({
+				return {
 					review_id: 'rev_cont_1',
 					status: 'completed',
 					result: polls === 1 ? 'clean' : 'issues_found',
@@ -529,15 +461,15 @@ describe('Canonical API capabilities (v3)', () => {
 							status: 'completed',
 							triage: 'fix',
 							statement: 'Test.',
-							verdict: 'Inaccurate',
+							verdict: 'Contradicted',
 							confidence: 'high',
 							rationale: 'Refuted.',
 						},
 					],
 					credits: { charged: 2 },
-				});
+				};
 			},
-			3,
+			4,
 		);
 
 		expect(calls[0].method).toBe('POST');
@@ -562,19 +494,24 @@ describe('Canonical API capabilities (v3)', () => {
 				reviewId: 'rev_r1',
 				getReviewOptions: { runId: '  rev_run_9  ', triage: ['fix'] },
 			},
-			() =>
-				stripReviewDeprecated({
-					review_id: 'rev_r1',
+			() => ({
+				review_id: 'rev_r1',
+				status: 'completed',
+				result: 'issues_found',
+				continuation: {
+					run_id: 'rev_run_9',
 					status: 'completed',
-					result: 'issues_found',
-					continuation: { run_id: 'rev_run_9', status: 'completed', progress: { total: 1, completed: 1, failed: 0, remaining: 0 }, credits: { charged: 1 }, failure: null },
-					stats: { completed: 1, failed: 0, unchecked: 0, triage: { fix: 1, review: 0, ok: 0, not_checked: 0 }, sources: 2, domains: 1 },
-					warnings: [],
-					unchecked: [],
-					findings: [],
+					progress: { total: 1, completed: 1, failed: 0, remaining: 0 },
 					credits: { charged: 1 },
-				}),
-			3,
+					failure: null,
+				},
+				stats: { completed: 1, failed: 0, unchecked: 0, triage: { fix: 1, review: 0, ok: 0, not_checked: 0 }, sources: 2, domains: 1 },
+				warnings: [],
+				unchecked: [],
+				findings: [],
+				credits: { charged: 1 },
+			}),
+			4,
 		);
 
 		expect(calls[0].url).toBe('/reviews/rev_r1');

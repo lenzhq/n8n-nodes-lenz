@@ -5,6 +5,8 @@ import type {
 	INodeProperties,
 } from 'n8n-workflow';
 
+import { API_VERSION, BASE_URL } from '../nodes/Lenz/Lenz.node';
+
 export class LenzApi implements ICredentialType {
 	name = 'lenzApi';
 	displayName = 'Lenz API';
@@ -37,9 +39,12 @@ export class LenzApi implements ICredentialType {
 
 	test: ICredentialTestRequest = {
 		request: {
-			baseURL: 'https://lenz.io/api/v1',
+			baseURL: BASE_URL,
 			url: '/me/usage',
 			method: 'GET',
+			headers: {
+				'X-Lenz-API-Version': API_VERSION,
+			},
 		},
 	};
 }

@@ -1,5 +1,5 @@
 import { LenzApi } from '../LenzApi.credentials';
-import { BASE_URL, Lenz } from '../../nodes/Lenz/Lenz.node';
+import { API_VERSION, BASE_URL, Lenz } from '../../nodes/Lenz/Lenz.node';
 
 // The credential had no test at all until the coverage gate went in: nothing
 // imported it, so it read 0% and was invisible in any report that only covers
@@ -37,6 +37,9 @@ describe('Lenz API credential', () => {
 		expect(credential.test.request.baseURL).toBe(BASE_URL);
 		expect(credential.test.request.url).toBe('/me/usage');
 		expect(credential.test.request.method).toBe('GET');
+		expect(credential.test.request.headers).toEqual({
+			'X-Lenz-API-Version': API_VERSION,
+		});
 	});
 
 	it('is named exactly what the node asks for', () => {

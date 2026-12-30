@@ -2,15 +2,20 @@
 // but n8n's community-package scanner rejects fs, path and __dirname in any
 // TypeScript file (eslint-disable comments do not exempt them), so
 // jest.config.js reads the file and passes it in as the LENZ_NODE_SOURCE global.
-import { Lenz } from '../nodes/Lenz/Lenz.node';
+import { API_VERSION, Lenz } from '../nodes/Lenz/Lenz.node';
 
 declare const LENZ_NODE_SOURCE: string;
 
-describe('Phase 4: repo-local endpoint ratchet (targeting n8n 1.0)', () => {
+describe('Canonical 2027-02-01 protocol ratchet', () => {
 	const src = LENZ_NODE_SOURCE;
 
 	it('received the node source from jest.config.js', () => {
 		expect(src).toContain('export class Lenz implements INodeType');
+	});
+
+	it('pins X-Lenz-API-Version to 2027-02-01 with no references to retired protocol dates', () => {
+		expect(API_VERSION).toBe('2027-02-01');
+		expect(src).not.toMatch(/2026-10-11|2026-08-05|2026-05-13/);
 	});
 
 	const CANONICAL_OPERATIONS = new Set([
@@ -41,37 +46,43 @@ describe('Phase 4: repo-local endpoint ratchet (targeting n8n 1.0)', () => {
 		expect(src).not.toMatch(/withLegacyCitecheckPassed/);
 	});
 
-	it('never builds or sends deprecated request fields escalate, max_citations, suggest_rewrite, or view=issues', () => {
-		expect(src).not.toMatch(/body\.escalate\s*=/);
-		expect(src).not.toMatch(/fields\.escalate\s*=/);
-		expect(src).not.toMatch(/body\.max_citations\s*=/);
-		expect(src).not.toMatch(/fields\.max_citations\s*=/);
+	it('never builds or sends deprecated request fields anywhere in Lenz.node.ts', () => {
+		expect(src).not.toMatch(/\bescalate\b/);
+		expect(src).not.toMatch(/\bmax_citations\b/);
 		expect(src).not.toMatch(/\bsuggest_rewrite\b/);
+		expect(src).not.toMatch(/\bsuggestRewrite\b/);
+		expect(src).not.toMatch(/\ballow_without_supplied\b/);
+		expect(src).not.toMatch(/\breview_index\b/);
+		expect(src).not.toMatch(/body\.review_id\s*=(?!=)/);
 		expect(src).not.toMatch(/view\s*:\s*['"`]issues['"`]/);
 		expect(src).not.toMatch(/function reviewPolicy\b/);
 	});
 
-	it('never reads deprecated Bucket C response fields outcome, is_issue, or summary anywhere in Lenz.node.ts', () => {
+	it('never reads or synthesizes deprecated response fields or legacy compat shims', () => {
 		expect(src).not.toMatch(/\.outcome\b/);
 		expect(src).not.toMatch(/\.is_issue\b/);
 		expect(src).not.toMatch(/\.summary\b/);
-
-		const fillReviewBlock = src.slice(
-			src.indexOf('export function fillReviewOutputKeys('),
-			src.indexOf('function shiftPositions('),
-		);
-		expect(fillReviewBlock).not.toMatch(/body\.summary\b/);
-		expect(fillReviewBlock).not.toMatch(/body\.claims\b/);
-		expect(fillReviewBlock).not.toMatch(/more_claims\b/);
+		expect(src).not.toMatch(/fillReviewOutputKeys/);
+		expect(src).not.toMatch(/fillExtractOutputKeys/);
+		expect(src).not.toMatch(/fillUsageOutputKeys/);
+		expect(src).not.toMatch(/errorBodyAsNodeReads/);
+		expect(src).not.toMatch(/citecheck_in_flight/);
+		expect(src).not.toMatch(/use_review_cancel/);
+		expect(src).not.toMatch(/\bmore_claims\b/);
+		expect(src).not.toMatch(/\bnot_a_claim\b/);
+		expect(src).not.toMatch(/\bquota_resets_at\b/);
+		expect(src).not.toMatch(/\bidentified_claims\b/);
+		expect(src).not.toMatch(/\bcandidate_claims\b/);
+		expect(src).not.toMatch(/\bfailure_reason\b/);
+		expect(src).not.toMatch(/\bclaim_limit_reached\b/);
+		expect(src).not.toMatch(/\bcitation_limit_reached\b/);
+		expect(src).not.toMatch(/\breset_in_seconds\b/);
+		expect(src).not.toMatch(/\bretry_after_seconds\b/);
+		expect(src).not.toMatch(/\bisPassingVerdict\b/);
 	});
 
-	it('canonical fillExtractOutputKeys never reads deprecated ExtractOut.claims', () => {
-		const fillExtractBlock = src.slice(
-			src.indexOf('export function fillExtractOutputKeys('),
-			src.indexOf('const USAGE_BLOCKS'),
-		);
-		expect(fillExtractBlock).not.toMatch(/Array\.isArray\(body\.claims\)/);
-		expect(fillExtractBlock).not.toMatch(/s\.claim\b/);
+	it('uses only the unified 5-verdict scale with zero legacy verdict labels', () => {
+		expect(src).not.toMatch(/['"`](Accurate|Mostly accurate|Mostly inaccurate|Inaccurate|No Public Record|Unsupported|No evidence|True|Mostly True|Mostly False|False|Mixed)['"`]/);
 	});
 
 	it('every operation in Lenz.node.ts is canonical (zero legacy operations remain)', () => {

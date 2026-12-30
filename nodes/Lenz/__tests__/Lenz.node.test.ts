@@ -17,9 +17,6 @@ jest.mock('n8n-workflow', () => ({
 import {
 	API_VERSION,
 	Lenz,
-	fillExtractOutputKeys,
-	fillReviewOutputKeys,
-	isPassingVerdict,
 	normalizeUploadFile,
 } from '../Lenz.node';
 import type { Finding, UncheckedItem } from '../Lenz.node';
@@ -54,7 +51,7 @@ function apiError(statusCode: number, body?: Record<string, unknown>, message?: 
 		},
 	);
 	return new NodeApiError(
-		{ name: 'Lenz', type: 'lenz', typeVersion: 3, position: [0, 0] } as never,
+		{ name: 'Lenz', type: 'lenz', typeVersion: 4, position: [0, 0] } as never,
 		transport as never,
 	);
 }
@@ -69,7 +66,7 @@ function createContext(
 	nodeIdentity: { name?: string; id?: string; typeVersion?: number } = {},
 	binaryDataByItem?: Array<Record<string, { buffer: Buffer; fileName?: string; mimeType?: string }>>,
 ): { ctx: IExecuteFunctions; httpMock: jest.Mock; calls: IHttpRequestOptions[] } {
-	const typeVersion = nodeIdentity.typeVersion ?? 3;
+	const typeVersion = nodeIdentity.typeVersion ?? 4;
 	const items = Array.from({ length: itemCount }, () => ({ json: {} }));
 	const calls: IHttpRequestOptions[] = [];
 	const httpMock = jest.fn(async (_credType: string, options: IHttpRequestOptions) => {
@@ -298,7 +295,7 @@ describe('Lenz node - Extract Claims', () => {
 		);
 		const json = output[0].json as IDataObject;
 		expect(json.status).toBe('no_match');
-		expect(json.identified_claims).toEqual([]);
+		expect(json.statements).toEqual([]);
 		expect(json.message).toContain('none fall within the focus');
 	});
 
@@ -310,7 +307,7 @@ describe('Lenz node - Extract Claims', () => {
 		expect(output[0].json).not.toHaveProperty('message');
 	});
 
-	it('passes through the raw extract response, plus its own keys and the not_a_claim flag', async () => {
+	it('passes through the canonical 2027-02-01 extract response without legacy keys', async () => {
 		const responder: Responder = (options) => {
 			expect(options.url).toBe('/extract');
 			return {
@@ -319,28 +316,23 @@ describe('Lenz node - Extract Claims', () => {
 			};
 		};
 		const { output } = await runNode({ operation: 'extract', text: 'Claim A. Claim B.' }, responder);
-		expect(output[0].json).toMatchObject({
+		expect(output[0].json).toEqual({
 			status: 'ready',
-			statement: 'Claim A',
 			statements: [{ statement: 'Claim A' }, { statement: 'Claim B' }],
-			claims: [{ claim: 'Claim A' }, { claim: 'Claim B' }],
-			claim: 'Claim A',
-			identified_claims: ['Claim A', 'Claim B'],
-			candidate_claims: [],
-			locations: null,
-			not_a_claim: false,
 		});
+		expect(output[0].json).not.toHaveProperty('claims');
+		expect(output[0].json).not.toHaveProperty('not_a_claim');
 	});
 
-	it('says not_a_claim, its own word, when nothing can be checked', async () => {
+	it('returns canonical no_checkable_claim when nothing can be checked', async () => {
 		const { output } = await runNode({ operation: 'extract', text: 'Hello.' }, () => ({
 			status: 'no_checkable_claim',
 			statements: [],
 		}));
-		expect(output[0].json).toMatchObject({ status: 'not_a_claim', claim: '', not_a_claim: true });
+		expect(output[0].json).toEqual({ status: 'no_checkable_claim', statements: [] });
 	});
 
-	describe('Locate Claims', () => {
+	describe('Locate Statements', () => {
 		const located = {
 			status: 'ready',
 			statements: [
@@ -354,27 +346,24 @@ describe('Lenz node - Extract Claims', () => {
 			expect(calls[0].body).toEqual({ text: 'Some text' });
 		});
 
-		it('asks for locate and lists every claim with its positions', async () => {
+		it('asks for locate and returns statements with their positions', async () => {
 			const { calls, output } = await runNode(
 				{ operation: 'extract', text: 'Alpha rose 5% in 2024. Beta fell 3% last year.', extractOptions: { locate: true }},
 				() => located,
 			);
 			expect(calls[0].body).toEqual({ text: 'Alpha rose 5% in 2024. Beta fell 3% last year.', locate: true });
-			expect((output[0].json as IDataObject).locations).toEqual([
-				{ statement: 'Alpha rose 5% in 2024.', claim: 'Alpha rose 5% in 2024.', positions: [{ start: 0, end: 22, text: 'Alpha rose 5% in 2024.' }] },
-				{ statement: 'Beta fell 3% last year.', claim: 'Beta fell 3% last year.', positions: [{ start: 23, end: 46, text: 'Beta fell 3% last year.' }] },
-			]);
+			expect((output[0].json as IDataObject).statements).toEqual(located.statements);
 		});
 
-		it('says [] when every claim was dropped for not being in the text', async () => {
+		it('returns empty statements when every statement was dropped for not being in the text', async () => {
 			const { output } = await runNode({ operation: 'extract', text: 'x', extractOptions: { locate: true }}, () => ({
 				status: 'no_checkable_claim',
 				statements: [],
 			}));
-			expect(output[0].json).toMatchObject({ status: 'not_a_claim', locations: [], not_a_claim: true });
+			expect(output[0].json).toEqual({ status: 'no_checkable_claim', statements: [] });
 		});
 
-		it('keeps locations null when Lenz could not locate the claims', async () => {
+		it('keeps positions null when Lenz could not locate the statements', async () => {
 			const { output } = await runNode({ operation: 'extract', text: 'x', extractOptions: { locate: true }}, () => ({
 				status: 'ready',
 				statements: [
@@ -383,8 +372,10 @@ describe('Lenz node - Extract Claims', () => {
 				],
 			}));
 			const json = output[0].json as IDataObject;
-			expect(json.locations).toBeNull();
-			expect(json.identified_claims).toEqual(['Alpha rose 5% in 2024.', 'Beta fell 3% last year.']);
+			expect(json.statements).toEqual([
+				{ statement: 'Alpha rose 5% in 2024.', positions: null },
+				{ statement: 'Beta fell 3% last year.', positions: null },
+			]);
 		});
 
 		it('puts positions back on the field as written when it starts with blank lines', async () => {
@@ -398,17 +389,14 @@ describe('Lenz node - Extract Claims', () => {
 				],
 			}));
 			expect((calls[0].body as IDataObject).text).toBe('Alpha rose 5% in 2024. 🚀 Beta fell 3%.');
-			const locations = (output[0].json as IDataObject).locations as Array<{ positions: IDataObject[] }>;
+			const statements = (output[0].json as IDataObject).statements as Array<{ positions: IDataObject[] }>;
 			const chars = Array.from(field);
-			for (const { positions } of locations) {
+			for (const { positions } of statements) {
 				for (const p of positions) {
 					expect(chars.slice(p.start as number, p.end as number).join('')).toBe(p.text);
 				}
 			}
-			expect(locations[0].positions[0]).toEqual({ start: 4, end: 26, text: 'Alpha rose 5% in 2024.' });
-			// The raw claims carry the same offsets, so the two keys never disagree.
-			const claims = (output[0].json as IDataObject).claims as Array<{ positions: IDataObject[] }>;
-			expect(claims.map((c) => c.positions)).toEqual(locations.map((l) => l.positions));
+			expect(statements[0].positions[0]).toEqual({ start: 4, end: 26, text: 'Alpha rose 5% in 2024.' });
 		});
 
 		it('leaves null offsets null when shifting (a URL answer)', async () => {
@@ -416,25 +404,25 @@ describe('Lenz node - Extract Claims', () => {
 				{ operation: 'extract', text: '  https://example.com/article', extractOptions: { locate: true }},
 				() => ({ status: 'ready', statements: [{ statement: 'A', positions: [{ start: null, end: null, text: 'A' }] }] }),
 			);
-			expect((output[0].json as IDataObject).locations).toEqual([
-				{ statement: 'A', claim: 'A', positions: [{ start: null, end: null, text: 'A' }] },
+			expect((output[0].json as IDataObject).statements).toEqual([
+				{ statement: 'A', positions: [{ start: null, end: null, text: 'A' }] },
 			]);
 		});
 
-		it('keeps locations null on a Focus no_match, which is not about locating', async () => {
+		it('returns status no_match and empty statements on a Focus no_match', async () => {
 			const { output } = await runNode(
 				{ operation: 'extract', text: 'Some text', extractOptions: { focus: 'unrelated', locate: true }},
 				() => ({ status: 'no_match', statements: [] }),
 			);
-			expect(output[0].json).toMatchObject({ status: 'no_match', locations: null });
+			expect(output[0].json).toMatchObject({ status: 'no_match', statements: [] });
 		});
 
-		it('keeps locations null for an empty answer while it is off', async () => {
+		it('returns empty statements for an empty answer while locate is off', async () => {
 			const { output } = await runNode({ operation: 'extract', text: 'x' }, () => ({
 				status: 'no_checkable_claim',
 				statements: [],
 			}));
-			expect((output[0].json as IDataObject).locations).toBeNull();
+			expect(output[0].json).toEqual({ status: 'no_checkable_claim', statements: [] });
 		});
 	});
 });
@@ -501,14 +489,18 @@ describe('Lenz node - Language "auto"', () => {
 });
 
 describe('Lenz node - Check Usage', () => {
-	it('passes through the raw usage response', async () => {
+	it('passes through the canonical usage response', async () => {
+		const usage = {
+			plan: 'free',
+			credits: { total: 100, used: 91, remaining: 9, extra: 0, resets_at: '2027-03-01T00:00:00Z' },
+		};
 		const responder: Responder = (options) => {
 			expect(options.method).toBe('GET');
 			expect(options.url).toBe('/me/usage');
-			return { plan: 'free', verify: { remaining: 9 } };
+			return usage;
 		};
 		const { output } = await runNode({ operation: 'usage' }, responder);
-		expect(output[0].json).toEqual({ plan: 'free', verify: { remaining: 9 } });
+		expect(output[0].json).toEqual(usage);
 	});
 });
 
@@ -529,15 +521,12 @@ describe('Lenz node - client identification', () => {
 
 	it('pins the API version it was built against', async () => {
 		const { calls } = await runNode({ operation: 'usage' }, () => ({ plan: 'free' }));
-		expect(calls[0].headers?.['X-Lenz-API-Version']).toBe('2026-10-11');
-		expect(API_VERSION).toBe('2026-10-11');
+		expect(calls[0].headers?.['X-Lenz-API-Version']).toBe('2027-02-01');
+		expect(API_VERSION).toBe('2027-02-01');
 	});
 
-	// n8n keeps a saved node on the version it was added with and runs this
-	// package's code for it, so every version asks for the same API version and
-	// keeps its own output keys.
-	it('node version 3 asks for API version 2026-10-11 across canonical operations', async () => {
-		expect(new Lenz().description.version).toBe(3);
+	it('node version 4 asks for API version 2027-02-01 across canonical operations', async () => {
+		expect(new Lenz().description.version).toBe(4);
 		for (const operation of ['usage', 'extract', 'check']) {
 			const { calls } = await runNode(
 				{
@@ -551,20 +540,21 @@ describe('Lenz node - client identification', () => {
 				() => ({ plan: 'free', check_id: 'chk_1', status: 'completed', findings: [], statements: [{ statement: 'x' }] }),
 			);
 			expect(calls.length).toBeGreaterThan(0);
-			for (const call of calls) expect(call.headers?.['X-Lenz-API-Version']).toBe('2026-10-11');
+			for (const call of calls) expect(call.headers?.['X-Lenz-API-Version']).toBe('2027-02-01');
 		}
 	});
 });
 
 describe('Lenz node - idempotency', () => {
-	const assessResponder: Responder = () => ({
+	const checkResponder: Responder = () => ({
 		check_id: 'chk_idem',
 		status: 'completed',
-		findings: [{ index: 0, verifier: 'fact', status: 'completed', statement: 'A', verdict: 'Accurate', confidence: 'high' }],
+		result: 'clean',
+		findings: [{ index: 0, verifier: 'fact', status: 'completed', triage: 'ok', statement: 'A', verdict: 'Supported', confidence: 'high' }],
 	});
 
 	it('sends an Idempotency-Key on billable POSTs so a retry cannot double-charge', async () => {
-		const { calls } = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, assessResponder);
+		const { calls } = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, checkResponder);
 		// The third segment is the node's identity, hashed — see the non-ASCII
 		// test below for why it is not the name.
 		expect(calls[0].headers?.['Idempotency-Key']).toMatch(
@@ -587,7 +577,7 @@ describe('Lenz node - idempotency', () => {
 		// `Vérification` always went through — and the first version of this fix
 		// used exactly those two as its examples. Pinning the case that never
 		// broke keeps the boundary honest if anyone narrows the hash later.
-		const { calls } = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, assessResponder, false, 1, {
+		const { calls } = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, checkResponder, false, 1, {
 			name: nodeName,
 		});
 		const key = calls[0].headers?.['Idempotency-Key'] as string;
@@ -600,10 +590,10 @@ describe('Lenz node - idempotency', () => {
 		// running the same operation on the same body would share a key and the
 		// second would get the first's replayed answer — the collision 0.2.0 was
 		// released to fix.
-		const one = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, assessResponder, false, 1, {
+		const one = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, checkResponder, false, 1, {
 			id: '', name: 'First',
 		});
-		const two = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, assessResponder, false, 1, {
+		const two = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, checkResponder, false, 1, {
 			id: '', name: 'Second',
 		});
 		expect(one.calls[0].headers?.['Idempotency-Key']).not.toBe(two.calls[0].headers?.['Idempotency-Key']);
@@ -612,17 +602,17 @@ describe('Lenz node - idempotency', () => {
 	it('does not send the node name to the API', async () => {
 		// A node named after a customer or a project would otherwise be on every
 		// request this node makes.
-		const { calls } = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, assessResponder, false, 1, {
+		const { calls } = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, checkResponder, false, 1, {
 			name: 'Acme merger due diligence',
 		});
 		expect(calls[0].headers?.['Idempotency-Key']).not.toContain('Acme');
 	});
 
 	it('keys on the node id, so a rename mid-execution does not change the key', async () => {
-		const before = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, assessResponder, false, 1, {
+		const before = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, checkResponder, false, 1, {
 			id: 'a1b2c3', name: 'Check the claim',
 		});
-		const after = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, assessResponder, false, 1, {
+		const after = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, checkResponder, false, 1, {
 			id: 'a1b2c3', name: 'Renamed halfway through',
 		});
 		expect(before.calls[0].headers?.['Idempotency-Key']).toBe(after.calls[0].headers?.['Idempotency-Key']);
@@ -631,14 +621,14 @@ describe('Lenz node - idempotency', () => {
 	it('still separates two different nodes in one execution', async () => {
 		// The key exists to keep separate calls apart; hashing the identity must
 		// not collapse two nodes into one.
-		const one = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, assessResponder, false, 1, { id: 'node-one' });
-		const two = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, assessResponder, false, 1, { id: 'node-two' });
+		const one = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, checkResponder, false, 1, { id: 'node-one' });
+		const two = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, checkResponder, false, 1, { id: 'node-two' });
 		expect(one.calls[0].headers?.['Idempotency-Key']).not.toBe(two.calls[0].headers?.['Idempotency-Key']);
 	});
 
 	it('repeats the same key for identical input so a retry replays instead of re-charging', async () => {
-		const first = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, assessResponder);
-		const second = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, assessResponder);
+		const first = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, checkResponder);
+		const second = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } }, checkResponder);
 		expect(first.calls[0].headers?.['Idempotency-Key']).toBe(
 			second.calls[0].headers?.['Idempotency-Key'],
 		);
@@ -647,7 +637,7 @@ describe('Lenz node - idempotency', () => {
 	it('scopes the key per item so separate claims are charged separately', async () => {
 		const { calls } = await runNode(
 			{ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'some text' }] } },
-			assessResponder,
+			checkResponder,
 			false,
 			2,
 		);
@@ -662,8 +652,8 @@ describe('Lenz node - idempotency', () => {
 		// same execution, restarting itemIndex at 0. Keyed on position alone both
 		// runs would send one key with two different bodies, which the API rejects
 		// with 422 (or 409 while the first is still in flight).
-		const runA = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'first batch' }] } }, assessResponder);
-		const runB = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'second batch' }] } }, assessResponder);
+		const runA = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'first batch' }] } }, checkResponder);
+		const runB = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'second batch' }] } }, checkResponder);
 		expect(runA.calls[0].headers?.['Idempotency-Key']).not.toBe(
 			runB.calls[0].headers?.['Idempotency-Key'],
 		);
@@ -682,7 +672,8 @@ describe('Lenz node - idempotency', () => {
 			return {
 				check_id: 'chk_1',
 				status: 'completed',
-				findings: [{ index: 0, verifier: 'fact', status: 'completed', statement: 'Some claim', verdict: 'Accurate' }],
+				result: 'clean',
+				findings: [{ index: 0, verifier: 'fact', status: 'completed', triage: 'ok', statement: 'Some claim', verdict: 'Supported' }],
 			};
 		});
 		expect(calls[0].headers?.['Idempotency-Key']).toMatch(
@@ -699,7 +690,8 @@ describe('Lenz node - idempotency', () => {
 			return {
 				check_id: 'chk_1',
 				status: 'completed',
-				findings: [{ index: 0, verifier: 'fact', status: 'completed', statement: 'Claim', verdict: 'Accurate' }],
+				result: 'clean',
+				findings: [{ index: 0, verifier: 'fact', status: 'completed', triage: 'ok', statement: 'Claim', verdict: 'Supported' }],
 			};
 		};
 		const a = await runNode({ operation: 'check', verifier: 'fact', items: { item: [{ statement: 'Claim A' }] } }, responder);
@@ -1003,17 +995,9 @@ describe('Lenz node - quota (HTTP 402)', () => {
 });
 
 describe('Lenz node - rate limit (HTTP 429)', () => {
-	// The /extract daily cap, and any other rate limit. Extract Claims is free
-	// and capped per account per day, so this is the refusal a busy workflow
-	// meets most — and the one the node had no typed handling for at all: it
-	// arrived as n8n's stock "Request failed with status code 429", and the
-	// error output carried no `retry_after`, because the branch read
-	// `body.retry_after` and a 429 states `reset_in_seconds` instead.
-	//
-	// The real body shape, per the API: { detail, code, limit, retry_after,
-	// upgrade_url }; the node reads the wait under its own name,
-	// `reset_in_seconds`, and hands it on as `retry_after` or
-	// `resets_in_seconds`.
+	// The real body shape, per the 2027-02-01 API: { detail, code, limit,
+	// retry_after, upgrade_url, docs_url }. Short waits surface as retry_after
+	// and long cap resets as resets_in_seconds.
 	const dailyCap = {
 		detail: 'Daily extract cap reached.',
 		code: 'extract_daily_limit',
@@ -1373,13 +1357,12 @@ describe('Lenz node - Authentication', () => {
 });
 
 describe('Lenz node - Review', () => {
-	const completedReview = (outcome: string): IDataObject => ({
+	const completedReview = (result: string): IDataObject => ({
 		review_id: 'rev_1',
 		status: 'completed',
-		result: outcome,
-		outcome,
+		result,
 		poll_after_seconds: null,
-		findings: outcome === 'clean' ? [] : [{ index: 0, verifier: 'fact', statement: 'A', status: 'completed', verdict: 'Inaccurate', triage: 'fix' }],
+		findings: result === 'clean' ? [] : [{ index: 0, verifier: 'fact', statement: 'A', status: 'completed', verdict: 'Contradicted', triage: 'fix' }],
 		warnings: [],
 		unchecked: [],
 		credits: { charged: 12 },
@@ -1569,7 +1552,7 @@ describe('Lenz node - Review', () => {
 				noCall,
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 				[{ file: { buffer: dummyPdf, fileName: 'report.pdf', mimeType: 'application/pdf' } }],
 			);
 			await expect(new Lenz().execute.call(ctx.ctx)).rejects.toThrow(
@@ -1594,7 +1577,7 @@ describe('Lenz node - Review', () => {
 				},
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 				[{ file: { buffer: dummyPdf, fileName: 'report.pdf', mimeType: 'application/pdf' } }],
 			);
 			expect(captured?.url).toBe('/review/file');
@@ -1621,7 +1604,7 @@ describe('Lenz node - Review', () => {
 					},
 					false,
 					1,
-					{ typeVersion: 3 },
+					{ typeVersion: 4 },
 				);
 
 			await run({});
@@ -1659,7 +1642,7 @@ describe('Lenz node - Review', () => {
 					},
 					false,
 					1,
-					{ typeVersion: 3 },
+					{ typeVersion: 4 },
 				);
 
 			// Multiline: splits on newlines only, keeping literal commas intact.
@@ -1700,7 +1683,7 @@ describe('Lenz node - Review', () => {
 					},
 					false,
 					1,
-					{ typeVersion: 3 },
+					{ typeVersion: 4 },
 					[{ file: { buffer: dummyPdf, fileName: 'report.pdf', mimeType: 'application/pdf' } }],
 				);
 
@@ -1729,7 +1712,7 @@ describe('Lenz node - Review', () => {
 				() => ({ review_id: 'rev_20', status: 'queued' }),
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 			);
 			expect((ok.calls[0].body as IDataObject).exclude_sources).toHaveLength(20);
 
@@ -1743,7 +1726,7 @@ describe('Lenz node - Review', () => {
 				noCall,
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 			);
 			await expect(new Lenz().execute.call(overText.ctx)).rejects.toThrow(
 				/Exclude Sources can hold at most 20 entries, got 21/,
@@ -1760,7 +1743,7 @@ describe('Lenz node - Review', () => {
 				noCall,
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 				[{ file: { buffer: Buffer.from('%PDF-1.4 x'), fileName: 'a.pdf', mimeType: 'application/pdf' } }],
 			);
 			await expect(new Lenz().execute.call(overBinary.ctx)).rejects.toThrow(
@@ -1782,7 +1765,7 @@ describe('Lenz node - Review', () => {
 					noCall,
 					false,
 					1,
-					{ typeVersion: 3 },
+					{ typeVersion: 4 },
 				);
 				await expect(new Lenz().execute.call(badCtx.ctx)).rejects.toThrow(
 					new RegExp(`Exclude Sources must be text, but the expression returned ${label}`),
@@ -1815,7 +1798,7 @@ describe('Lenz node - Review', () => {
 					},
 					false,
 					1,
-					{ typeVersion: 3 },
+					{ typeVersion: 4 },
 				);
 
 			await run(undefined);
@@ -1842,7 +1825,7 @@ describe('Lenz node - Review', () => {
 				() => ({ status: 'ready', statements: [{ statement: 'Revenue grew 12%.', positions: null }] }),
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 			);
 			expect((ok.calls[0].body as IDataObject).context).toBe(maxEmoji);
 
@@ -1852,7 +1835,7 @@ describe('Lenz node - Review', () => {
 				noCall,
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 			);
 			await expect(new Lenz().execute.call(overCtx.ctx)).rejects.toThrow(
 				/Context can be at most 1500 characters, got 1501/,
@@ -1869,7 +1852,7 @@ describe('Lenz node - Review', () => {
 					noCall,
 					false,
 					1,
-					{ typeVersion: 3 },
+					{ typeVersion: 4 },
 				);
 				await expect(new Lenz().execute.call(badCtx.ctx)).rejects.toThrow(
 					new RegExp(`Context must be text, but the expression returned ${label}`),
@@ -1889,7 +1872,7 @@ describe('Lenz node - Review', () => {
 				noCall,
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 				[{ file: { buffer: dummyPdf, fileName: 'report.pdf', mimeType: 'application/pdf' } }],
 			);
 			await expect(new Lenz().execute.call(badCtx.ctx)).rejects.toThrow(
@@ -1910,7 +1893,7 @@ describe('Lenz node - Review', () => {
 				},
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 				[{ file: { buffer: dummyPdf, fileName: 'report.pdf', mimeType: 'application/pdf' } }],
 			);
 			expect(captured?.url).toBe('/extract/file');
@@ -1924,7 +1907,7 @@ describe('Lenz node - Review', () => {
 					noCall,
 					false,
 					1,
-					{ typeVersion: 3 },
+					{ typeVersion: 4 },
 				);
 				await expect(new Lenz().execute.call(badCtx.ctx)).rejects.toThrow(
 					/Context is only supported for text extractions, not bare URLs/,
@@ -1938,7 +1921,7 @@ describe('Lenz node - Review', () => {
 				() => ({ status: 'ready', statements: [] }),
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 			);
 			expect((blankUrl.calls[0].body as IDataObject).text).toBe('https://example.com/article');
 			expect(blankUrl.calls[0].body as IDataObject).not.toHaveProperty('context');
@@ -1952,46 +1935,61 @@ describe('Lenz node - Review', () => {
 				() => ({ status: 'ready', statements: [] }),
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 			);
 			expect((prose.calls[0].body as IDataObject).context).toBe('Acme Corp Q4 2025 Earnings');
 		});
 
 	});
 
-	describe('searched_pages on a review row', () => {
-		const withPages = (): IDataObject => ({
+	describe('fact.sources on a review finding', () => {
+		const withSources = (): IDataObject => ({
 			...completedReview('issues_found'),
-			claims: [
+			findings: [
 				{
-					claim_index: 0,
-					assessment: {
-						verdict: 'False',
-						confidence: 'high',
-						searched_pages: [{ title: 'A page', url: 'https://example.org/a' }],
+					index: 0,
+					verifier: 'fact',
+					status: 'completed',
+					triage: 'fix',
+					statement: 'Statement A.',
+					verdict: 'Contradicted',
+					confidence: 'high',
+					fact: {
+						sources: [{ title: 'A page', url: 'https://example.org/a' }],
+						url: 'https://lenz.io/workbench/clm_a',
+						coverage: null,
 					},
 				},
-				{ claim_index: 1, assessment: { verdict: 'True', confidence: 'high', searched_pages: [] } },
+				{
+					index: 1,
+					verifier: 'fact',
+					status: 'completed',
+					triage: 'ok',
+					statement: 'Statement B.',
+					verdict: 'Supported',
+					confidence: 'high',
+					fact: {
+						sources: [],
+						url: null,
+						coverage: null,
+					},
+				},
 			],
 		});
 
 		it('reaches the output of Review Draft as the API sent it', async () => {
 			const { output } = await runNode({ operation: 'reviewDraft', draft: 'x' }, (options) =>
-				options.method === 'POST' ? { review_id: 'rev_1', status: 'queued' } : withPages(),
+				options.method === 'POST' ? { review_id: 'rev_1', status: 'queued' } : withSources(),
 			);
-			const claims = (output[0].json as IDataObject).claims as Array<{ assessment: IDataObject }>;
-			expect(claims[0].assessment.searched_pages).toEqual([
-				{ title: 'A page', url: 'https://example.org/a' },
-			]);
-			expect(claims[1].assessment.searched_pages).toEqual([]);
+			const findings = (output[0].json as IDataObject).findings as Array<{ fact: IDataObject }>;
+			expect(findings[0].fact.sources).toEqual([{ title: 'A page', url: 'https://example.org/a' }]);
+			expect(findings[1].fact.sources).toEqual([]);
 		});
 
 		it('reaches the output of Get Review', async () => {
-			const { output } = await runNode({ operation: 'getReview', reviewId: 'rev_1' }, withPages);
-			const claims = (output[0].json as IDataObject).claims as Array<{ assessment: IDataObject }>;
-			expect(claims[0].assessment.searched_pages).toEqual([
-				{ title: 'A page', url: 'https://example.org/a' },
-			]);
+			const { output } = await runNode({ operation: 'getReview', reviewId: 'rev_1' }, withSources);
+			const findings = (output[0].json as IDataObject).findings as Array<{ fact: IDataObject }>;
+			expect(findings[0].fact.sources).toEqual([{ title: 'A page', url: 'https://example.org/a' }]);
 		});
 	});
 
@@ -2012,11 +2010,11 @@ describe('Lenz node - Review', () => {
 		expect(output[0].json).toMatchObject({ status: 'queued', review_id: 'rev_9' });
 	});
 
-	it('passed is null on a failed review, which has no outcome to judge', async () => {
+	it('passed is null on a failed review, which has no result to judge', async () => {
 		const { output } = await runNode({ operation: 'reviewDraft', draft: 'x' }, (options) =>
 			options.method === 'POST'
 				? { review_id: 'rev_1', status: 'queued' }
-				: { review_id: 'rev_1', status: 'failed', outcome: null, failure: { code: 'x' } },
+				: { review_id: 'rev_1', status: 'failed', result: null, failure: { code: 'x' } },
 		);
 		expect((output[0].json as IDataObject).passed).toBeNull();
 	});
@@ -2030,7 +2028,7 @@ describe('Lenz node - Review', () => {
 			return completedReview('clean');
 		});
 		expect(polls).toBe(2);
-		expect((output[0].json as IDataObject).outcome).toBe('clean');
+		expect((output[0].json as IDataObject).result).toBe('clean');
 	});
 
 	it('reports a timeout with the review_id when Max Wait runs out', async () => {
@@ -2146,12 +2144,12 @@ describe('Lenz node - Get Many Reviews', () => {
 		const firstPage = Array.from({ length: 100 }, (_, i) => ({
 			review_id: `rev_a${i}`,
 			status: 'completed',
-			outcome: 'clean',
+			result: 'clean',
 		}));
 		const secondPage = Array.from({ length: 50 }, (_, i) => ({
 			review_id: `rev_b${i}`,
 			status: 'completed',
-			outcome: 'clean',
+			result: 'clean',
 		}));
 		const responder: Responder = (options) => {
 			const page = (options.qs as IDataObject).page as number;
@@ -2177,7 +2175,7 @@ describe('Lenz node - Get Many Reviews', () => {
 		const all = Array.from({ length: 200 }, (_, i) => ({
 			review_id: `rev_${i}`,
 			status: 'completed',
-			outcome: 'clean',
+			result: 'clean',
 		}));
 		const responder: Responder = (options) => {
 			const { page, page_size } = options.qs as { page: number; page_size: number };
@@ -2197,7 +2195,7 @@ describe('Lenz node - Get Many Reviews', () => {
 		expect(sizes[0]).toBe(100);
 	});
 
-	it('shapes output with withPassed: sets passed, claim_limit_reached from warnings/unchecked, and failure_reason', async () => {
+	it('shapes output with withPassed without synthesizing legacy compat keys', async () => {
 		const responder: Responder = () => ({
 			items: [
 				{
@@ -2212,7 +2210,7 @@ describe('Lenz node - Get Many Reviews', () => {
 					status: 'failed',
 					failure: {
 						code: 'no_checkable_claim',
-						message: 'No factual claims found to verify',
+						message: 'No factual statements found to verify',
 					},
 				},
 				{
@@ -2230,13 +2228,13 @@ describe('Lenz node - Get Many Reviews', () => {
 
 		const item0 = output[0].json as IDataObject;
 		expect(item0.passed).toBe(true);
-		expect(item0.claim_limit_reached).toBe(true);
-		expect(item0.citation_limit_reached).toBe(false);
+		expect(item0).not.toHaveProperty('claim_limit_reached');
+		expect(item0).not.toHaveProperty('citation_limit_reached');
 
 		const item1 = output[1].json as IDataObject;
 		expect(item1.passed).toBeNull();
 		expect((item1.failure as IDataObject).code).toBe('no_checkable_claim');
-		expect((item1.failure as IDataObject).failure_reason).toBe('no_claim');
+		expect(item1.failure as IDataObject).not.toHaveProperty('failure_reason');
 
 		const item2 = output[2].json as IDataObject;
 		expect(item2.passed).toBeNull();
@@ -2259,7 +2257,7 @@ describe('Lenz node - a job accepted without its ID', () => {
 });
 
 describe('Lenz node - Review hardening', () => {
-	const done: IDataObject = { review_id: 'rev_1', status: 'completed', outcome: 'clean' };
+	const done: IDataObject = { review_id: 'rev_1', status: 'completed', result: 'clean' };
 
 	it('waits for a slot when three reviews are already running, then submits', async () => {
 		let posts = 0;
@@ -2274,7 +2272,7 @@ describe('Lenz node - Review hardening', () => {
 			return done;
 		});
 		expect(posts).toBe(2);
-		expect((output[0].json as IDataObject).outcome).toBe('clean');
+		expect((output[0].json as IDataObject).result).toBe('clean');
 	});
 
 	it('words the in-flight cap as a concurrency limit, not a plan limit', async () => {
@@ -2504,7 +2502,7 @@ describe('Lenz node - second review fixes', () => {
 			accept,
 			false,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 			[{ file: { buffer: Buffer.from('Paris is in France.'), fileName: 'notes.txt', mimeType: 'text/plain' } }],
 		);
 		expect(calls[0].url).toBe('/review/file');
@@ -2554,34 +2552,27 @@ describe('Lenz node - conflict on an operation that does not retry', () => {
 	});
 });
 
-describe('Lenz node - No Public Record', () => {
+describe('Lenz node - Insufficient evidence verdict', () => {
 	describe('a review', () => {
 		const review = (result: string): IDataObject => ({
 			review_id: 'rev_1',
 			status: 'completed',
 			result,
-			findings: [{ index: 0, verifier: 'fact', statement: 'A', status: 'completed', verdict: 'No Public Record', confidence: 'medium', triage: 'review' }],
+			findings: [{ index: 0, verifier: 'fact', statement: 'A', status: 'completed', verdict: 'Insufficient evidence', confidence: 'medium', triage: 'review' }],
 		});
 
-		it('follows clean and passes the No Public Record finding row on', async () => {
-			for (const [result, passed] of [
-				['clean', true],
-				['needs_review', false],
-				['issues_found', false],
-				['incomplete', false],
-			] as const) {
+		it('sets passed=false and passes the Insufficient evidence finding row on', async () => {
+			for (const result of ['needs_review', 'issues_found', 'incomplete'] as const) {
 				const { output } = await runNode(
 					{ operation: 'getReview', reviewId: 'rev_1' },
 					() => review(result),
 				);
-					const json = output[0].json as IDataObject;
-					expect(json.passed).toBe(passed);
-					expect((json.findings as IDataObject[])[0].verdict).toBe('No Public Record');
-				}
-			},
-		);
+				const json = output[0].json as IDataObject;
+				expect(json.passed).toBe(false);
+				expect((json.findings as IDataObject[])[0].verdict).toBe('Insufficient evidence');
+			}
+		});
 	});
-
 });
 
 describe('Lenz node - file upload and export', () => {
@@ -2595,18 +2586,18 @@ describe('Lenz node - file upload and export', () => {
 					operation: 'extract',
 					inputSource: 'binary',
 					binaryPropertyName: 'data',
-				 extractOptions: { focus: 'financial figures', language: 'en' }},
+					extractOptions: { focus: 'financial figures', language: 'en' },
+				},
 				(options) => {
 					capturedOptions = options;
 					return {
 						status: 'ready',
-						claim: 'Revenue was $10M.',
-						identified_claims: ['Revenue was $10M.'],
+						statements: [{ statement: 'Revenue was $10M.', positions: null }],
 					};
 				},
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 				[{ data: { buffer: dummyDocx, fileName: 'report.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' } }],
 			);
 
@@ -2628,11 +2619,10 @@ describe('Lenz node - file upload and export', () => {
 
 			const json = output[0].json as IDataObject;
 			expect(json.status).toBe('ready');
-			expect(json.identified_claims).toEqual(['Revenue was $10M.']);
-			expect(json.not_a_claim).toBe(false);
+			expect(json.statements).toEqual([{ statement: 'Revenue was $10M.', positions: null }]);
 		});
 
-		it('extract: Locate Claims sends the multipart field locate as the string "true"', async () => {
+		it('extract: Locate Statements sends the multipart field locate as the string "true"', async () => {
 			let capturedOptions: IHttpRequestOptions | undefined;
 			const { output } = await runNode(
 				{ operation: 'extract', inputSource: 'binary', binaryPropertyName: 'data', extractOptions: { locate: true }},
@@ -2645,14 +2635,14 @@ describe('Lenz node - file upload and export', () => {
 				},
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 				[{ data: { buffer: Buffer.from('%PDF-1.7 test'), fileName: 'report.pdf', mimeType: 'application/pdf' } }],
 			);
 			const bodyString = (capturedOptions!.body as Buffer).toString('utf8');
 			expect(bodyString).toContain('name="locate"\r\n\r\ntrue');
 			// A file has no offsets to give: start and end are null, the passage is there.
-			expect((output[0].json as IDataObject).locations).toEqual([
-				{ statement: 'Revenue was $10M.', claim: 'Revenue was $10M.', positions: [{ start: null, end: null, text: 'Revenue was $10M.' }] },
+			expect((output[0].json as IDataObject).statements).toEqual([
+				{ statement: 'Revenue was $10M.', positions: [{ start: null, end: null, text: 'Revenue was $10M.' }] },
 			]);
 		});
 
@@ -2668,11 +2658,11 @@ describe('Lenz node - file upload and export', () => {
 				},
 				(options) => {
 					capturedOptions = options;
-					return { status: 'ready', identified_claims: [] };
+					return { status: 'ready', statements: [] };
 				},
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 				[{ data: { buffer: dummyDocx, mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' } }],
 			);
 
@@ -2690,16 +2680,16 @@ describe('Lenz node - file upload and export', () => {
 				},
 				(options) => {
 					capturedOptions = options;
-					return { status: 'ready', identified_claims: ['The sky is blue.'] };
+					return { status: 'ready', statements: [{ statement: 'The sky is blue.', positions: null }] };
 				},
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 			);
 
 			expect(capturedOptions!.url).toBe('/extract');
 			expect(capturedOptions!.body).toEqual({ text: 'The sky is blue.' });
-			expect((output[0].json as IDataObject).identified_claims).toEqual(['The sky is blue.']);
+			expect((output[0].json as IDataObject).statements).toEqual([{ statement: 'The sky is blue.', positions: null }]);
 		});
 
 		it('reviewDraft: uploads binary file to /review/file and polls until complete', async () => {
@@ -2735,7 +2725,7 @@ describe('Lenz node - file upload and export', () => {
 				},
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 				[{ attachment: { buffer: dummyPdf, fileName: 'paper.pdf', mimeType: 'application/pdf' } }],
 			);
 
@@ -2771,7 +2761,7 @@ describe('Lenz node - file upload and export', () => {
 						const key = (options.headers as IDataObject)['Idempotency-Key'] as string;
 						keysSeen.push(key);
 						if (attempts === 1) {
-							throw apiError(429, { code: 'review_in_flight', retry_after_seconds: 1 });
+							throw apiError(429, { code: 'review_in_flight', retry_after: 1 });
 						}
 						return { review_id: 'rev_retry_1', status: 'queued' };
 					}
@@ -2779,7 +2769,7 @@ describe('Lenz node - file upload and export', () => {
 				},
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 				[{ data: { buffer: dummyDocx, fileName: 'doc.docx' } }],
 			);
 
@@ -2801,7 +2791,7 @@ describe('Lenz node - file upload and export', () => {
 					noCall,
 					false,
 					1,
-					{ typeVersion: 3 },
+					{ typeVersion: 4 },
 					[{ data: { buffer: emptyBuffer, fileName: 'empty.docx' } }],
 				),
 			).rejects.toThrow('Binary field "data" is empty (0 bytes)');
@@ -2819,7 +2809,7 @@ describe('Lenz node - file upload and export', () => {
 					noCall,
 					false,
 					1,
-					{ typeVersion: 3 },
+					{ typeVersion: 4 },
 					[{ data: { buffer: oversizedBuffer, fileName: 'big.docx' } }],
 				),
 			).rejects.toThrow('exceeds the 10 MB (10,485,760 bytes) limit');
@@ -2848,7 +2838,7 @@ describe('Lenz node - file upload and export', () => {
 				},
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 			);
 
 			expect(capturedOptions).toBeDefined();
@@ -2920,7 +2910,7 @@ describe('Lenz node - file upload and export', () => {
 					noCall,
 					false,
 					1,
-					{ typeVersion: 3 },
+					{ typeVersion: 4 },
 					[{ file: { buffer: Buffer.from('<html>Sign in</html>'), fileName, mimeType } }],
 				),
 			).rejects.toThrow(/not a text file/);
@@ -2937,7 +2927,7 @@ describe('Lenz node - file upload and export', () => {
 				() => ({ review_id: 'rev_1', status: 'queued' }),
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 				[{ file: { buffer: Buffer.from('Paris is in France.'), fileName: 'notes.txt', mimeType: 'application/json' } }],
 			);
 			expect(calls[0].url).toBe('/review/file');
@@ -2964,7 +2954,7 @@ describe('Lenz node - file upload and export', () => {
 				},
 				true,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 			);
 
 			// Under continueOnFail, error output is returned
@@ -2988,7 +2978,7 @@ describe('Lenz node - file upload and export', () => {
 				},
 				true,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 			);
 
 			const json = output[0].json as IDataObject;
@@ -2996,7 +2986,7 @@ describe('Lenz node - file upload and export', () => {
 		});
 
 		it('exportReview: hydrates binary error body for thrown error description and continueOnFail output', async () => {
-			const typeVersion = 3;
+			const typeVersion = 4;
 				const errorDetail = 'URL-sourced reviews cannot be exported as DOCX.';
 				const errorBuf = Buffer.from(
 					JSON.stringify({
@@ -3075,11 +3065,11 @@ describe('Lenz node - file upload and export', () => {
 				},
 				(options) => {
 					keyA = (options.headers as IDataObject)?.['Idempotency-Key'] as string;
-					return { status: 'ready', identified_claims: [] };
+					return { status: 'ready', statements: [] };
 				},
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 				[{ file: { buffer: bufA, fileName: 'doc.pdf', mimeType: 'application/pdf' } }],
 			);
 
@@ -3091,11 +3081,11 @@ describe('Lenz node - file upload and export', () => {
 				},
 				(options) => {
 					keyB = (options.headers as IDataObject)?.['Idempotency-Key'] as string;
-					return { status: 'ready', identified_claims: [] };
+					return { status: 'ready', statements: [] };
 				},
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 				[{ file: { buffer: bufB, fileName: 'doc.pdf', mimeType: 'application/pdf' } }],
 			);
 
@@ -3132,7 +3122,7 @@ describe('Lenz node - file upload and export', () => {
 				},
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 				[{ file: { buffer: dummyDocx, fileName: 'brief.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' } }],
 			);
 
@@ -3169,11 +3159,11 @@ describe('Lenz node - file upload and export', () => {
 				},
 				(options) => {
 					capturedOptions = options;
-					return { status: 'ready', identified_claims: [] };
+					return { status: 'ready', statements: [] };
 				},
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 				[{ file: { buffer: Buffer.from('test-tmp'), fileName: 'export.tmp', mimeType: docxMime } }],
 			);
 
@@ -3230,11 +3220,11 @@ describe('Lenz node - file upload and export', () => {
 				},
 				(options) => {
 					capturedOptions = options;
-					return { status: 'ready', identified_claims: ['Claim from audio'] };
+					return { status: 'ready', statements: [{ statement: 'Claim from audio', positions: null }] };
 				},
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 				[{ data: { buffer: dummyAudio, fileName, mimeType: mime } }],
 			);
 
@@ -3246,7 +3236,7 @@ describe('Lenz node - file upload and export', () => {
 
 			const json = output[0].json as IDataObject;
 			expect(json.status).toBe('ready');
-			expect(json.identified_claims).toEqual(['Claim from audio']);
+			expect(json.statements).toEqual([{ statement: 'Claim from audio', positions: null }]);
 		});
 
 		it.each([
@@ -3266,7 +3256,8 @@ describe('Lenz node - file upload and export', () => {
 					operation: 'reviewDraft',
 					inputSource: 'binary',
 					binaryPropertyName: 'data',
-				 reviewOptions: { waitForCompletion: true }},
+					reviewOptions: { waitForCompletion: true },
+				},
 				(options) => {
 					if (options.method === 'POST' && options.url === '/review/file') {
 						submitOptions = options;
@@ -3277,15 +3268,15 @@ describe('Lenz node - file upload and export', () => {
 						return {
 							review_id: 'rev_audio_1',
 							status: 'completed',
-							outcome: 'clean',
-							issues: [],
+							result: 'clean',
+							findings: [],
 						};
 					}
 					throw new Error(`Unexpected request: ${options.method} ${options.url}`);
 				},
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 				[{ data: { buffer: dummyAudio, fileName, mimeType: mime } }],
 			);
 
@@ -3300,7 +3291,8 @@ describe('Lenz node - file upload and export', () => {
 
 			const json = output[0].json as IDataObject;
 			expect(json.status).toBe('completed');
-			expect(json.outcome).toBe('clean');
+			expect(json.result).toBe('clean');
+			expect(json.passed).toBe(true);
 		});
 
 		it('extract: blank text with invalid >300-char focus returns empty_input skipped instead of throwing', async () => {
@@ -3316,7 +3308,7 @@ describe('Lenz node - file upload and export', () => {
 				},
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 			);
 
 			expect(output).toHaveLength(1);
@@ -3341,7 +3333,7 @@ describe('Lenz node - file upload and export', () => {
 				},
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 			);
 
 			expect(output).toHaveLength(1);
@@ -3367,7 +3359,7 @@ describe('Lenz node - file upload and export', () => {
 					}),
 					false,
 					1,
-					{ typeVersion: 3 },
+					{ typeVersion: 4 },
 				),
 			).rejects.toThrow('Lenz returned an empty document export.');
 		});
@@ -3386,11 +3378,11 @@ describe('Lenz node - file upload and export', () => {
 				 extractOptions: { startPage: 2, endPage: 6 }},
 				(options) => {
 					extractSubmit = options;
-					return { status: 'ready', claims: [], identified_claims: [], language: 'en' };
+					return { status: 'ready', statements: [], language: 'en' };
 				},
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 				[{ data: { buffer: dummyPdf, fileName: 'paper.pdf', mimeType: 'application/pdf' } }],
 			);
 			const extractBody = (extractSubmit!.body as Buffer).toString('utf8');
@@ -3409,7 +3401,7 @@ describe('Lenz node - file upload and export', () => {
 				},
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 				[{ data: { buffer: dummyPdf, fileName: 'paper.pdf', mimeType: 'application/pdf' } }],
 			);
 			const reviewBody = (reviewSubmit!.body as Buffer).toString('utf8');
@@ -3426,7 +3418,7 @@ describe('Lenz node - file upload and export', () => {
 					noCall,
 					false,
 					1,
-					{ typeVersion: 3 },
+					{ typeVersion: 4 },
 					[{ data: { buffer: dummyDocx, fileName: 'report.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' } }],
 				),
 			).rejects.toThrow('only supported for PDF (.pdf) files');
@@ -3441,7 +3433,7 @@ describe('Lenz node - file upload and export', () => {
 					noCall,
 					false,
 					1,
-					{ typeVersion: 3 },
+					{ typeVersion: 4 },
 					[{ data: { buffer: dummyPdf, fileName: 'paper.pdf', mimeType: 'application/pdf' } }],
 				),
 			).rejects.toThrow('Start Page (PDF) must be less than or equal to End Page (PDF)');
@@ -3484,42 +3476,6 @@ describe('Cancel operations', () => {
 		expect(output[0].json).toMatchObject({ status: 'cancelled', passed: null });
 	});
 
-	it('Cancel Check on a review check names Cancel (Review resource)', async () => {
-		const ctx = createContext({ operation: 'cancelCheck', checkId: 'chk_3' }, () => {
-			throw apiError(409, { code: 'use_review_cancel', detail: 'part of a review' });
-		});
-		const err = await new Lenz().execute.call(ctx.ctx).catch((e: Error) => e);
-		expect((err as Error).message).toMatch(/belongs to a review/);
-		expect((err as { description?: string }).description ?? '').toMatch(/Use Cancel \(Review resource\)/);
-	});
-
-	it('puts the use_review_cancel guidance on the continueOnFail error item', async () => {
-		const { output } = await runNode(
-			{ operation: 'cancelCheck', checkId: 'chk_3' },
-			() => {
-				throw apiError(409, { code: 'use_review_cancel', detail: 'part of a review' });
-			},
-			true,
-		);
-		const json = output[0].json as IDataObject;
-		expect(json.status_code).toBe(409);
-		expect(json.code).toBe('use_review_cancel');
-		expect(String(json.error_description)).toMatch(/Use Cancel \(Review resource\)/);
-	});
-
-	it('names the review to cancel when the use_review_cancel 409 carries its ID', async () => {
-		const { output } = await runNode(
-			{ operation: 'cancelCheck', checkId: 'chk_3' },
-			() => {
-				throw apiError(409, { code: 'use_review_cancel', detail: 'part of a review', review_id: 'rev_7' });
-			},
-			true,
-		);
-		const json = output[0].json as IDataObject;
-		expect(json.review_id).toBe('rev_7');
-		expect(String(json.error_description)).toMatch(/review_id rev_7/);
-	});
-
 	it.each([
 		['cancelReview', { reviewId: '' }],
 		['cancelCheck', { checkId: '  ' }],
@@ -3548,7 +3504,7 @@ describe('Lenz node - canonical check, certificate, and review verifiers capabil
 			{
 				operation: 'listChecks',
 				returnAll: true,
-				checkFilters: { verifier: 'fact', status: 'completed', reviewId: 'rev_1', createdAfter: '2026-10-01T00:00:00Z' },
+				checkFilters: { verifier: 'fact', status: 'completed', createdAfter: '2027-02-01T00:00:00Z' },
 			},
 			(options) => {
 				const page = (options.qs as IDataObject).page as number;
@@ -3556,7 +3512,7 @@ describe('Lenz node - canonical check, certificate, and review verifiers capabil
 			},
 			false,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 		);
 		expect(calls).toHaveLength(2);
 		expect(calls[0].url).toBe('/checks');
@@ -3565,8 +3521,7 @@ describe('Lenz node - canonical check, certificate, and review verifiers capabil
 			page_size: 100,
 			verifier: 'fact',
 			status: 'completed',
-			review_id: 'rev_1',
-			created_after: '2026-10-01T00:00:00Z',
+			created_after: '2027-02-01T00:00:00Z',
 		});
 		expect(output).toHaveLength(120);
 		expect(output[0].json.passed).toBe(true);
@@ -3577,13 +3532,13 @@ describe('Lenz node - canonical check, certificate, and review verifiers capabil
 		const all = Array.from({ length: 130 }, (_, i) => ({
 			certificate_id: `cert_${i}`,
 			status: 'covered',
-			verdict: 'Accurate',
+			verdict: 'Supported',
 		}));
 		const { calls, output } = await runNode(
 			{
 				operation: 'listCertificates',
 				limit: 120,
-				certificateFilters: { status: 'covered', reviewId: 'rev_1', checkId: 'chk_1', createdAfter: '2026-10-01T00:00:00Z' },
+				certificateFilters: { status: 'covered', reviewId: 'rev_1', checkId: 'chk_1', createdAfter: '2027-02-01T00:00:00Z' },
 			},
 			(options) => {
 				const { page, page_size } = options.qs as { page: number; page_size: number };
@@ -3592,13 +3547,13 @@ describe('Lenz node - canonical check, certificate, and review verifiers capabil
 			},
 			false,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 		);
 		expect(calls).toHaveLength(2);
 		expect(calls[0].url).toBe('/certificates');
 		expect(output).toHaveLength(120);
-		expect(output[0].json).toEqual({ certificate_id: 'cert_0', status: 'covered', verdict: 'Accurate' });
-		expect(output[119].json).toEqual({ certificate_id: 'cert_119', status: 'covered', verdict: 'Accurate' });
+		expect(output[0].json).toEqual({ certificate_id: 'cert_0', status: 'covered', verdict: 'Supported' });
+		expect(output[119].json).toEqual({ certificate_id: 'cert_119', status: 'covered', verdict: 'Supported' });
 	});
 
 	it('reviewDraft validates verifiers on v2 and omits verifiers when empty', async () => {
@@ -3607,7 +3562,7 @@ describe('Lenz node - canonical check, certificate, and review verifiers capabil
 			() => ({ review_id: 'rev_all', status: 'queued' }),
 			false,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 		);
 		expect(omitRun.calls[0].body).not.toHaveProperty('verifiers');
 
@@ -3616,7 +3571,7 @@ describe('Lenz node - canonical check, certificate, and review verifiers capabil
 			() => ({ review_id: 'rev_csv', status: 'queued' }),
 			false,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 		);
 		expect((csvRun.calls[0].body as IDataObject).verifiers).toEqual(['fact', 'logic']);
 
@@ -3625,7 +3580,7 @@ describe('Lenz node - canonical check, certificate, and review verifiers capabil
 			() => ({ review_id: 'rev_ref', status: 'queued' }),
 			false,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 		);
 		expect((refRun.calls[0].body as IDataObject).verifiers).toEqual(['reference']);
 
@@ -3635,7 +3590,7 @@ describe('Lenz node - canonical check, certificate, and review verifiers capabil
 				noCall,
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 			),
 		).rejects.toThrow(/Invalid Verifiers value/);
 
@@ -3645,7 +3600,7 @@ describe('Lenz node - canonical check, certificate, and review verifiers capabil
 				noCall,
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 			),
 		).rejects.toThrow(/Verifiers must be a list/);
 	});
@@ -3669,108 +3624,7 @@ describe('Lenz node - codex file', () => {
 	});
 });
 
-describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
-	it('isPassingVerdict maps unified accuracy and citation labels alongside legacy labels', () => {
-		expect(isPassingVerdict('Accurate')).toBe(true);
-		expect(isPassingVerdict('Mostly accurate')).toBe(true);
-		expect(isPassingVerdict('True')).toBe(true);
-		expect(isPassingVerdict('Mostly True')).toBe(true);
-		expect(isPassingVerdict('Supported')).toBe(true);
-
-		expect(isPassingVerdict('Mixed')).toBe(false);
-		expect(isPassingVerdict('Mostly inaccurate')).toBe(false);
-		expect(isPassingVerdict('Inaccurate')).toBe(false);
-		expect(isPassingVerdict('Mostly False')).toBe(false);
-		expect(isPassingVerdict('False')).toBe(false);
-		expect(isPassingVerdict('Partly supported')).toBe(false);
-		expect(isPassingVerdict('Contradicted')).toBe(false);
-		expect(isPassingVerdict('Unsupported')).toBe(false);
-
-		expect(isPassingVerdict('No Public Record')).toBeNull();
-		expect(isPassingVerdict('Not checked')).toBeNull();
-		expect(isPassingVerdict(undefined)).toBeNull();
-	});
-
-	it('fillExtractOutputKeys supports 2026-10-11 statements[] while keeping backward-compatible claim keys', () => {
-		const body: IDataObject = {
-			status: 'ok',
-			statements: [
-				{ statement: 'Revenue grew 12% in 2024.', positions: [{ start: 0, end: 25, passage: 'Revenue grew 12% in 2024.' }] },
-				{ statement: 'Headcount reached 500.', positions: [{ start: 26, end: 48, passage: 'Headcount reached 500.' }] },
-			],
-		};
-		fillExtractOutputKeys(body, true);
-		expect(body.statement).toBe('Revenue grew 12% in 2024.');
-		expect(body.claim).toBe('Revenue grew 12% in 2024.');
-		expect(body.identified_claims).toEqual(['Revenue grew 12% in 2024.', 'Headcount reached 500.']);
-		expect(body.candidate_claims).toEqual([]);
-		expect(body.locations).toEqual([
-			{
-				statement: 'Revenue grew 12% in 2024.',
-				claim: 'Revenue grew 12% in 2024.',
-				positions: [{ start: 0, end: 25, passage: 'Revenue grew 12% in 2024.' }],
-			},
-			{
-				statement: 'Headcount reached 500.',
-				claim: 'Headcount reached 500.',
-				positions: [{ start: 26, end: 48, passage: 'Headcount reached 500.' }],
-			},
-		]);
-	});
-
-	it('fillReviewOutputKeys preserves findings[] and fills failure_reason on finding failures without crashing when claims[] is absent', () => {
-		const body: IDataObject = {
-			review_id: 'rev_u1',
-			status: 'completed',
-			outcome: 'issues_found',
-			summary: {
-				verifiers: {
-					fact: { quick_completed: 2, deep_completed: 1 },
-					citation: { checked: 1, unchecked: 0, failed: 0 },
-				},
-				findings_total: 2,
-				issues_found: 1,
-				unchecked_statements: 1,
-				unchecked_citations: 0,
-				citations_skipped: null,
-				input_truncated: false,
-			},
-			findings: [
-				{
-					index: 0,
-					verifier: 'fact',
-					statement: 'The EU AI Act entered into force in March 2024.',
-					status: 'completed',
-					verdict: 'Inaccurate',
-					confidence: 'high',
-					is_issue: true,
-					rationale: 'Entered into force 1 August 2024.',
-					failure: null,
-				},
-				{
-					index: 1,
-					verifier: 'fact',
-					statement: 'Hello world',
-					status: 'failed',
-					verdict: null,
-					confidence: null,
-					is_issue: false,
-					rationale: null,
-					failure: {
-						code: 'no_checkable_claim',
-						detail: 'Not a checkable statement.',
-						failure_class: 'invalid_input',
-						retryable: false,
-					},
-				},
-			],
-		};
-		const filled = fillReviewOutputKeys(body);
-		expect(Array.isArray(filled.findings)).toBe(true);
-		const findings = filled.findings as IDataObject[];
-		expect((findings[1].failure as IDataObject).failure_reason).toBe('no_claim');
-	});
-
+describe('Lenz node - Unified 5-Verdict Scale & Findings (2027-02-01)', () => {
 	it('check operation submits POST /check, polls GET /checks/{check_id}, and returns withPassed result', async () => {
 		let pollCount = 0;
 		const { calls, output } = await runNode(
@@ -3780,7 +3634,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				items: {
 					item: [{ statement: 'The Eiffel Tower is 330 metres tall.', context: 'Paris landmarks' }],
 				},
-				checkOptions: { context: 'Shared disambiguation', excludeSources: 'acme.com\nhttps://example.com/self\n10.1038/nature12373', suggestRewrite: true, language: 'en', visibility: 'private', waitForCompletion: true },
+				checkOptions: { context: 'Shared disambiguation', excludeSources: 'acme.com\nhttps://example.com/self\n10.1038/nature12373', suggestEdits: true, language: 'en', visibility: 'private', waitForCompletion: true },
 			},
 			(opts) => {
 				if (opts.method === 'POST' && opts.url === '/check') {
@@ -3802,7 +3656,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 								verifier: 'fact',
 								statement: 'The Eiffel Tower is 330 metres tall.',
 								status: 'completed',
-								verdict: 'Accurate',
+								verdict: 'Supported',
 								confidence: 'high',
 								triage: 'ok',
 							},
@@ -3813,7 +3667,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			},
 			false,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 		);
 
 		expect(calls).toHaveLength(3);
@@ -3830,6 +3684,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 		});
 		expect(calls[0].body).not.toHaveProperty('suggest_rewrite');
 		expect(calls[0].body).not.toHaveProperty('depth');
+		expect(calls[0].body).not.toHaveProperty('review_id');
 		expect(output[0].json).toMatchObject({
 			passed: true,
 			check_id: 'chk_123',
@@ -3844,7 +3699,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			() => ({ check_id: 'chk_456', status: 'completed', result: 'issues_found', findings: [] }),
 			false,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 		);
 		expect(getRun.calls[0].method).toBe('GET');
 		expect(getRun.calls[0].url).toBe('/checks/chk_456');
@@ -3855,7 +3710,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			() => ({ check_id: 'chk_456', status: 'cancelled', result: null, findings: [] }),
 			false,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 		);
 		expect(cancelRun.calls[0].method).toBe('POST');
 		expect(cancelRun.calls[0].url).toBe('/checks/chk_456/cancel');
@@ -3875,27 +3730,28 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 		]);
 	});
 
-	it('check supports waitForCompletion: false, timeout, 429 check_in_flight retry, item caps, and math/logic/citation bodies', async () => {
+	it('check supports waitForCompletion: false, timeout, 429 check_in_flight retry, and item caps', async () => {
 		const noWait = await runNode(
 			{
 				operation: 'check',
-				verifier: 'math',
+				verifier: 'fact',
 				items: { item: [{ statement: '10% of 200 is 20.' }] },
-			 checkOptions: { waitForCompletion: false }},
-			() => ({ check_id: 'chk_mw', status: 'queued' }),
+				checkOptions: { waitForCompletion: false },
+			},
+			() => ({ check_id: 'chk_fw', status: 'queued' }),
 			false,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 		);
 		expect(noWait.calls[0].body).toEqual({
-			verifier: 'math',
+			verifier: 'fact',
 			items: [{ statement: '10% of 200 is 20.' }],
 			wait: false,
 			visibility: 'private',
 		});
 		expect(noWait.output[0].json).toMatchObject({
 			status: 'queued',
-			check_id: 'chk_mw',
+			check_id: 'chk_fw',
 		});
 
 		let attempts = 0;
@@ -3904,7 +3760,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				operation: 'check',
 				verifier: 'citation',
 				items: { item: [{ statement: 'According to [1].', url: 'https://example.com/1' }] },
-				checkOptions: { maxWaitSeconds: 10 , waitForCompletion: true},
+				checkOptions: { maxWaitSeconds: 10, waitForCompletion: true },
 			},
 			(opts) => {
 				if (opts.method === 'POST' && opts.url === '/check') {
@@ -3922,7 +3778,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			},
 			false,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 		);
 		expect(attempts).toBe(2);
 		expect(inFlightAndTimeout.output[0].json).toMatchObject({
@@ -3946,7 +3802,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				noCall,
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 			),
 		).rejects.toThrow(/at most 20 items/);
 
@@ -3956,82 +3812,14 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 					operation: 'check',
 					verifier: 'fact',
 					items: { item: [{ statement: 'Stmt 1' }] },
-				 checkOptions: { excludeSources: Array.from({ length: 21 }, (_, i) => `ex${i}.com`).join(', ') }},
-				noCall,
-				false,
-				1,
-				{ typeVersion: 3 },
-			),
-		).rejects.toThrow(/at most 20 entries/);
-	});
-
-	it('check supports reviewId and items[].review_index uniformly across verifiers (including optional statement)', async () => {
-		const factLinked = await runNode(
-			{
-				operation: 'check',
-				verifier: 'fact',
-				items: { item: [{ statement: 'Claim A', review_index: '3' }, { review_index: '7' }] },
-			 checkOptions: { reviewId: '  rev_abc123  ', waitForCompletion: false }},
-			() => ({ check_id: 'chk_rev_fact', status: 'queued' }),
-			false,
-			1,
-			{ typeVersion: 3 },
-		);
-		expect(factLinked.calls[0].body).toEqual({
-			verifier: 'fact',
-			review_id: 'rev_abc123',
-			items: [{ statement: 'Claim A', review_index: 3 }, { review_index: 7 }],
-			wait: false,
-			visibility: 'private',
-		});
-
-		const citLinked = await runNode(
-			{
-				operation: 'check',
-				verifier: 'citation',
-				items: { item: [{ review_index: '0' }, { review_index: '2' }] },
-			 checkOptions: { reviewId: 'rev_abc123', waitForCompletion: false }},
-			() => ({ check_id: 'chk_rev_cit', status: 'queued' }),
-			false,
-			1,
-			{ typeVersion: 3 },
-		);
-		expect(citLinked.calls[0].body).toEqual({
-			verifier: 'citation',
-			review_id: 'rev_abc123',
-			items: [{ review_index: 0 }, { review_index: 2 }],
-			wait: false,
-			visibility: 'private',
-		});
-		expect(citLinked.calls[0].body).not.toHaveProperty('citation_indexes');
-
-		await expect(
-			runNode(
-				{
-					operation: 'check',
-					verifier: 'fact',
-					items: { item: [{ review_index: '0' }] },
+					checkOptions: { excludeSources: Array.from({ length: 21 }, (_, i) => `ex${i}.com`).join(', ') },
 				},
 				noCall,
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 			),
-		).rejects.toThrow(/Review Index requires a Review ID/);
-
-		await expect(
-			runNode(
-				{
-					operation: 'check',
-					verifier: 'fact',
-					items: { item: [{ statement: 'Claim A', review_index: '-2' }] },
-				 checkOptions: { reviewId: 'rev_abc123' }},
-				noCall,
-				false,
-				1,
-				{ typeVersion: 3 },
-			),
-		).rejects.toThrow(/Review Index must be a non-negative whole number/);
+		).rejects.toThrow(/at most 20 entries/);
 	});
 
 	it('getReview preserves unchecked overflow items alongside findings[]', async () => {
@@ -4040,19 +3828,19 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			() => ({
 				review_id: 'rev_unchecked',
 				status: 'completed',
-				outcome: 'clean',
+				result: 'clean',
 				findings: [],
 				unchecked: [
 					{
+						item_id: 'itm_0000000000000003',
 						verifier: 'fact',
-						index: 3,
 						statement: 'Overflow statement.',
 						citation: null,
 						positions: [{ start: 100, end: 119 }],
 					},
 					{
+						item_id: 'itm_0000000000000004',
 						verifier: 'citation',
-						index: 2,
 						statement: 'Overflow citation claim.',
 						citation: 'https://example.com/overflow',
 						positions: [{ start: 120, end: 144 }],
@@ -4061,19 +3849,19 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 		);
 		expect(output[0].json.unchecked).toEqual([
 			{
+				item_id: 'itm_0000000000000003',
 				verifier: 'fact',
-				index: 3,
 				statement: 'Overflow statement.',
 				citation: null,
 				positions: [{ start: 100, end: 119 }],
 			},
 			{
+				item_id: 'itm_0000000000000004',
 				verifier: 'citation',
-				index: 2,
 				statement: 'Overflow citation claim.',
 				citation: 'https://example.com/overflow',
 				positions: [{ start: 120, end: 144 }],
@@ -4081,15 +3869,16 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 		]);
 	});
 
-	it('extract shifts statements[].positions by leading whitespace and populates backward-compatible claims[]', async () => {
+	it('extract shifts statements[].positions by leading whitespace without emitting legacy keys', async () => {
 		const { output } = await runNode(
 			{
 				operation: 'extract',
 				inputSource: 'text',
 				text: '   Revenue grew 12%.',
-			 extractOptions: { locate: true }},
+				extractOptions: { locate: true },
+			},
 			() => ({
-				status: 'ok',
+				status: 'ready',
 				statements: [
 					{
 						statement: 'Revenue grew 12%.',
@@ -4099,23 +3888,19 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 		);
-		expect(output[0].json.statement).toBe('Revenue grew 12%.');
-		expect(output[0].json.claim).toBe('Revenue grew 12%.');
-		expect(output[0].json.claims).toEqual([
-			{
-				claim: 'Revenue grew 12%.',
-				positions: [{ start: 3, end: 20, passage: 'Revenue grew 12%.' }],
-			},
-		]);
-		expect(output[0].json.locations).toEqual([
-			{
-				statement: 'Revenue grew 12%.',
-				claim: 'Revenue grew 12%.',
-				positions: [{ start: 3, end: 20, passage: 'Revenue grew 12%.' }],
-			},
-		]);
+		expect(output[0].json).toEqual({
+			status: 'ready',
+			statements: [
+				{
+					statement: 'Revenue grew 12%.',
+					positions: [{ start: 3, end: 20, passage: 'Revenue grew 12%.' }],
+				},
+			],
+		});
+		expect(output[0].json).not.toHaveProperty('claims');
+		expect(output[0].json).not.toHaveProperty('locations');
 	});
 
 	it('reviewDraft omits max_checks when blank, sends explicit values >= 1, and rejects invalid values', async () => {
@@ -4128,7 +3913,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			() => ({ review_id: 'rev_v2_default', status: 'queued' }),
 			false,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 		);
 		expect(defaultRun.calls[0].body).toEqual({
 			text: 'The Eiffel Tower is 330 metres tall.',
@@ -4146,7 +3931,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			() => ({ review_id: 'rev_v2_custom', status: 'queued' }),
 			false,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 		);
 		expect(customRun.calls[0].body).toEqual({
 			text: 'A custom budget draft.',
@@ -4164,7 +3949,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			() => ({ review_id: 'rev_v2_one', status: 'queued' }),
 			false,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 		);
 		expect(minRun.calls[0].body).toEqual({
 			text: 'One-check budget draft.',
@@ -4183,7 +3968,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 					noCall,
 					false,
 					1,
-					{ typeVersion: 3 },
+					{ typeVersion: 4 },
 				),
 			).rejects.toThrow(/Max Checks must be a whole number of 1 or more/);
 		}
@@ -4206,7 +3991,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			},
 			false,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 			[
 				{
 					file: {
@@ -4226,31 +4011,76 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 		expect(bodyString).not.toContain('name="escalate"');
 	});
 
-	it('usage on @version 2 drops retired ask block and defaults verify/assess fallback cost to 1', async () => {
+	it('usage returns canonical 2027-02-01 balance without legacy ask/verify/assess projection blocks', async () => {
 		const usageBody = {
 			plan: 'pro',
-			credits: { total: 1200, remaining: 900, extra: 60, resets_at: '2026-12-31T00:00:00Z' },
-			costs: {},
-			extract: { limit: 1000, remaining: 995, resets_at: '2026-12-07T00:00:00Z' },
+			credits: { total: 1200, remaining: 900, extra: 60, resets_at: '2027-03-01T00:00:00Z' },
+			costs: { fact: 1, citation: 1, extract: 1 },
+			extract: { calls_today: 5, daily_limit: 1000, unlimited: false },
+			has_webhook_secret: true,
 		};
-		const v2Usage = await runNode(
+		const usageRes = await runNode(
 			{ operation: 'usage' },
 			() => ({ ...usageBody }),
 			false,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 		);
-		expect(v2Usage.output[0].json).not.toHaveProperty('ask');
-		expect(v2Usage.output[0].json.verify).toMatchObject({
-			quota_total: 1200,
-			quota_remaining: 900,
-			remaining: 900,
-		});
-		expect(v2Usage.output[0].json.assess).toMatchObject({
-			quota_total: 1200,
-			quota_remaining: 900,
-			remaining: 900,
-		});
+		expect(usageRes.output[0].json).toEqual(usageBody);
+		expect(usageRes.output[0].json).not.toHaveProperty('ask');
+		expect(usageRes.output[0].json).not.toHaveProperty('verify');
+		expect(usageRes.output[0].json).not.toHaveProperty('assess');
+		expect(usageRes.output[0].json).not.toHaveProperty('quota_resets_at');
+	});
+
+	it('402 error uses remaining when credits_remaining is absent and check_in_flight exhaustion names checks', async () => {
+		const { output: errOut } = await runNode(
+			{
+				operation: 'check',
+				verifier: 'fact',
+				items: { item: [{ statement: 'Test statement' }] },
+			},
+			() => {
+				throw apiError(402, {
+					detail: 'No remaining checks.',
+					code: 'no_credits',
+					cost: 2,
+					remaining: 1,
+					upgrade_url: 'https://lenz.io/plans',
+				});
+			},
+			true,
+			1,
+			{ typeVersion: 4 },
+		);
+		expect(errOut[0].json.credits_remaining).toBe(1);
+		expect(String(errOut[0].json.error_description)).toContain('costs 2 checks and you have 1 left');
+
+		let now = Date.now();
+		const spy = jest.spyOn(Date, 'now').mockImplementation(() => (now += 120000));
+		try {
+			const { output: capOut } = await runNode(
+				{
+					operation: 'check',
+					verifier: 'fact',
+					items: { item: [{ statement: 'Test statement' }] },
+				},
+				() => {
+					throw apiError(429, {
+						code: 'check_in_flight',
+						detail: 'This account already has 3 checks running.',
+						retry_after: 30,
+					});
+				},
+				true,
+				1,
+				{ typeVersion: 4 },
+			);
+			expect(capOut[0].json.code).toBe('check_in_flight');
+			expect(String(capOut[0].json.error_message)).toContain('already has 3 checks running');
+		} finally {
+			spy.mockRestore();
+		}
 	});
 
 	it('quota 402 error wording on @version 2 uses "check"/"checks" while preserving wire keys', async () => {
@@ -4272,7 +4102,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			},
 			true,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 		);
 		expect(errOut[0].json).toMatchObject({
 			status_code: 402,
@@ -4299,107 +4129,9 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			},
 			true,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 		);
 		expect(pluralOut[0].json.error_description).toContain('This call costs 5 checks and you have 2 left.');
-	});
-
-	it('fillReviewOutputKeys is safe when summary is omitted or null and preserves stats, warnings, progress, and unchecked', () => {
-		const statsWithDomains = {
-			checked: 4,
-			issues: 1,
-			failed: 1,
-			unchecked: 2,
-			sources: 12,
-			domains: 7,
-		};
-		const warnings = [
-			{
-				code: 'budget_cap_reached',
-				verifier: 'fact',
-				message: 'Check budget reached; 2 statements remain unchecked.',
-			},
-			{
-				code: 'input_truncated',
-				verifier: null,
-				message: 'Input exceeded the maximum length and was truncated.',
-			},
-		];
-		const unchecked = [
-			{
-				verifier: 'fact',
-				index: 4,
-				statement: 'Deferred statement.',
-				citation: null,
-				positions: [{ start: 120, end: 139 }],
-			},
-		];
-
-		const withoutSummary: IDataObject = {
-			review_id: 'rev_no_summary',
-			status: 'completed',
-			outcome: 'issues_found',
-			progress: null,
-			stats: statsWithDomains,
-			warnings,
-			unchecked,
-			findings: [
-				{
-					index: 0,
-					verifier: 'fact',
-					statement: 'Uncheckable greeting',
-					status: 'failed',
-					verdict: null,
-					confidence: null,
-					is_issue: false,
-					rationale: null,
-					failure: {
-						code: 'no_checkable_claim',
-						detail: 'Not a checkable statement.',
-						failure_class: 'invalid_input',
-						retryable: false,
-					},
-				},
-			],
-		};
-
-		const filled = fillReviewOutputKeys(withoutSummary);
-		expect(filled).not.toHaveProperty('summary');
-		expect(filled.progress).toBeNull();
-		expect(filled.stats).toEqual(statsWithDomains);
-		expect(filled.warnings).toEqual(warnings);
-		expect(filled.unchecked).toEqual(unchecked);
-		expect(((filled.findings as IDataObject[])[0].failure as IDataObject).failure_reason).toBe('no_claim');
-
-		const withNullSummary: IDataObject = {
-			check_id: 'chk_null_summary',
-			status: 'completed',
-			outcome: 'clean',
-			summary: null,
-			progress: null,
-			stats: {
-				checked: 2,
-				issues: 0,
-				failed: 0,
-				unchecked: 0,
-				sources: 5,
-				domains: null,
-			},
-			warnings: [],
-			findings: [],
-		};
-
-		const filledNull = fillReviewOutputKeys(withNullSummary);
-		expect(filledNull.summary).toBeNull();
-		expect(filledNull.stats).toEqual({
-			checked: 2,
-			issues: 0,
-			failed: 0,
-			unchecked: 0,
-			sources: 5,
-			domains: null,
-		});
-		expect(filledNull.warnings).toEqual([]);
 	});
 
 	it('reviewDraft, getReview, and listReviews preserve progress, stats (including domains: null), and warnings untouched', async () => {
@@ -4412,18 +4144,18 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			poll_after_seconds: 7,
 		};
 		const terminalStats = {
-			checked: 5,
-			issues: 1,
+			completed: 5,
 			failed: 0,
 			unchecked: 1,
+			triage: { fix: 1, review: 0, ok: 4, not_checked: 0 },
 			sources: 14,
 			domains: 8,
 		};
 		const redactedStats = {
-			checked: 3,
-			issues: 0,
+			completed: 3,
 			failed: 0,
 			unchecked: 0,
+			triage: { fix: 0, review: 0, ok: 3, not_checked: 0 },
 			sources: 6,
 			domains: null,
 		};
@@ -4450,7 +4182,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 						return {
 							review_id: 'rev_psw_1',
 							status: 'running',
-							outcome: null,
+							result: null,
 							poll_after_seconds: null,
 							progress: runningProgress,
 							stats: null,
@@ -4470,7 +4202,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 								verifier: 'fact',
 								statement: 'Claim A.',
 								status: 'completed',
-								verdict: 'Inaccurate',
+								verdict: 'Contradicted',
 								confidence: 'high',
 								triage: 'fix',
 							},
@@ -4481,7 +4213,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			},
 			false,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 		);
 
 		expect(sleepMock.mock.calls[0][0]).toBe(7000);
@@ -4508,7 +4240,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 		);
 		expect(getRunning.output[0].json).toMatchObject({
 			passed: null,
@@ -4543,7 +4275,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 		);
 		expect(listed.output.map((item) => item.json)).toEqual([
 			{
@@ -4554,8 +4286,6 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				progress: null,
 				stats: terminalStats,
 				warnings: [],
-				claim_limit_reached: false,
-				citation_limit_reached: false,
 			},
 			{
 				passed: false,
@@ -4565,8 +4295,6 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				progress: null,
 				stats: redactedStats,
 				warnings,
-				claim_limit_reached: false,
-				citation_limit_reached: false,
 			},
 		]);
 	});
@@ -4580,10 +4308,10 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			citations_found: 0,
 		};
 		const checkStats = {
-			checked: 1,
-			issues: 0,
+			completed: 1,
 			failed: 0,
 			unchecked: 0,
+			triage: { fix: 0, review: 0, ok: 1, not_checked: 0 },
 			sources: 4,
 			domains: null,
 		};
@@ -4601,7 +4329,8 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				operation: 'check',
 				verifier: 'fact',
 				items: { item: [{ statement: 'The Eiffel Tower is 330 metres tall.' }] },
-			 checkOptions: { waitForCompletion: true }},
+				checkOptions: { waitForCompletion: true },
+			},
 			(opts) => {
 				if (opts.method === 'POST' && opts.url === '/check') {
 					return { check_id: 'chk_psw_1', status: 'queued' };
@@ -4631,7 +4360,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 								verifier: 'fact',
 								statement: 'The Eiffel Tower is 330 metres tall.',
 								status: 'completed',
-								verdict: 'Accurate',
+								verdict: 'Supported',
 								confidence: 'high',
 								triage: 'ok',
 							},
@@ -4642,7 +4371,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			},
 			false,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 		);
 		expect(polledCheck.output[0].json).toMatchObject({
 			passed: true,
@@ -4655,28 +4384,29 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 		const syncCheck = await runNode(
 			{
 				operation: 'check',
-				verifier: 'math',
-				items: { item: [{ statement: '2 + 2 = 4' }] },
-			 checkOptions: { waitForCompletion: false }},
+				verifier: 'fact',
+				items: { item: [{ statement: 'Water boils at 100 C at sea level.' }] },
+				checkOptions: { waitForCompletion: false },
+			},
 			() => ({
 				check_id: 'chk_psw_sync',
-				verifier: 'math',
+				verifier: 'fact',
 				status: 'completed',
-				outcome: 'clean',
+				result: 'clean',
 				progress: null,
-				stats: { checked: 1, issues: 0, failed: 0, unchecked: 0, sources: 0, domains: 0 },
+				stats: { completed: 1, failed: 0, unchecked: 0, triage: { fix: 0, review: 0, ok: 1, not_checked: 0 }, sources: 2, domains: 2 },
 				warnings: [],
 				findings: [],
 			}),
 			false,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 		);
 		expect(syncCheck.output[0].json).toMatchObject({
 			passed: true,
 			check_id: 'chk_psw_sync',
 			progress: null,
-			stats: { checked: 1, issues: 0, failed: 0, unchecked: 0, sources: 0, domains: 0 },
+			stats: { completed: 1, failed: 0, unchecked: 0, triage: { fix: 0, review: 0, ok: 1, not_checked: 0 }, sources: 2, domains: 2 },
 			warnings: [],
 		});
 
@@ -4686,7 +4416,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				check_id: 'chk_psw_2',
 				verifier: 'fact',
 				status: 'running',
-				outcome: null,
+				result: null,
 				progress: checkProgress,
 				stats: checkStats,
 				warnings: checkWarnings,
@@ -4694,7 +4424,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 		);
 		expect(fetchedCheck.output[0].json).toMatchObject({
 			passed: null,
@@ -4710,7 +4440,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				check_id: 'chk_psw_2',
 				verifier: 'fact',
 				status: 'cancelled',
-				outcome: null,
+				result: null,
 				progress: null,
 				stats: checkStats,
 				warnings: checkWarnings,
@@ -4718,7 +4448,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 		);
 		expect(cancelledCheck.output[0].json).toMatchObject({
 			passed: null,
@@ -4730,112 +4460,175 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 		});
 	});
 
-	it('preserves result, findings[].triage, stats.triage, and stats.completed and derives passed from result / triage', async () => {
-		const triageStats = {
-			completed: 3,
-			triage: { fix: 1, review: 1, ok: 1, not_checked: 0 },
-			sources: 12,
-			domains: 5,
+	it('preserves result, findings[].triage, stats.triage, and stats.completed and computes authoritative fail-closed passed', async () => {
+		const supportedFinding: Finding = {
+			index: 0,
+			verifier: 'fact',
+			statement: 'Claim E.',
+			status: 'completed',
+			verdict: 'Supported',
+			confidence: 'high',
+			triage: 'ok',
 		};
-		const triageFindings = [
+		const reviewFindings: Finding[] = [
+			{
+				index: 0,
+				verifier: 'fact',
+				statement: 'Claim C.',
+				status: 'completed',
+				verdict: 'Insufficient evidence',
+				confidence: 'medium',
+				triage: 'review',
+			},
+			{
+				index: 1,
+				verifier: 'fact',
+				statement: 'Claim D.',
+				status: 'completed',
+				verdict: 'Partly supported',
+				confidence: 'medium',
+				triage: 'review',
+			},
+		];
+		const issueFindings: Finding[] = [
 			{
 				index: 0,
 				verifier: 'fact',
 				statement: 'Claim A.',
 				status: 'completed',
-				verdict: 'Inaccurate',
+				verdict: 'Contradicted',
 				confidence: 'high',
 				triage: 'fix',
-				is_issue: true,
 			},
 			{
 				index: 1,
 				verifier: 'fact',
 				statement: 'Claim B.',
 				status: 'completed',
-				verdict: 'No Public Record',
-				confidence: 'low',
-				triage: 'review',
-				is_issue: true,
+				verdict: 'Partly contradicted',
+				confidence: 'medium',
+				triage: 'fix',
 			},
+			...reviewFindings,
+			supportedFinding,
+		];
+		const uncheckedFindings: Finding[] = [
 			{
-				index: 2,
-				verifier: 'fact',
-				statement: 'Claim C.',
+				index: 0,
+				verifier: 'citation',
+				statement: 'Claim U.',
 				status: 'completed',
-				verdict: 'Accurate',
-				confidence: 'high',
-				triage: 'ok',
-				is_issue: false,
+				verdict: 'Not checked',
+				confidence: null,
+				triage: 'not_checked',
+			},
+		];
+		const failedFindings: Finding[] = [
+			{
+				index: 0,
+				verifier: 'fact',
+				statement: 'Claim F.',
+				status: 'failed',
+				verdict: null,
+				confidence: null,
+				triage: 'not_checked',
+				failure: { code: 'upstream_unavailable', detail: 'Temporary error' },
 			},
 		];
 
-		// 1. result drives passed for every terminal result value
-		for (const [result, expectedPassed] of [
-			['clean', true],
-			['needs_review', false],
-			['issues_found', false],
-			['incomplete', false],
-			['unchecked', false],
+		// 1. Each valid terminal result maps strictly to passed (true only for 'clean')
+		for (const [result, findings, expectedPassed] of [
+			['clean', [supportedFinding], true],
+			['needs_review', reviewFindings, false],
+			['issues_found', issueFindings, false],
+			['incomplete', failedFindings, false],
+			['unchecked', uncheckedFindings, false],
 		] as const) {
+			const stats = {
+				completed: findings.filter((f) => f.status === 'completed').length,
+				triage: {
+					fix: findings.filter((f) => f.triage === 'fix').length,
+					review: findings.filter((f) => f.triage === 'review').length,
+					ok: findings.filter((f) => f.triage === 'ok').length,
+					not_checked: findings.filter((f) => f.triage === 'not_checked').length,
+				},
+				sources: 4,
+				domains: 2,
+			};
 			const res = await runNode(
 				{ operation: 'getReview', reviewId: `rev_${result}` },
 				() => ({
 					review_id: `rev_${result}`,
 					status: 'completed',
 					result,
-					outcome: result === 'needs_review' ? 'issues_found' : result,
-					stats: triageStats,
-					findings: triageFindings,
+					stats,
+					findings,
 				}),
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 			);
 			expect(res.output[0].json).toMatchObject({
 				passed: expectedPassed,
 				result,
-				stats: triageStats,
-				findings: triageFindings,
+				stats,
+				findings,
 			});
 		}
 
-		// 2. When result and outcome are absent, passed derives from findings[].triage === 'ok'
-		const okOnly = await runNode(
-			{ operation: 'getCheck', checkId: 'chk_triage_ok' },
+		// 2. Fail-closed: completed with null/missing result is ALWAYS passed=false (even with findings: [] or ok-only)
+		const emptyFindingsNullResult = await runNode(
+			{ operation: 'getCheck', checkId: 'chk_empty_null' },
 			() => ({
-				check_id: 'chk_triage_ok',
+				check_id: 'chk_empty_null',
 				verifier: 'fact',
 				status: 'completed',
 				result: null,
-				outcome: null,
-				stats: { completed: 1, triage: { fix: 0, review: 0, ok: 1, not_checked: 0 }, sources: 2, domains: 2 },
-				findings: [{ index: 0, verifier: 'fact', status: 'completed', triage: 'ok' }],
+				findings: [],
 			}),
 			false,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 		);
-		expect(okOnly.output[0].json.passed).toBe(true);
+		expect(emptyFindingsNullResult.output[0].json.passed).toBe(false);
 
-		const reviewOnly = await runNode(
-			{ operation: 'getCheck', checkId: 'chk_triage_review' },
+		const okFindingsMissingResult = await runNode(
+			{ operation: 'getCheck', checkId: 'chk_ok_missing' },
 			() => ({
-				check_id: 'chk_triage_review',
-				verifier: 'citation',
+				check_id: 'chk_ok_missing',
+				verifier: 'fact',
 				status: 'completed',
-				result: null,
-				outcome: null,
-				stats: { completed: 1, triage: { fix: 0, review: 1, ok: 0, not_checked: 0 }, sources: 1, domains: 1 },
-				findings: [{ index: 0, verifier: 'citation', status: 'completed', triage: 'review', is_issue: false }],
+				findings: [supportedFinding],
 			}),
 			false,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 		);
-		expect(reviewOnly.output[0].json.passed).toBe(false);
+		expect(okFindingsMissingResult.output[0].json.passed).toBe(false);
 
-		// 3. listReviews preserves result and stats.triage / stats.completed
+		// 3. Authoritative passed cannot be overridden by a conflicting upstream passed property
+		const conflictingPassed = await runNode(
+			{ operation: 'getReview', reviewId: 'rev_conflict_passed' },
+			() => ({
+				review_id: 'rev_conflict_passed',
+				status: 'completed',
+				result: 'issues_found',
+				passed: true,
+				findings: issueFindings,
+			}),
+			false,
+			1,
+			{ typeVersion: 4 },
+		);
+		expect(conflictingPassed.output[0].json.passed).toBe(false);
+
+		// 4. listReviews preserves result and stats.triage / stats.completed
+		const triageStats = {
+			completed: 2,
+			triage: { fix: 0, review: 2, ok: 0, not_checked: 0 },
+			sources: 4,
+			domains: 2,
+		};
 		const listed = await runNode(
 			{ operation: 'listReviews', returnAll: false, limit: 10 },
 			() => ({
@@ -4844,7 +4637,6 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 						review_id: 'rev_list_1',
 						status: 'completed',
 						result: 'needs_review',
-						outcome: 'issues_found',
 						stats: triageStats,
 					},
 				],
@@ -4852,13 +4644,12 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 		);
 		expect(listed.output[0].json).toMatchObject({
 			passed: false,
 			review_id: 'rev_list_1',
 			result: 'needs_review',
-			outcome: 'issues_found',
 			stats: triageStats,
 		});
 	});
@@ -4870,12 +4661,11 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				review_id: 'rev_triage_1',
 				status: 'completed',
 				result: 'issues_found',
-				outcome: 'issues_found',
 				findings: [],
 			}),
 			false,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 		);
 		expect(multi.calls[0].url).toBe('/reviews/rev_triage_1');
 		expect(multi.calls[0].qs).toEqual({ triage: ['fix', 'review'] });
@@ -4887,12 +4677,11 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				review_id: 'rev_triage_2',
 				status: 'completed',
 				result: 'clean',
-				outcome: 'clean',
 				findings: [],
 			}),
 			false,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 		);
 		expect(singleExpr.calls[0].qs).toEqual({ triage: ['ok'] });
 		expect(singleExpr.calls[0].arrayFormat).toBe('repeat');
@@ -4903,7 +4692,7 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				() => ({}),
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 			),
 		).rejects.toThrow(/Cannot combine Issues Only with Triage Filter/);
 
@@ -4913,63 +4702,58 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 				() => ({}),
 				false,
 				1,
-				{ typeVersion: 3 },
+				{ typeVersion: 4 },
 			),
 		).rejects.toThrow(/Invalid Triage Filter value\(s\): bogus/);
 	});
 
-	it('preserves findings[].review_index (priority-ordered, null, or omitted) and unchecked[].verifier including visual', async () => {
+	it('preserves findings[].item_id and unchecked[].verifier including visual', async () => {
 		const priorityFindings: Finding[] = [
 			{
+				item_id: 'itm_0000000000000004',
 				index: 0,
-				review_index: 4,
 				verifier: 'fact',
-				statement: 'Claim at review_index 4.',
+				statement: 'Claim at index 0.',
 				status: 'completed',
-				verdict: 'Inaccurate',
+				verdict: 'Contradicted',
 				confidence: 'high',
 				triage: 'fix',
-				is_issue: true,
 			},
 			{
+				item_id: 'itm_0000000000000005',
 				index: 1,
-				review_index: 0,
 				verifier: 'visual',
 				statement: 'Chart axis mismatch.',
 				status: 'completed',
-				verdict: 'Inaccurate',
+				verdict: 'Partly contradicted',
 				confidence: 'high',
 				triage: 'fix',
-				is_issue: true,
 			},
 			{
+				item_id: 'itm_0000000000000006',
 				index: 2,
-				review_index: 1,
 				verifier: 'fact',
-				statement: 'Claim at review_index 1.',
+				statement: 'Claim at index 2.',
 				status: 'completed',
-				verdict: 'Accurate',
+				verdict: 'Supported',
 				confidence: 'high',
 				triage: 'ok',
-				is_issue: false,
 			},
 		];
 		const visualOnlyUnchecked: UncheckedItem[] = [
 			{
+				item_id: 'itm_0000000000000007',
 				verifier: 'visual',
-				index: 2,
 				statement: 'Figure 3 revenue chart.',
 				citation: null,
 				positions: null,
 			},
 		];
 
-		// 1. getReview preserves priority-ordered findings with review_index and visual unchecked items
-		//    without falsely setting claim_limit_reached or citation_limit_reached.
 		const reviewOut = await runNode(
-			{ operation: 'getReview', reviewId: 'rev_ridx_1' },
+			{ operation: 'getReview', reviewId: 'rev_item_1' },
 			() => ({
-				review_id: 'rev_ridx_1',
+				review_id: 'rev_item_1',
 				status: 'completed',
 				result: 'issues_found',
 				findings: priorityFindings,
@@ -4977,78 +4761,46 @@ describe('Lenz node - Unified Verifiers & Findings (version 2)', () => {
 			}),
 			false,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 		);
 		expect(reviewOut.output[0].json).toMatchObject({
 			passed: false,
-			review_id: 'rev_ridx_1',
+			review_id: 'rev_item_1',
 			findings: priorityFindings,
 			unchecked: visualOnlyUnchecked,
-			claim_limit_reached: false,
-			citation_limit_reached: false,
 		});
+		expect(reviewOut.output[0].json).not.toHaveProperty('claim_limit_reached');
+		expect(reviewOut.output[0].json).not.toHaveProperty('citation_limit_reached');
 
-		// 2. getCheck preserves findings[].review_index when present (linked check) and stays
-		//    backwards-compatible when review_index is absent (standalone or older payload).
-		const linkedFinding: Finding = {
-			index: 0,
-			review_index: 4,
-			verifier: 'fact',
-			statement: 'Claim at review_index 4.',
-			status: 'completed',
-			verdict: 'Accurate',
-			confidence: 'high',
-			triage: 'ok',
-			is_issue: false,
-		};
-		const legacyFinding: Finding = {
+		const standaloneFinding: Finding = {
 			index: 0,
 			verifier: 'fact',
 			statement: 'Standalone claim.',
 			status: 'completed',
-			verdict: 'Accurate',
+			verdict: 'Supported',
 			confidence: 'high',
 			triage: 'ok',
-			is_issue: false,
 		};
-
-		const linkedCheck = await runNode(
-			{ operation: 'getCheck', checkId: 'chk_ridx_linked' },
-			() => ({
-				check_id: 'chk_ridx_linked',
-				verifier: 'fact',
-				status: 'completed',
-				result: 'clean',
-				findings: [linkedFinding],
-			}),
-			false,
-			1,
-			{ typeVersion: 3 },
-		);
-		expect((linkedCheck.output[0].json.findings as Finding[])[0].review_index).toBe(4);
-		expect(linkedCheck.output[0].json.passed).toBe(true);
-
 		const standaloneCheck = await runNode(
-			{ operation: 'getCheck', checkId: 'chk_ridx_standalone' },
+			{ operation: 'getCheck', checkId: 'chk_standalone' },
 			() => ({
-				check_id: 'chk_ridx_standalone',
+				check_id: 'chk_standalone',
 				verifier: 'fact',
 				status: 'completed',
 				result: 'clean',
-				findings: [legacyFinding],
+				findings: [standaloneFinding],
 			}),
 			false,
 			1,
-			{ typeVersion: 3 },
+			{ typeVersion: 4 },
 		);
-		const returnedStandalone = (standaloneCheck.output[0].json.findings as Finding[])[0];
-		expect(returnedStandalone).not.toHaveProperty('review_index');
+		expect((standaloneCheck.output[0].json.findings as Finding[])[0]).toEqual(standaloneFinding);
 		expect(standaloneCheck.output[0].json.passed).toBe(true);
 	});
 });
 
-describe('Lenz node - v3 upgrade guard, option validation, and real n8n parameter resolution', () => {
-	it.each([1, 1.4, 2])('rejects saved node version %s before making any HTTP call', async (typeVersion) => {
+describe('Lenz node - v4 upgrade guard, option validation, and real n8n parameter resolution', () => {
+	it.each([1, 1.4, 2, 3])('rejects saved node version %s before making any HTTP call', async (typeVersion) => {
 		const ctx = createContext(
 			{ operation: 'reviewDraft', draft: 'Draft text.' },
 			noCall,
@@ -5056,8 +4808,40 @@ describe('Lenz node - v3 upgrade guard, option validation, and real n8n paramete
 			1,
 			{ typeVersion },
 		);
-		await expect(new Lenz().execute.call(ctx.ctx)).rejects.toThrow(/no longer supported in node version 3/);
+		await expect(new Lenz().execute.call(ctx.ctx)).rejects.toThrow(/no longer supported in node version 4/);
 		expect(ctx.httpMock).not.toHaveBeenCalled();
+	});
+
+	it.each(['math', 'logic', 'bogus'])('rejects invalid check verifier %s at runtime before making any HTTP call', async (badVerifier) => {
+		const checkCtx = createContext(
+			{ operation: 'check', verifier: badVerifier, items: { item: [{ statement: '2 + 2 = 4' }] } },
+			noCall,
+		);
+		await expect(new Lenz().execute.call(checkCtx.ctx)).rejects.toThrow(/Invalid Verifier/);
+		expect(checkCtx.httpMock).not.toHaveBeenCalled();
+
+		const listCtx = createContext(
+			{ operation: 'listChecks', limit: 10, checkFilters: { verifier: badVerifier } },
+			noCall,
+		);
+		await expect(new Lenz().execute.call(listCtx.ctx)).rejects.toThrow(/Invalid Verifier filter/);
+		expect(listCtx.httpMock).not.toHaveBeenCalled();
+	});
+
+	it('does not mislabel a proxy 429 carrying only retry_after as a Lenz plan limit, nor copy remaining on non-402 errors', async () => {
+		const { output } = await runNode(
+			{ operation: 'extract', text: 'Some text' },
+			() => {
+				throw apiError(429, { retry_after: 30, remaining: 99 });
+			},
+			true,
+		);
+		const json = output[0].json as IDataObject;
+		expect(json.retry_after).toBe(30);
+		expect(json).not.toHaveProperty('credits_remaining');
+		expect(json).not.toHaveProperty('upgrade_url');
+		expect(String(json.error_message)).toContain('before it reached Lenz');
+		expect(String(json.error_description)).not.toContain('lenz.io/plans');
 	});
 
 	it('rejects non-text focus and webhookUrl expressions instead of coercing them to [object Object]', async () => {
@@ -5131,7 +4915,7 @@ describe('Lenz node - v3 upgrade guard, option validation, and real n8n paramete
 			},
 			true,
 			false,
-			{ typeVersion: 3 } as never,
+			{ typeVersion: 4 } as never,
 			desc,
 		);
 		expect(checkFact?.checkOptions).toEqual({
@@ -5155,7 +4939,7 @@ describe('Lenz node - v3 upgrade guard, option validation, and real n8n paramete
 			},
 			true,
 			false,
-			{ typeVersion: 3 } as never,
+			{ typeVersion: 4 } as never,
 			desc,
 		);
 		expect(checkCitation?.checkOptions).toEqual({ waitForCompletion: false });
@@ -5175,7 +4959,7 @@ describe('Lenz node - v3 upgrade guard, option validation, and real n8n paramete
 				},
 				true,
 				false,
-				{ typeVersion: 3 } as never,
+				{ typeVersion: 4 } as never,
 				desc,
 			);
 			expect(legacyCheck?.checkOptions).toEqual({
@@ -5198,7 +4982,7 @@ describe('Lenz node - v3 upgrade guard, option validation, and real n8n paramete
 			},
 			true,
 			false,
-			{ typeVersion: 3 } as never,
+			{ typeVersion: 4 } as never,
 			desc,
 		);
 		expect(extractBinary?.extractOptions).toEqual({ startPage: 2, endPage: 5 });
@@ -5217,7 +5001,7 @@ describe('Lenz node - v3 upgrade guard, option validation, and real n8n paramete
 			},
 			true,
 			false,
-			{ typeVersion: 3 } as never,
+			{ typeVersion: 4 } as never,
 			desc,
 		);
 		expect(continueParams?.continueOptions).toEqual({
@@ -5675,12 +5459,12 @@ describe('Lenz node - Continue Review, Get Review runId, and Check/Extract align
 
 	it('getReview supports runId alone and preserves item_id, pending_verifiers, continuation, and all 6 unchecked verifiers', async () => {
 		const uncheckedItems: UncheckedItem[] = [
-			{ item_id: 'itm_f', verifier: 'fact', index: 0, statement: 'F', citation: null },
-			{ item_id: 'itm_c', verifier: 'citation', index: 0, statement: 'C', citation: 'https://example.com' },
-			{ item_id: 'itm_m', verifier: 'math', index: 0, statement: 'M', citation: null },
-			{ item_id: 'itm_v', verifier: 'visual', index: 0, statement: 'V', citation: 'Figure 1' },
-			{ item_id: 'itm_l', verifier: 'logic', index: 0, statement: 'L', citation: null },
-			{ item_id: 'itm_r', verifier: 'reference', index: 0, statement: 'R', citation: null },
+			{ item_id: 'itm_f', verifier: 'fact', statement: 'F', citation: null },
+			{ item_id: 'itm_c', verifier: 'citation', statement: 'C', citation: 'https://example.com' },
+			{ item_id: 'itm_m', verifier: 'math', statement: 'M', citation: null },
+			{ item_id: 'itm_v', verifier: 'visual', statement: 'V', citation: 'Figure 1' },
+			{ item_id: 'itm_l', verifier: 'logic', statement: 'L', citation: null },
+			{ item_id: 'itm_r', verifier: 'reference', statement: 'R', citation: null },
 		];
 		const { calls, output } = await runNode(
 			{ operation: 'getReview', reviewId: 'rev_u', getReviewOptions: { runId: 'run_7' } },
@@ -5704,7 +5488,7 @@ describe('Lenz node - Continue Review, Get Review runId, and Check/Extract align
 						status: 'completed',
 						triage: 'ok',
 						statement: 'Done.',
-						verdict: 'Accurate',
+						verdict: 'Supported',
 						confidence: 'high',
 					},
 				],

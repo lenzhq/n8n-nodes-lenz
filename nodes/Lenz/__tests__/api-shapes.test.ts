@@ -1,5 +1,5 @@
-// Recorded Lenz API responses (./api-shapes.fixtures.ts) run through the real
-// node: every output key carries the expected canonical value.
+// Canonical 2027-02-01 Lenz API responses (./api-shapes.fixtures.ts) run through
+// the real node: every output key carries the expected canonical value.
 import { NodeApiError, sleep } from 'n8n-workflow';
 import type { IDataObject, IExecuteFunctions, IHttpRequestOptions } from 'n8n-workflow';
 
@@ -21,7 +21,7 @@ function apiError(statusCode: number, body: Record<string, unknown>) {
 		response: { status: statusCode, data: body },
 	});
 	return new NodeApiError(
-		{ name: 'Lenz', type: 'lenz', typeVersion: 3, position: [0, 0] } as never,
+		{ name: 'Lenz', type: 'lenz', typeVersion: 4, position: [0, 0] } as never,
 		transport as never,
 	);
 }
@@ -32,7 +32,7 @@ async function run(params: Record<string, unknown>, responder: Responder, contin
 		getNodeParameter: jest.fn((name: string, _i: number, fallback?: unknown) =>
 			name in params ? params[name] : fallback,
 		),
-		getNode: jest.fn(() => ({ name: 'Lenz', type: 'lenz', typeVersion: 3, position: [0, 0] })),
+		getNode: jest.fn(() => ({ name: 'Lenz', type: 'lenz', typeVersion: 4, position: [0, 0] })),
 		getExecutionId: jest.fn(() => 'exec-1'),
 		continueOnFail: jest.fn(() => continueOnFail),
 		helpers: {
@@ -45,27 +45,30 @@ async function run(params: Record<string, unknown>, responder: Responder, contin
 	return result[0].map((item) => item.json as IDataObject);
 }
 
-describe('recorded API responses', () => {
+describe('canonical 2027-02-01 API responses', () => {
 	describe('Extract', () => {
 		const extractBody = (status: string, statements: IDataObject[]): IDataObject => ({
 			status,
 			statements,
-			original_input: 'x',
+			language: 'en',
 		});
 
-		it('flags an input with nothing to check', async () => {
+		it('returns canonical no_checkable_claim status without legacy keys', async () => {
 			const [json] = await run({ operation: 'extract', text: 'x' }, () =>
 				extractBody('no_checkable_claim', []),
 			);
-			expect(json.status).toBe('not_a_claim');
-			expect(json.not_a_claim).toBe(true);
+			expect(json.status).toBe('no_checkable_claim');
+			expect(json.statements).toEqual([]);
+			expect(json).not.toHaveProperty('not_a_claim');
+			expect(json).not.toHaveProperty('claims');
 		});
 
-		it('does not flag an input with statements', async () => {
+		it('returns canonical statements[] on ready', async () => {
 			const [json] = await run({ operation: 'extract', text: 'x' }, () =>
-				extractBody('ready', [{ statement: 'The Earth is round.' }]),
+				extractBody('ready', [{ statement: 'The Earth is round.', positions: null }]),
 			);
-			expect(json.not_a_claim).toBe(false);
+			expect(json.status).toBe('ready');
+			expect(json.statements).toEqual([{ statement: 'The Earth is round.', positions: null }]);
 		});
 	});
 
@@ -126,19 +129,39 @@ describe('recorded API responses', () => {
 				checkOptions: { waitForCompletion: false },
 			});
 			expect(json.code).toBe('no_credits');
-			expect(json.cost).toBe(10);
+			expect(json.cost).toBe(1);
 			expect(json.credits_remaining).toBe(0);
 			expect(String(json.error_message)).toContain('No remaining');
 		});
 	});
 
-	describe('Review', () => {
-		it('hands on the review body and adds passed', async () => {
+	describe('Review and Check', () => {
+		it('hands on the canonical review body and adds passed', async () => {
 			const [json] = await run({ operation: 'getReview', reviewId: 'rev_1' }, () => shapes.reviewCompletedClean);
 			expect(json.status).toBe('completed');
-			expect(json.outcome).toBe('clean');
+			expect(json.result).toBe('clean');
 			expect(json.passed).toBe(true);
 			expect(json.review_id).toEqual(expect.any(String));
+			expect(json).not.toHaveProperty('outcome');
+			expect(json).not.toHaveProperty('claim_limit_reached');
+			expect(json).not.toHaveProperty('citation_limit_reached');
+		});
+
+		it('hands on unified 5-verdict check findings and sets passed=false on issues_found', async () => {
+			const [json] = await run(
+				{ operation: 'getCheck', checkId: 'chk_scale_1' },
+				() => shapes.checkCompletedWithScale,
+			);
+			expect(json.status).toBe('completed');
+			expect(json.result).toBe('issues_found');
+			expect(json.passed).toBe(false);
+			expect((json.findings as IDataObject[]).map((f) => [f.verdict, f.triage])).toEqual([
+				['Supported', 'ok'],
+				['Partly supported', 'review'],
+				['Insufficient evidence', 'review'],
+				['Partly contradicted', 'fix'],
+				['Contradicted', 'fix'],
+			]);
 		});
 	});
 });
