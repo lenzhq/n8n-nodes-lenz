@@ -105,13 +105,13 @@ Top-level `result` and `passed` summarize the whole review or check (`passed` is
 |---|---|---|
 | `Supported` | `ok` | Evidence supports the statement or citation |
 | `Partly supported` | `review` | Partially supported, missing nuance, or needs reviewer judgment |
-| `Insufficient evidence` | `review` | No public record settles the statement, or the cited source could not be found / does not contain the attributed claim (`not_in_source`, `page_not_found`, `doi_not_found`) |
+| `Insufficient evidence` | `review` | No public record settles the statement, or the cited source does not address the statement (`not_in_source` on citations) |
 | `Partly contradicted` | `fix` | Partially contradicted by the evidence (`metadata_mismatch` on citations); needs correction |
-| `Contradicted` | `fix` | Contradicted by the evidence (`quote_not_in_source` on citations); needs correction |
+| `Contradicted` | `fix` | Contradicted by the evidence (`quote_not_in_source`, `page_not_found`, and `doi_not_found` on citations); needs correction |
 | `Not checked` | `not_checked` | Could not be checked (when every finding is `not_checked`, job `result` is `"unchecked"` and top-level `passed` is `false`) |
 | `null` (failed) | `not_checked` | Failed before reaching a verdict (job `result` is `"incomplete"`, top-level `passed` is `false`) |
 
-`Insufficient evidence` means no public record in the evidence settles the statement, or the cited source does not contain or resolve what was attributed to it — it is a completed answer, not an error and not a verdict of `Contradicted`. On both **Review Draft** and **Check Statements**, an `Insufficient evidence` finding sets `triage: "review"` (`result: "needs_review"`, or `"issues_found"` alongside `fix` findings; top-level `passed: false`) so uncorroborated assertions do not slip past sign-off; inspect `finding.verdict === "Insufficient evidence"` when looping over `findings[]` to route uncorroborated statements separately from contradicted ones.
+`Insufficient evidence` means no public record in the evidence settles the statement, or the cited source does not address what was attributed to it — it is a completed answer, not an error and not a verdict of `Contradicted` (broken or missing citations — `page_not_found` and `doi_not_found` — map to `Contradicted`). On both **Review Draft** and **Check Statements**, an `Insufficient evidence` finding sets `triage: "review"` (`result: "needs_review"`, or `"issues_found"` alongside `fix` findings; top-level `passed: false`) so uncorroborated assertions do not slip past sign-off; inspect `finding.verdict === "Insufficient evidence"` when looping over `findings[]` to route uncorroborated statements separately from contradicted ones.
 
 ### `finding.fact`: Sources, full report link, and warranty coverage
 
