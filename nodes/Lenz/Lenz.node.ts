@@ -24,38 +24,13 @@ export const BASE_URL = 'https://lenz.io/api/v1';
 const USER_AGENT = 'n8n-nodes-lenz/1.0.0';
 
 // The Lenz API version every request asks for, in the `X-Lenz-API-Version`
-// header, on every node version. Lenz answers in the shape of the version a
-// request names, and also signs the webhooks of a job in it.
-//
-// Each node version keeps its own output keys: n8n stores a node's version in
-// the workflow and runs the newest package code for it, so a node added on an
-// older release gets exactly the keys it always had, rebuilt from this shape
-// (fillUsageOutputKeys, fillExtractOutputKeys, fillReviewOutputKeys and
-// errorBodyAsNodeReads). The node reads no other shape.
-export const API_VERSION = '2026-10-11';
+// header. Lenz answers in the canonical 2027-02-01 shape and signs webhooks
+// for jobs started by this node in the same version.
+export const API_VERSION = '2027-02-01';
 
-// Verify (Deep) is async server-side: submit returns a task_id, then we poll
-// the status endpoint until it reaches a terminal state. Backoff mirrors the
-// Lenz API's recommended 2s/4s/8s cadence, capped by the overall deadline.
-//
-// The default wait is 300s. It was 120s, which a real run proved too short
-// A verification finished in Lenz with a verdict, the credits
-// were taken, and the node had already given up and returned `timeout`. Lenz's
-// own measurements put a standard-depth run at about 90s median — standard
-// being this node's default depth — with the tail past 120s, and a split panel
-// adds an escalation round of up to 60s on top. 300s clears that with margin.
-//
-// This is a ceiling, not a duration: a verification that finishes in 60s
-// returns in 60s either way. Raising it changes only the slow tail, from
-// "charged, no result" to "result".
-//
-// It deliberately changes EXISTING workflows too, not only new nodes. n8n does
-// not save a parameter left at its default — verified: a Max Wait of 120 is
-// dropped from the saved node, a Max Wait of 300 is kept — so every node that
-// never touched Max Wait picks this up on upgrade. That was a decision, not a
-// side effect: versioning exists so behaviour does not change under people, but
-// the behaviour here was abandoning paid verifications, and a new node version
-// would have left every existing workflow still doing it.
+// Async jobs (reviews, continuations, and checks) return an ID immediately and
+// are polled until they reach a terminal state. Backoff mirrors the Lenz API's
+// recommended 2s/4s/8s cadence, capped by the overall deadline.
 const POLL_BACKOFF_MS = [2000, 4000, 8000];
 
 // The Max Wait contract, enforced where the value is consumed rather than only
@@ -106,30 +81,16 @@ async function waitForNextPoll(
  * milliseconds turns a stated 45-second reset into a 45ms one and hammers the
  * limiter for the whole window.
  *
- * Several spellings because the node reads a refusal under its own names
- * (errorBodyAsNodeReads): `retry_after` (most refusals), `reset_in_seconds`
- * (the /extract daily cap) and `retry_after_seconds` (the in-flight caps).
- * `retry_after` is read first. A value that is absent,
- * non-numeric or non-positive returns undefined so the caller falls back to its
- * own backoff — a stated wait of 0 is not a reason to hammer.
+ * Read from `body.retry_after` and never from a header — n8n's
+ * httpRequestWithAuthentication wraps every failure in a NodeApiError, keeping
+ * the parsed body (on `context.data`) while discarding response headers.
+ * Absent, non-numeric, or non-positive values return undefined so the caller
+ * falls back to its own backoff.
  */
 function statedWaitSeconds(body: IDataObject): number | undefined {
-	// Several spellings, one meaning: `retry_after` first, then
-	// `reset_in_seconds` of the /extract daily cap. Read from the BODY and never
-	// from a header — the API sends `Retry-After` on a 429, but by the time the
-	// error reaches this node the header is gone. n8n's
-	// httpRequestWithAuthentication wraps every failure in a NodeApiError, and
-	// that constructor keeps the parsed body (on `context.data`) and the status
-	// while discarding `response` entirely. Verified against n8n-workflow:
-	// walking the caught error finds no header anywhere on it. A header
-	// fallback here would be code that can never run.
-	// And `retry_after_seconds`, this node's name for the per-account in-flight
-	// cap on /review and /check (429 review_in_flight / check_in_flight).
-	for (const raw of [body.retry_after, body.reset_in_seconds, body.retry_after_seconds]) {
-		const seconds = Number(raw);
-		if (Number.isFinite(seconds) && seconds > 0) {
-			return Math.ceil(seconds);
-		}
+	const seconds = Number(body.retry_after);
+	if (Number.isFinite(seconds) && seconds > 0) {
+		return Math.ceil(seconds);
 	}
 	return undefined;
 }
@@ -153,11 +114,10 @@ function cappedPollWaitMs(ms: number | undefined): number | undefined {
 
 // Above this, telling someone to park a workflow in a Wait node is bad advice
 // rather than good advice with a long number in it. The /extract daily cap
-// resets at 00:00 UTC, so `reset_in_seconds` can be into the tens of
-// thousands; a Wait node set to that holds an execution open for most of a
-// day. Under it — a burst limit clearing in seconds or minutes — the Wait-node
-// loop is exactly right, which is why the threshold exists rather than a flat
-// rule either way.
+// resets at 00:00 UTC, so `retry_after` can be into the tens of thousands; a
+// Wait node set to that holds an execution open for most of a day. Under it —
+// a burst limit clearing in seconds or minutes — the Wait-node loop is exactly
+// right, which is why the threshold exists rather than a flat rule either way.
 const WAIT_NODE_VIABLE_SECONDS = 300;
 
 /**
@@ -169,18 +129,13 @@ const WAIT_NODE_VIABLE_SECONDS = 300;
  * them at a billing page — names the wrong cause and sells a fix for a problem
  * they do not have.
  *
- * ONE answer, used everywhere: by the message's headline, by its advice, and by
- * which fields the error output carries. It used to be decided separately in
- * each, which is how a Lenz 429 that lacked `code` got Lenz's own text as the
- * headline and "this limit is not Lenz's own" in the same message. So it keys
- * on a Lenz-shaped body — the typed code, or any field of the documented
- * `{ detail, code, limit, reset_in_seconds, upgrade_url }` — rather than on
- * `code` alone. A proxy that returns its own JSON `detail` will read as Lenz;
- * that is the unavoidable edge, and it errs toward the more useful message.
+ * Keys on a Lenz-shaped body — the typed code, or Lenz-specific rate-limit
+ * fields (`detail`, `upgrade_url`, `limit`, `docs_url`) — rather than on
+ * generic `retry_after`, which proxies and CDNs also emit.
  */
 function isLenzRateLimit(body: IDataObject): boolean {
-	if (body.code === 'rate_limited') return true;
-	return ['detail', 'reset_in_seconds', 'upgrade_url', 'limit'].some(
+	if (body.code === 'rate_limited' || body.code === 'extract_daily_limit') return true;
+	return ['detail', 'upgrade_url', 'limit', 'docs_url'].some(
 		(k) => body[k] !== undefined && body[k] !== null && body[k] !== '',
 	);
 }
@@ -189,11 +144,7 @@ function isLenzRateLimit(body: IDataObject): boolean {
  * Build the user-facing text for a rate-limit rejection, or undefined if this
  * error isn't one.
  *
- * HTTP 429, body `{ detail, code, limit, reset_in_seconds, upgrade_url }`. The
- * one users actually meet is the /extract daily cap: Extract Claims is free
- * and capped per account per day, so it is the refusal most workflows will hit
- * and the only one here that costs nothing to have triggered.
- *
+ * HTTP 429, body `{ detail, code, limit, retry_after, upgrade_url, docs_url }`.
  * Deliberately NOT worded like the 503. Both are "come back later", but a 503
  * clears in ~90s and a daily cap clears at midnight UTC, so the same advice
  * would be right in one case and absurd in the other.
@@ -202,21 +153,12 @@ function rateLimitMessageFor(error: unknown): { message: string; description: st
 	if (statusCodeOf(error) !== 429) return undefined;
 
 	const body = responseBodyOf(error);
-	// The in-flight cap is about how many reviews or citation checks run AT ONCE
-	// on the account (three), not about the plan: upgrade advice would name the
-	// wrong fix. The node already waits and resubmits on it, so reaching this
-	// message means the wait ran out with all three still running.
-	if (
-		body.code === 'review_in_flight' ||
-		body.code === 'citecheck_in_flight' ||
-		body.code === 'check_in_flight'
-	) {
-		const what =
-			body.code === 'review_in_flight'
-				? 'reviews'
-				: body.code === 'check_in_flight'
-					? 'checks'
-					: 'citation checks';
+	// The in-flight cap is about how many reviews or checks run AT ONCE on the
+	// account (three), not about the plan: upgrade advice would name the wrong
+	// fix. The node already waits and resubmits on it, so reaching this message
+	// means the wait ran out with all three still running.
+	if (body.code === 'review_in_flight' || body.code === 'check_in_flight') {
+		const what = body.code === 'review_in_flight' ? 'reviews' : 'checks';
 		const wait = statedWaitSeconds(body) ?? 60;
 		return {
 			message: `Lenz: this account already has ${IN_FLIGHT_CAP} ${what} running — retry when one finishes.`,
@@ -236,8 +178,8 @@ function rateLimitMessageFor(error: unknown): { message: string; description: st
 	const limit = isLenzLimit && typeof body.limit === 'number' ? body.limit : undefined;
 	const upgradeUrl = typeof body.upgrade_url === 'string' ? body.upgrade_url : PLANS_URL;
 
-	// Minutes and hours, not four- or five-digit seconds. `reset_in_seconds`
-	// for a daily cap is a number nobody can read at a glance.
+	// Minutes and hours, not four- or five-digit seconds. `retry_after` for a
+	// daily cap is a number nobody can read at a glance.
 	const readable =
 		wait === undefined
 			? undefined
@@ -301,9 +243,9 @@ function rateLimitMessageFor(error: unknown): { message: string; description: st
 	return { message, description };
 }
 
-// Reviews (and, separately, citation checks) one account may have running at
-// once; a fourth submit is refused 429 review_in_flight / citecheck_in_flight
-// with retry_after_seconds.
+// Reviews (and, separately, checks) one account may have running at once;
+// a fourth submit is refused 429 review_in_flight / check_in_flight with
+// retry_after.
 const IN_FLIGHT_CAP = 3;
 // How long a submit refused for the in-flight cap may wait for a slot before
 // the item fails. A review takes two to four minutes, so this covers one
@@ -315,10 +257,8 @@ const CONFLICT_RETRY_DELAY_MS = 3000;
 // Ten tries over ~30s: a conflict means the same request is mid-creation, and
 // giving up early is what invites a resubmit that would be charged twice.
 const CONFLICT_MAX_RETRIES = 10;
-// Max Wait for Review Draft and Check Citations. A contract from the first
-// release: n8n does not save a parameter left at its default, so this value is
-// what every saved review node reads. The property defaults and the execute
-// fallback both read it, so they cannot drift apart.
+// Max Wait for Review Draft, Continue, and Check Statements. The property
+// defaults and execute fallback both read it, so they cannot drift apart.
 const JOB_MAX_WAIT_DEFAULT_SECONDS = 600;
 // How many earlier accepted IDs a hard failure names (see earlierJobsNote).
 const EARLIER_JOBS_SHOWN = 100;
@@ -396,26 +336,6 @@ function parseExcludeSourcesList(raw: string): string[] {
 
 // GET /checks, GET /reviews, and GET /certificates are paginated; 100 is the largest page the API allows.
 const MAX_PAGE_SIZE = 100;
-
-// `passed` for a verdict label. 'No Public Record' and 'Not checked' are
-// neither a pass nor a failure: Lenz found no public record of the claim (or
-// did not check it), which does not make it false, so they read null (like
-// every other answer that is not a verdict).
-export function isPassingVerdict(verdict?: string): boolean | null {
-	if (verdict === undefined || verdict === 'No Public Record' || verdict === 'Not checked') {
-		return null;
-	}
-	if (
-		verdict === 'Accurate' ||
-		verdict === 'Mostly accurate' ||
-		verdict === 'True' ||
-		verdict === 'Mostly True' ||
-		verdict === 'Supported'
-	) {
-		return true;
-	}
-	return false;
-}
 
 // Where a caller tops up. Kept as a constant so the plans page can move
 // without hunting through message strings.
@@ -510,32 +430,34 @@ function quotaMessageFor(
 	error: unknown,
 ): { message: string; description: string } | undefined {
 	if (statusCodeOf(error) !== 402) return undefined;
-	const unit = 'check';
 
 	const body = responseBodyOf(error);
 	// Truthiness on the trimmed value, not typeof: `typeof '' === 'string'`, so
 	// an empty detail passed straight through and produced a headline of
 	// "Lenz: ".
 	const detail =
-		(typeof body.detail === 'string' ? body.detail.trim() : '') || `No remaining Lenz ${unit}s.`;
+		(typeof body.detail === 'string' ? body.detail.trim() : '') || 'No remaining Lenz checks.';
 	const upgradeUrl = typeof body.upgrade_url === 'string' ? body.upgrade_url : PLANS_URL;
 
-	// `cost` and `credits_remaining` are in checks (the wire keys keep the old
-	// `credits` name); `remaining` is in the capability's own unit. Quoting both
-	// is what separates "you have 4 checks and this costs 10" from "you have
-	// nothing" — the first is one top-up away, the second is a plan decision.
+	// On HTTP 402 credit walls, `cost`, `credits_remaining`, and `remaining`
+	// are all denominated in checks (`1 action = 1 check`). Quoting both
+	// separates "you have 4 checks and this costs 10" from "you have nothing".
 	const cost = typeof body.cost === 'number' ? body.cost : undefined;
 	const creditsRemaining =
-		typeof body.credits_remaining === 'number' ? body.credits_remaining : undefined;
+		typeof body.credits_remaining === 'number'
+			? body.credits_remaining
+			: typeof body.remaining === 'number'
+				? body.remaining
+				: undefined;
 
 	let description = '';
 	if (cost !== undefined && creditsRemaining !== undefined) {
-		description = `This call costs ${cost} ${unit}${cost === 1 ? '' : 's'} and you have ${creditsRemaining} left. `;
+		description = `This call costs ${cost} check${cost === 1 ? '' : 's'} and you have ${creditsRemaining} left. `;
 	}
-	description += `Retrying will not help — this clears when you top up or your monthly ${unit}s reset. See ${upgradeUrl}`;
+	description += `Retrying will not help — this clears when you top up or your monthly checks reset. See ${upgradeUrl}`;
 	const resetsAt = typeof body.resets_at === 'string' ? body.resets_at : '';
 	if (resetsAt) {
-		description += ` (${unit}s reset ${resetsAt}).`;
+		description += ` (checks reset ${resetsAt}).`;
 	}
 
 	return { message: `Lenz: ${detail}`, description };
@@ -569,8 +491,7 @@ function capacityMessageFor(error: unknown): { message: string; description: str
 		return undefined;
 	}
 
-	const retryAfter = Number(body.retry_after);
-	const wait = Number.isFinite(retryAfter) && retryAfter > 0 ? Math.ceil(retryAfter) : 90;
+	const wait = statedWaitSeconds(body) ?? 90;
 	const what =
 		code === 'capacity'
 			? 'Lenz is at capacity right now'
@@ -590,15 +511,8 @@ function capacityMessageFor(error: unknown): { message: string; description: str
 }
 
 /**
- * Our wording for the two 409s an operation can end on (used on the thrown
- * error and on the continueOnFail error item alike):
- *
- *  - `use_review_cancel`: Cancel Verification on a task that is one of a
- *    review's deep checks. Points at Cancel Review, the only way to stop it.
- *  - `idempotency_conflict`, below. Any other 409 returns undefined.
- *
- * A 409 idempotency_conflict the node gave up retrying: the same request is
- * still being created, and the node could not learn its ID.
+ * Our wording for a 409 idempotency_conflict the node gave up retrying: the
+ * same request is still being created, and the node could not learn its ID.
  *
  * Never advise a re-run: re-running an execution in n8n gives it a new
  * execution ID, the Idempotency-Key is built from it, and Lenz would start and
@@ -608,23 +522,10 @@ function capacityMessageFor(error: unknown): { message: string; description: str
 function conflictMessageFor(error: unknown): { message: string; description: string } | undefined {
 	if (statusCodeOf(error) !== 409) return undefined;
 	const body = responseBodyOf(error);
-	// Cancel Verification on a task that is one of a review's deep checks: the
-	// API cancels reviews as a whole, so name the operation that can.
-	if (body.code === 'use_review_cancel') {
-		const reviewId = typeof body.review_id === 'string' && body.review_id ? body.review_id : undefined;
-		return {
-			message: 'Lenz: this verification belongs to a review, so it can only be stopped with the review.',
-			description:
-				'HTTP 409 (use_review_cancel). Nothing was cancelled. Use Cancel (Review resource) with ' +
-				(reviewId ? `review_id ${reviewId}` : "the review's ID") +
-				" instead: it stops every check the review is running, and you pay " +
-				'only for what it delivered.',
-		};
-	}
 	if (body.code !== 'idempotency_conflict') return undefined;
-	// Only Review Draft and Check Citations retry a conflict first (submitJob
-	// marks the error); any other operation gets it on its first try, and may
-	// have created no job at all.
+	// Only Review Draft, Continue, and Check Statements retry a conflict first
+	// (submitJob marks the error); any other operation gets it on its first
+	// try, and may have created no job at all.
 	const retried = (error as { lenzConflictRetried?: boolean })?.lenzConflictRetried === true;
 	return {
 		message: 'Lenz: this request is still being processed from an earlier attempt.',
@@ -959,20 +860,12 @@ function parseSuppliedSources(rawSources: unknown): IDataObject[] {
 	return parsed;
 }
 
-// The API's word for "nothing here can be checked". This node's own outputs
-// say `not_a_claim` (Verify, Extract) and `no_claim` (Assess, reviews) for it.
-const NO_CHECKABLE_CODE = 'no_checkable_claim';
-
 function asObject(value: unknown): IDataObject {
 	return value && typeof value === 'object' && !Array.isArray(value) ? (value as IDataObject) : {};
 }
 
 function asText(value: unknown): string {
 	return typeof value === 'string' ? value : '';
-}
-
-function isNoCheckable(value: unknown): boolean {
-	return value === NO_CHECKABLE_CODE;
 }
 
 // The wait a `processing` response asks for before the next poll, in ms, or
@@ -988,15 +881,9 @@ function isNoCheckable(value: unknown): boolean {
 // rather than under-polls, which is the failure mode that cannot lose a
 // verdict.
 //
-// The same ceiling now bounds a poll 429. It used to have none, on the
-// reasoning that "a limiter stating 90s means 90s" — which held only while
-// 429 waits were assumed to be seconds. They are not: the /extract daily cap
-// states `reset_in_seconds` up to a full day. Unbounded, one 429 on the first
-// poll of an already-charged Verify slept the entire remaining Max Wait in a
-// single sleep, polled once at the deadline, and reported `timeout` for a
-// verification that had finished minutes in. Respecting a limiter is not worth
-// losing the thing the caller paid for; over-polling a limiter that answers
-// 429 costs nothing, because a 429 is retried rather than thrown.
+// The same ceiling now bounds a poll 429: the /extract daily cap states
+// `retry_after` up to a full day, so capping a poll 429 at 60s avoids sleeping
+// past Max Wait on an already-paid job.
 const MAX_STATED_POLL_WAIT_SECONDS = 60;
 
 function statedPollAfterMs(progress: unknown): number | undefined {
@@ -1009,16 +896,14 @@ function statedPollAfterMs(progress: unknown): number | undefined {
 }
 
 export type FindingVerifier = 'fact' | 'citation' | 'math' | 'visual' | 'logic' | 'reference';
-export type UncheckedVerifier = FindingVerifier;
 export type FindingTriage = 'fix' | 'review' | 'ok' | 'not_checked';
-export type JobResult = 'clean' | 'needs_review' | 'issues_found' | 'incomplete' | 'unchecked';
-
-export interface TriageCounts {
-	fix: number;
-	review: number;
-	ok: number;
-	not_checked: number;
-}
+export type FindingVerdict =
+	| 'Supported'
+	| 'Partly supported'
+	| 'Partly contradicted'
+	| 'Contradicted'
+	| 'Insufficient evidence'
+	| 'Not checked';
 
 export interface Finding extends IDataObject {
 	/**
@@ -1027,17 +912,12 @@ export interface Finding extends IDataObject {
 	 */
 	item_id?: string | null;
 	index: number;
-	/**
-	 * @deprecated Use `item_id` with Continue on the Review resource instead.
-	 * Optional 0-based index within the parent review for this verifier.
-	 */
-	review_index?: number | null;
 	verifier: FindingVerifier;
 	status: 'completed' | 'failed';
 	triage?: FindingTriage;
 	statement?: string | null;
 	positions?: IDataObject[] | null;
-	verdict?: string | null;
+	verdict?: FindingVerdict | null;
 	confidence?: string | null;
 	rationale?: string | null;
 	suggestion?: IDataObject | null;
@@ -1048,9 +928,7 @@ export interface Finding extends IDataObject {
 
 export interface UncheckedItem extends IDataObject {
 	item_id?: string | null;
-	verifier: UncheckedVerifier;
-	/** @deprecated Use `item_id` with Continue on the Review resource instead. */
-	index?: number | null;
+	verifier: FindingVerifier;
 	statement?: string | null;
 	citation?: string | null;
 	positions?: IDataObject[] | null;
@@ -1062,6 +940,9 @@ const VALID_TRIAGE_VALUES: ReadonlySet<FindingTriage> = new Set<FindingTriage>([
 	'ok',
 	'not_checked',
 ]);
+
+const VALID_CHECK_VERIFIERS = ['fact', 'citation'] as const;
+const VALID_CHECK_VERIFIER_SET: ReadonlySet<string> = new Set<string>(VALID_CHECK_VERIFIERS);
 
 const VALID_REVIEW_VERIFIERS: readonly FindingVerifier[] = [
 	'fact',
@@ -1075,102 +956,27 @@ const VALID_REVIEW_VERIFIER_SET: ReadonlySet<FindingVerifier> = new Set<FindingV
 	VALID_REVIEW_VERIFIERS,
 );
 
-// A review or check as the node hands it on: the API's own canonical body
-// (`result`, `progress`, `stats`, `warnings`, `findings`, and `unchecked`),
-// plus `passed` for an IF node — true ONLY for a completed `clean` result,
-// null until terminal, like Verify's. Reads only canonical fields (`result`,
-// `triage`); never reads deprecated `outcome` or `is_issue`.
+// A review or check as the node hands it on: the API's own canonical 2027-02-01
+// body (`result`, `progress`, `stats`, `warnings`, `findings`, and `unchecked`),
+// plus authoritative `passed` for an IF node — true ONLY when `status` is
+// `completed` AND `result === 'clean'`, false on any other completed state
+// (fail-closed if `result` is absent), and null while non-terminal.
 function withPassed(job: IDataObject): IDataObject {
-	const filled = fillReviewOutputKeys(job);
-	let passed: boolean | null = null;
-	if (filled.status === 'completed') {
-		if (typeof filled.result === 'string' && filled.result) {
-			passed = filled.result === 'clean';
-		} else if (Array.isArray(filled.findings)) {
-			passed = filled.findings.every((f) => {
-				if (!f || typeof f !== 'object') return false;
-				const row = f as IDataObject;
-				return row.triage === 'ok';
-			});
-		}
-	}
-	return { passed, ...filled };
-}
-
-// This node's word, on reviews and checks, for the API's
-// `no_checkable_claim`: `no_claim`.
-const nodeNoClaimWord = (code: unknown): unknown => (isNoCheckable(code) ? 'no_claim' : code);
-
-/**
- * A review or check as the API sends it, given the compat keys this node
- * outputs beside the API's own, computed strictly from canonical fields
- * (`failure.code`, `warnings`, `unchecked`):
- *
- *  - every `failure` block gets `failure_reason` (from `code`);
- *  - `claim_limit_reached` and `citation_limit_reached` computed from
- *    canonical `warnings` (`code === 'limit_exceeded'` + `verifier`) and
- *    `unchecked` (`verifier === 'fact' | 'citation'`).
- *
- * Never reads deprecated `summary`, `claims`, `more_claims`, `outcome`,
- * `citation_issues`, or `is_issue`.
- */
-export function fillReviewOutputKeys(body: IDataObject): IDataObject {
-	const fillFailures = (node: unknown): void => {
-		if (Array.isArray(node)) {
-			node.forEach(fillFailures);
-			return;
-		}
-		if (!node || typeof node !== 'object') return;
-		const obj = node as IDataObject;
-		const failure = obj.failure;
-		if (failure && typeof failure === 'object' && !Array.isArray(failure)) {
-			const block = failure as IDataObject;
-			if (typeof block.code === 'string') {
-				block.failure_reason = nodeNoClaimWord(block.code) as string;
-			}
-		}
-		Object.values(obj).forEach(fillFailures);
-	};
-	fillFailures(body);
-
-	const warnings = Array.isArray(body.warnings) ? (body.warnings as IDataObject[]) : [];
-	const unchecked = Array.isArray(body.unchecked) ? (body.unchecked as IDataObject[]) : [];
-	if ('review_id' in body && !('check_id' in body)) {
-		body.claim_limit_reached =
-			warnings.some(
-				(w) =>
-					w &&
-					typeof w === 'object' &&
-					w.code === 'limit_exceeded' &&
-					(w.verifier === 'fact' || w.verifier === null || w.verifier === undefined),
-			) || unchecked.some((u) => u && typeof u === 'object' && u.verifier === 'fact');
-		body.citation_limit_reached =
-			warnings.some(
-				(w) =>
-					w &&
-					typeof w === 'object' &&
-					w.code === 'limit_exceeded' &&
-					w.verifier === 'citation',
-			) || unchecked.some((u) => u && typeof u === 'object' && u.verifier === 'citation');
-	}
-	return body;
+	const passed: boolean | null = job.status === 'completed' ? job.result === 'clean' : null;
+	return { ...job, passed };
 }
 
 /**
- * Move every numeric `start`/`end` in `claims[].positions` along by `by`
- * code points. Lenz's offsets index the text exactly as it received it (it
- * strips the text itself and adds its own leading offset back, and maps any
- * normalised match back to raw code points), but this node trims the field
- * before sending it, so without this a claim in a field that starts with
- * blank lines would point that many characters too early in the field the
- * user wrote. The raw `claims[].positions` are shifted in place, so they and
- * `locations` (built from them) both index the field. Null offsets (a URL or
- * a file) stay null.
+ * Move every numeric `start`/`end` in `statements[].positions` along by `by`
+ * code points. Lenz's offsets index the text as it received it, while this
+ * node trims the field before sending it; shifting preserves offsets against
+ * the raw field the user wrote. Null offsets (a URL or a file) stay null.
  */
-function shiftPositions(claims: unknown, by: number): void {
-	if (!by || !Array.isArray(claims)) return;
-	for (const claim of claims) {
-		const positions = claim && typeof claim === 'object' ? (claim as IDataObject).positions : undefined;
+function shiftPositions(statements: unknown, by: number): void {
+	if (!by || !Array.isArray(statements)) return;
+	for (const entry of statements) {
+		const positions =
+			entry && typeof entry === 'object' ? (entry as IDataObject).positions : undefined;
 		if (!Array.isArray(positions)) continue;
 		for (const position of positions) {
 			if (!position || typeof position !== 'object') continue;
@@ -1182,111 +988,10 @@ function shiftPositions(claims: unknown, by: number): void {
 }
 
 /**
- * An /extract answer (`statements: [{ statement, positions }]` or legacy
- * `claims: [{ claim, positions }]`), given the keys this node has always
- * output: `statement` (when `statements` is present), `claim` (the first
- * statement/claim, or ''), `identified_claims` (every item when there are
- * several, else []), `candidate_claims` (always []) and `locations` (every
- * item with its positions when every item has them, else null), and `status`
- * in this node's word: `not_a_claim` where the API says `no_checkable_claim`.
- *
- * `located` says the request asked for positions (Locate Claims). With it, an
- * empty list (other than a Focus's `no_match`) gives `locations: []`:
- * no item was left, either because none was found in the text or because
- * the text had none to check. Lenz answers both the same way, and this node
- * returned [] for that answer before 0.9.0. Null still means "not located".
- */
-export function fillExtractOutputKeys(body: IDataObject, located = false): void {
-	if (!Array.isArray(body.statements)) return;
-	const rawList = body.statements as unknown[];
-	const items = rawList
-		.filter((entry) => entry && typeof entry === 'object')
-		.map((entry) => asObject(entry));
-	const texts = items.map((s) => asText(s.statement));
-	if (body.status === 'no_checkable_claim') body.status = 'not_a_claim';
-	body.statement = texts[0] ?? '';
-	body.claims = items.map((s, i) => ({
-		claim: texts[i],
-		...(s.positions !== undefined ? { positions: s.positions } : {}),
-	}));
-	body.claim = texts[0] ?? '';
-	body.identified_claims = texts.length > 1 ? texts : [];
-	body.candidate_claims = [];
-	if (located && !items.length && body.status !== 'no_match') {
-		body.locations = [];
-	} else {
-		body.locations =
-			items.length && items.every((c) => Array.isArray(c.positions))
-				? items.map((c, i) => ({ statement: texts[i], claim: texts[i], positions: c.positions }))
-				: null;
-	}
-}
-
-// The per-capability blocks this node outputs for /me/usage, in that order:
-// each capability's share of the check pool at that capability's price.
-// `used` is derived as total - remaining, as Lenz derives it. Node versions
-// 1 to 1.4 keep the `ask` block they always output (Ask is retired, so it is
-// priced like any other single check); version 2 drops it.
-const USAGE_BLOCKS = ['verify', 'assess'] as const;
-const DEFAULT_COSTS: Record<(typeof USAGE_BLOCKS)[number], number> = { verify: 1, assess: 1 };
-
-/**
- * A /me/usage answer (the credit pool, `credits`, and the prices, `costs`),
- * given the keys this node outputs: `quota_resets_at` (= `credits.resets_at`),
- * `credits.bonus` (= `credits.extra`) and the `verify` and `assess` blocks.
- * Returned as a new object in this node's key order.
- */
-function fillUsageOutputKeys(body: IDataObject): IDataObject {
-	const blocks: readonly string[] = USAGE_BLOCKS;
-	const pool = body.credits;
-	if (!pool || typeof pool !== 'object' || Array.isArray(pool)) return body;
-	const credits = pool as IDataObject;
-	const whole = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
-	const costs = asObject(body.costs);
-	const block = (capability: string): IDataObject => {
-		const priced = whole(costs[capability]);
-		const cost = priced > 0 ? priced : (DEFAULT_COSTS[capability as (typeof USAGE_BLOCKS)[number]] ?? 1);
-		const total = Math.floor(whole(credits.total) / cost);
-		const remaining = Math.floor(whole(credits.remaining) / cost);
-		const extra = Math.floor(whole(credits.extra) / cost);
-		return {
-			quota_used: Math.max(0, total - remaining),
-			quota_total: total,
-			quota_remaining: remaining,
-			bonus: extra,
-			credits: extra,
-			remaining,
-		};
-	};
-	const out: IDataObject = {};
-	for (const [key, value] of Object.entries(body)) {
-		if (key === 'credits') {
-			out.quota_resets_at = credits.resets_at ?? null;
-			const outCredits: IDataObject = {};
-			for (const [k, v] of Object.entries(credits)) {
-				if (k === 'resets_at') outCredits.bonus = credits.extra ?? 0;
-				outCredits[k] = v;
-			}
-			if (!('bonus' in outCredits)) outCredits.bonus = credits.extra ?? 0;
-			out.credits = outCredits;
-		} else if (key === 'extract') {
-			for (const capability of blocks) out[capability] = block(capability);
-			out[key] = value;
-		} else {
-			out[key] = value;
-		}
-	}
-	for (const capability of blocks) {
-		if (!(capability in out)) out[capability] = block(capability);
-	}
-	return out;
-}
-
-/**
  * When `httpRequestWithAuthentication` throws on `encoding: 'arraybuffer'`,
  * the raw response data is a binary buffer or ArrayBuffer rather than parsed JSON.
  * NodeApiError constructs with a generic message and "Request failed with status code XXX" description.
- * This helper parses the binary body and hydrates context.data and description across all node versions.
+ * This helper parses the binary body and hydrates context.data and description.
  */
 function hydrateBinaryError(error: unknown): void {
 	if (!error || typeof error !== 'object') return;
@@ -1315,215 +1020,6 @@ function hydrateBinaryError(error: unknown): void {
 	}
 }
 
-/**
- * A refusal, rewritten IN PLACE as this node has always read it
- * (errorBodyAsNodeReads), so everything that reads the error afterwards (the
- * messages, the error output's fields, the retry logic) sees the fields and
- * words it was built on, on every node version. n8n has already built the
- * error's `description` from the body; where it did, it is rebuilt the same
- * way from the rewritten body.
- */
-function readErrorAsNodeReads(node: INode, error: unknown, method: string, path: string): void {
-	const status = statusCodeOf(error);
-	const body = responseBodyOf(error);
-	if (status === undefined || status < 400 || !Object.keys(body).length) return;
-	// A binary or text error body (a file export) is replaced by the parsed
-	// one, so the rewrite below lands where n8n and the handlers read it.
-	const eContext = (error as { context?: IDataObject })?.context;
-	if (eContext && (Buffer.isBuffer(eContext.data) || typeof eContext.data === 'string' || eContext.data instanceof ArrayBuffer || ArrayBuffer.isView(eContext.data))) {
-		eContext.data = body;
-	} else {
-		const eAny = error as Record<string, unknown>;
-		if (eAny && (Buffer.isBuffer(eAny.body) || typeof eAny.body === 'string' || eAny.body instanceof ArrayBuffer || ArrayBuffer.isView(eAny.body))) {
-			eAny.body = body;
-		}
-	}
-	const read = errorBodyAsNodeReads(status, body, method, path.split('?')[0]);
-	const before = bodyDescription(node, body, status);
-	for (const key of Object.keys(body)) delete body[key];
-	Object.assign(body, read);
-	const e = error as { description?: string | null };
-	if (before !== undefined && e && typeof e === 'object' && e.description === before) {
-		e.description = bodyDescription(node, read, status) ?? null;
-	} else if (e && typeof e === 'object' && typeof e.description === 'string' && /^Request failed with status code \d+$/i.test(e.description)) {
-		if (typeof read.error === 'string' && read.error) {
-			e.description = read.error;
-		}
-	}
-}
-
-/** The description n8n derives from an error body, if it finds one. */
-function bodyDescription(node: INode, body: IDataObject, status: number): string | undefined {
-	const derived = new NodeApiError(node, { ...body } as JsonObject, { httpCode: String(status) })
-		.description;
-	return typeof derived === 'string' && derived ? derived : undefined;
-}
-
-// Codes the API sends that this node's error output has never carried
-// (outside review/check/certificate endpoints, which always carry one).
-const CODELESS = new Set([
-	'not_authenticated',
-	'not_found',
-	'idempotency_body_mismatch',
-	'idempotency_conflict',
-	'malformed_body',
-	'method_not_allowed',
-	'validation_error',
-	'blank_input',
-	'unsupported_language',
-	'too_many_items',
-	'internal_error',
-	'invalid_request',
-]);
-
-// Codes this node's error output repeats as `error`.
-const ERROR_ECHO_CODES = new Set([
-	'framing_failed',
-	'extraction_failed',
-	'private_claim',
-	'invalid_selection',
-	'no_selection_pending',
-]);
-
-const isReviewFamily = (path: string): boolean =>
-	path === '/review' ||
-	path === '/review/file' ||
-	path === '/reviews' ||
-	path.startsWith('/reviews/') ||
-	path === '/check' ||
-	path === '/checks' ||
-	path.startsWith('/checks/') ||
-	path === '/certificates' ||
-	path.startsWith('/certificates/');
-
-/** `from` renamed to `to`. */
-function renameKey(o: IDataObject, from: string, to: string): void {
-	if (from in o) {
-		o[to] = o[from];
-		delete o[from];
-	}
-}
-
-/** This node's names for a wait and a docs link. */
-function nodeWaitAndLink(o: IDataObject, status: number): void {
-	const code = o.code;
-	if (status === 429 && code === 'extract_daily_limit') renameKey(o, 'retry_after', 'reset_in_seconds');
-	if (
-		status === 429 &&
-		(code === 'review_in_flight' || code === 'citecheck_in_flight' || code === 'check_in_flight')
-	) {
-		renameKey(o, 'retry_after', 'retry_after_seconds');
-	}
-	if (status === 402 || status === 429 || status === 503) renameKey(o, 'docs_url', 'doc_url');
-}
-
-/** A field validation item in this node's order: `type`, `loc`, `msg`, then the rest. */
-function validationItem(item: unknown): unknown {
-	if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
-	const from = item as IDataObject;
-	const out: IDataObject = {};
-	for (const key of ['type', 'loc', 'msg']) if (key in from) out[key] = from[key];
-	for (const [key, value] of Object.entries(from)) if (!(key in out)) out[key] = value;
-	return out;
-}
-
-/**
- * An error body (`{ detail, code, errors? }` on every refusal), read as this
- * node was built to read it, so every field and message it shows keeps the
- * value it always had.
- */
-export function errorBodyAsNodeReads(
-	status: number,
-	body: IDataObject,
-	method: string,
-	path: string,
-): IDataObject {
-	const out: IDataObject = { ...body };
-	let code = typeof out.code === 'string' ? out.code : '';
-	if (status === 502 && code === 'internal' && method === 'POST') {
-		const older = path === '/extract' || path === '/extract/file' ? 'extraction_failed' : '';
-		if (older) {
-			code = older;
-			out.code = older;
-		}
-	}
-	const errors = Array.isArray(out.errors) ? (out.errors as unknown[]) : null;
-	if (isReviewFamily(path)) {
-		if (code === 'not_authenticated') delete out.code;
-		if (status === 422) {
-			const detail = out.detail;
-			if (method === 'POST' && (path === '/review' || path === '/review/file') && typeof detail === 'string') {
-				if (code === 'blank_input' || code === 'unsupported_language') {
-					out.code = 'validation_error';
-					if (code === 'unsupported_language' && !detail.startsWith('language: ')) {
-						out.detail = `language: ${detail}`;
-					}
-				}
-			}
-			if (errors) {
-				const first = errors.find((e) => e && typeof e === 'object') as IDataObject | undefined;
-				const loc = first?.loc;
-				if (Array.isArray(loc) && loc[1] === 'payload' && typeof first?.msg === 'string') {
-					out.detail = `${loc.slice(1).join('.')}: ${first.msg}`;
-				}
-				out.errors = errors.map((item) => {
-					if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
-					const from = item as IDataObject;
-					const o: IDataObject = {};
-					if ('loc' in from) o.loc = from.loc;
-					if ('msg' in from) {
-						o.msg = from.msg === detail && out.detail !== detail ? out.detail : from.msg;
-					}
-					return o;
-				}) as IDataObject[];
-			} else if (code === 'idempotency_body_mismatch') {
-				out.errors = [{ loc: ['header'], msg: out.detail }] as IDataObject[];
-			}
-		}
-		if (
-			status === 402 &&
-			method === 'POST' &&
-			path === '/check' &&
-			typeof out.remaining === 'number' &&
-			typeof out.credits_remaining !== 'number'
-		) {
-			out.credits_remaining = out.remaining;
-		}
-		nodeWaitAndLink(out, status);
-		return out;
-	}
-	const schemaItems =
-		status === 422 &&
-		code === 'validation_error' &&
-		errors !== null &&
-		errors.length > 0 &&
-		errors.every(
-			(e) =>
-				e && typeof e === 'object' && typeof (e as IDataObject).type === 'string' && (e as IDataObject).type !== code,
-		);
-	if (schemaItems && errors) {
-		const items: IDataObject = { detail: errors.map(validationItem) as IDataObject[] };
-		for (const [key, value] of Object.entries(out)) {
-			if (key === 'detail' || key === 'code' || key === 'errors') continue;
-			items[key === 'docs_url' ? 'doc_url' : key] = value;
-		}
-		return items;
-	}
-	if (CODELESS.has(code)) delete out.code;
-	delete out.errors;
-	nodeWaitAndLink(out, status);
-	// These refusals repeated their code as `error`, right after it.
-	if (ERROR_ECHO_CODES.has(code)) {
-		const echoed: IDataObject = {};
-		for (const [key, value] of Object.entries(out)) {
-			echoed[key] = value;
-			if (key === 'code') echoed.error = value;
-		}
-		return echoed;
-	}
-	return out;
-}
-
 const MAX_CHECKS_ERROR = 'Max Checks must be a whole number of 1 or more';
 
 function parseMaxChecks(raw: unknown, fail: (message: string) => never): number | undefined {
@@ -1548,8 +1044,7 @@ function parseMaxChecks(raw: unknown, fail: (message: string) => never): number 
 
 // The canonical review budget: optional top-level `max_checks` (omitted when
 // blank so Lenz checks all extracted statements and citations) and
-// `suggest_edits` when set. Never sends deprecated `escalate` or
-// `max_citations`.
+// `suggest_edits` when set.
 function reviewBudget(options: IDataObject, fail: (message: string) => never): IDataObject {
 	const budget: IDataObject = {};
 	const maxChecks = parseMaxChecks(options.maxChecks, fail);
@@ -1615,7 +1110,7 @@ export class Lenz implements INodeType {
 		name: 'lenz',
 		icon: { light: 'file:lenz.svg', dark: 'file:lenz.dark.svg' },
 		group: ['transform'],
-		version: 3,
+		version: 4,
 		subtitle: '={{$parameter["operation"]}}',
 		description: 'Check facts, figures, and citations in your workflows with sourced verdicts',
 		defaults: {
@@ -1914,15 +1409,6 @@ export class Lenz implements INodeType {
 								description: 'Publication date of the cited source (YYYY-MM-DD, Citation verifier only)',
 							},
 							{
-								displayName: 'Review Index',
-								name: 'review_index',
-								type: 'string',
-								default: '',
-								placeholder: '0',
-								description:
-									'Deprecated: use Continue on the Review resource instead. Kept for saved workflows: 0-based index of the item within the parent review (with Review ID).',
-							},
-							{
 								displayName: 'Source Text',
 								name: 'source_text',
 								type: 'string',
@@ -2007,20 +1493,17 @@ export class Lenz implements INodeType {
 							'With Wait for Completion on: the longest to keep polling before returning Status "timeout" with the ID. A ceiling, not a delay. Giving up never cancels the job; fetch it later with Get on the Check resource.',
 					},
 					{
-						displayName: 'Review ID',
-						name: 'reviewId',
-						type: 'string',
-						default: '',
-						description:
-							'Deprecated: use Continue on the Review resource instead. Kept for saved workflows: review_id of the parent review to inherit settings from and record findings on.',
-					},
-					{
-						displayName: 'Suggest Rewrite',
-						name: 'suggestRewrite',
+						displayName: 'Suggest Edits',
+						name: 'suggestEdits',
 						type: 'boolean',
 						default: false,
+						displayOptions: {
+							show: {
+								'/verifier': ['fact'],
+							},
+						},
 						description:
-							"Whether to add a Suggested Rewrite to each row: the statement with its wrong part corrected, when the check found it inaccurate with high confidence (null otherwise). No extra checks. It comes from the check's reasoning and is not itself verified: review it before using it.",
+							"Whether to add a suggested rewrite to each finding when the check finds the statement partly contradicted or contradicted (null otherwise). No extra checks. It comes from the check's reasoning and is not itself verified: review it before using it.",
 					},
 					{
 						displayName: 'Visibility',
@@ -2186,12 +1669,12 @@ export class Lenz implements INodeType {
 							'Optional response language. Defaults to English. Auto answers in the language of the submitted text (or of the page when the input is a URL, with English for a text too short to tell).',
 					},
 					{
-						displayName: 'Locate Claims',
+						displayName: 'Locate Statements',
 						name: 'locate',
 						type: 'boolean',
 						default: false,
 						description:
-							'Whether to return only the statements traced back to the text, with where each is made in Locations: up to 10 positions per statement, each with Start and End (in Unicode code points of the Text field, so in a Code node use Array.from(text).slice(start, end), not text.slice) and the passage. A statement found nowhere in the text, or with a different figure, is left out; Locations is an empty list when no statement is left, and null on a Focus no_match. Adds a few seconds, at most 20. If Lenz cannot locate the statements, Locations is null and the list is returned unfiltered. For a URL or a file, Start and End are null and the passage is given. No extra checks.',
+							'Whether to return only the statements traced back to the text, with where each is made in positions: up to 10 positions per statement, each with start and end (in Unicode code points of the Text field, so in a Code node use Array.from(text).slice(start, end), not text.slice) and the passage. A statement found nowhere in the text, or with a different figure, is left out. Adds a few seconds, at most 20. If Lenz cannot locate the statements, positions is null and the list is returned unfiltered. For a URL or a file, start and end are null and the passage is given. No extra checks.',
 					},
 					{
 						displayName: 'Start Page (PDF)',
@@ -2555,7 +2038,7 @@ export class Lenz implements INodeType {
 						name: 'createdAfter',
 						type: 'string',
 						default: '',
-						placeholder: '2026-10-01T00:00:00Z',
+						placeholder: '2027-02-01T00:00:00Z',
 						description: 'Only return reviews created at or after this ISO-8601 timestamp',
 					},
 					{
@@ -2590,15 +2073,8 @@ export class Lenz implements INodeType {
 						name: 'createdAfter',
 						type: 'string',
 						default: '',
-						placeholder: '2026-10-01T00:00:00Z',
+						placeholder: '2027-02-01T00:00:00Z',
 						description: 'Only return checks created at or after this ISO-8601 timestamp',
-					},
-					{
-						displayName: 'Review ID',
-						name: 'reviewId',
-						type: 'string',
-						default: '',
-						description: 'Filter to checks linked to this parent review ID',
 					},
 					{
 						displayName: 'Status',
@@ -2623,8 +2099,6 @@ export class Lenz implements INodeType {
 							{ name: 'All', value: '' },
 							{ name: 'Citation', value: 'citation' },
 							{ name: 'Fact', value: 'fact' },
-							{ name: 'Logic', value: 'logic' },
-							{ name: 'Math', value: 'math' },
 						],
 						default: '',
 						description: 'Filter checks by verifier kind',
@@ -2653,7 +2127,7 @@ export class Lenz implements INodeType {
 						name: 'createdAfter',
 						type: 'string',
 						default: '',
-						placeholder: '2026-10-01T00:00:00Z',
+						placeholder: '2027-02-01T00:00:00Z',
 						description: 'Only return certificates issued at or after this ISO-8601 timestamp',
 					},
 					{
@@ -2760,11 +2234,11 @@ export class Lenz implements INodeType {
 
 	async execute(this: IExecuteFunctions): Promise<INodeExecutionData[][]> {
 		const node = this.getNode();
-		const nodeTypeVersion = node.typeVersion ?? 3;
-		if (nodeTypeVersion < 3) {
+		const nodeTypeVersion = node.typeVersion ?? 4;
+		if (nodeTypeVersion < 4) {
 			throw new NodeOperationError(
 				node,
-				`This Lenz node was saved on version ${nodeTypeVersion}, which is no longer supported in node version 3. Delete and re-add the Lenz node so your options are stored under the Options collections.`,
+				`This Lenz node was saved on version ${nodeTypeVersion}, which is no longer supported in node version 4 (API protocol ${API_VERSION}). Delete and re-add the Lenz node to migrate to version 4 and the updated Check options (use Review → Continue for remaining review items, and Suggest Edits under Check Options).`,
 			);
 		}
 		const items = this.getInputData();
@@ -3064,7 +2538,6 @@ export class Lenz implements INodeType {
 				return await send();
 			} catch (error) {
 				hydrateBinaryError(error);
-				readErrorAsNodeReads(node, error, method, path);
 				// A NodeApiError (what n8n throws here) comes back as itself. A raw
 				// transport error (an older n8n build) is wrapped, and its body
 				// travels on the wrapper's `context.data`, where responseBodyOf
@@ -3081,12 +2554,9 @@ export class Lenz implements INodeType {
 
 		// Max Wait, validated BEFORE anything is submitted: a non-numeric value
 		// found after a paid submit leaves a charged job with nowhere to go,
-		// and a NaN deadline would poll in a hot loop (see Verify).
+		// and a NaN deadline would poll in a hot loop.
 		const readWaitSeconds = (itemIndex: number, raw: unknown): number => {
 			const requested = Number(raw);
-			// For Verify, '' and null read as 0 and land on the 10s floor, as they
-			// always did; only a non-numeric value is refused. Review and Check
-			// Citations pass their default instead of an empty value (jobWait).
 			if (!Number.isFinite(requested)) {
 				throw new NodeOperationError(this.getNode(), 'Max Wait (Seconds) must be a number of seconds', {
 					itemIndex,
@@ -3095,27 +2565,24 @@ export class Lenz implements INodeType {
 			return Math.min(MAX_WAIT_CEILING_SECONDS, Math.max(MAX_WAIT_FLOOR_SECONDS, requested));
 		};
 
-		// A review's Max Wait from Options: empty in any form ('' from an
+		// A job's Max Wait from Options: empty in any form ('' from an
 		// expression, null, never added) means the default, never the 10s floor,
-		// which would time out every review.
+		// which would time out every review or check.
 		const jobWait = (raw: unknown): unknown =>
 			raw === undefined || raw === null || String(raw).trim() === '' ? JOB_MAX_WAIT_DEFAULT_SECONDS : raw;
 
-		// Polls a job until its status is one of `opts.terminal` (by default
-		// completed, failed or cancelled; Verify passes its own list with
-		// needs_input), with the same rules for every caller and for these reasons: the
-		// job is already paid for, so a 5xx / 429 / 408 / 425 poll is retried
-		// for the window, a status-less failure gets a small bounded number of
-		// tries, a stated wait (429 Retry-After, the body's poll_after_seconds)
-		// is honoured within limits, and waitForNextPoll ends the loop on a
-		// read rather than on a sleep.
+		// Polls a job until its status reaches a terminal state (`completed`,
+		// `failed`, or `cancelled`). Transient poll errors (5xx / 429 / 408 /
+		// 425) are retried for the window, status-less failures get a small
+		// bounded number of tries, stated waits (429 Retry-After, the body's
+		// poll_after_seconds) are honoured within limits, and waitForNextPoll
+		// ends the loop on a read rather than on a sleep.
+		const TERMINAL_JOB_STATES = ['completed', 'failed', 'cancelled'] as const;
 		const pollJob = async (
 			path: string,
 			itemIndex: number,
 			waitSeconds: number,
 			opts: {
-				terminal?: readonly string[];
-				pollAfterMs?: (body: IDataObject) => number | undefined;
 				statusOf?: (body: IDataObject) => string;
 				qs?: IDataObject;
 			} = {},
@@ -3124,12 +2591,6 @@ export class Lenz implements INodeType {
 			lastStatus: string;
 			lastError?: { message: string; status: number | null };
 		}> => {
-			// `cancelled` (by Cancel Review / Cancel Check, here or in another
-			// workflow) is final too: waiting on it would only end in a false timeout.
-			const terminal = opts.terminal ?? ['completed', 'failed', 'cancelled'];
-			const pollAfterMs =
-				opts.pollAfterMs ??
-				((body: IDataObject) => statedPollAfterMs(body) ?? statedPollAfterMs(body.progress));
 			const statusOf = opts.statusOf ?? ((body: IDataObject) => (body.status as string) ?? '');
 			const reqExtra = opts.qs ? { qs: opts.qs } : undefined;
 			const deadline = Date.now() + waitSeconds * 1000;
@@ -3168,20 +2629,21 @@ export class Lenz implements INodeType {
 				lastError = undefined;
 				const state = statusOf(job);
 				lastStatus = state || lastStatus;
-				if (terminal.includes(state)) {
+				if ((TERMINAL_JOB_STATES as readonly string[]).includes(state)) {
 					return { terminal: job, lastStatus };
 				}
-				if (!(await waitForNextPoll(pollIdx, deadline, pollAfterMs(job)))) {
+				const pollAfter = statedPollAfterMs(job) ?? statedPollAfterMs(job.progress);
+				if (!(await waitForNextPoll(pollIdx, deadline, pollAfter))) {
 					return { lastStatus, lastError };
 				}
 				pollIdx += 1;
 			}
 		};
 
-		// IDs of reviews and citation checks this run has had ACCEPTED (and
-		// charged), in order. A later item that fails names them, so a hard
-		// failure never takes the earlier, paid-for IDs with it: n8n drops the
-		// whole output when execute() throws.
+		// IDs of reviews and checks this run has had ACCEPTED (and charged), in
+		// order. A later item that fails names them, so a hard failure never
+		// takes the earlier, paid-for IDs with it: n8n drops the whole output
+		// when execute() throws.
 		const acceptedJobs: string[] = [];
 		// When execute() throws, n8n drops the output, and this note is the only
 		// place the charged IDs survive, so it lists them, up to a bound that
@@ -3240,7 +2702,7 @@ export class Lenz implements INodeType {
 		// clear on their own and the request is safe to resend (same
 		// Idempotency-Key, nothing charged by a refusal):
 		//  - 429 review_in_flight / check_in_flight: three already run on the
-		//    account. Wait the stated retry_after_seconds (capped) for a slot,
+		//    account. Wait the stated retry_after (capped) for a slot,
 		//    within IN_FLIGHT_WAIT_BUDGET_MS; a run of four or more items reaches
 		//    this as a matter of course.
 		//  - 409 idempotency_conflict: the same request is still being created.
@@ -3297,9 +2759,7 @@ export class Lenz implements INodeType {
 						});
 					}
 					const inFlight =
-						errBody.code === 'review_in_flight' ||
-						errBody.code === 'citecheck_in_flight' ||
-						errBody.code === 'check_in_flight';
+						errBody.code === 'review_in_flight' || errBody.code === 'check_in_flight';
 					if (code === 429 && inFlight) {
 						const left = slotDeadline - Date.now();
 						if (left > 0) {
@@ -3481,17 +2941,13 @@ export class Lenz implements INodeType {
 							idempotent: { operation, itemIndex },
 						});
 					}
-					// `no_match` means claims were found and the focus excluded all of
-					// them. The empty list is the answer rather than a failure, but on
-					// its own it is indistinguishable from "nothing here", so name the
-					// cause and the way out.
-					const nothing = isNoCheckable(responseData.status);
+					// `no_match` means statements were found and the focus excluded all
+					// of them. The empty list is the answer rather than a failure, so
+					// name the cause and the way out.
 					shiftPositions(responseData.statements, leadingTrimmed);
-					fillExtractOutputKeys(responseData, locate);
-					responseData.not_a_claim = nothing;
 					if (responseData.status === 'no_match') {
 						responseData.message =
-							'Claims were found, but none fall within the focus. Widen or reword it and run again — the unfocused claims are deliberately not substituted.';
+							'Statements were found, but none fall within the focus. Widen or reword it and run again — the unfocused statements are deliberately not substituted.';
 					}
 				} else if (operation === 'reviewDraft') {
 					const inputSource = this.getNodeParameter('inputSource', itemIndex, 'text') as string;
@@ -3519,8 +2975,7 @@ export class Lenz implements INodeType {
 					const failOption = (message: string): never => {
 						throw new NodeOperationError(this.getNode(), message, { itemIndex });
 					};
-					// Send canonical top-level `max_checks` (when set) and `suggest_edits`,
-					// never deprecated `escalate` or `max_citations`.
+					// Send canonical top-level `max_checks` (when set) and `suggest_edits`.
 					const budget = reviewBudget(options, failOption);
 					const rawContext = options.context;
 					let reviewContext = '';
@@ -3874,9 +3329,15 @@ export class Lenz implements INodeType {
 					}
 					continue;
 				} else if (operation === 'check') {
-					const verifier = (this.getNodeParameter('verifier', itemIndex, 'fact') as string) || 'fact';
+					const verifier = readText('verifier', itemIndex, 'fact') || 'fact';
+					if (!VALID_CHECK_VERIFIER_SET.has(verifier)) {
+						throw new NodeOperationError(
+							this.getNode(),
+							`Invalid Verifier "${verifier}". Check Statements supports only: ${VALID_CHECK_VERIFIERS.join(', ')}. For math, visual, logic, or reference checks, use Review Draft with Verifiers set instead.`,
+							{ itemIndex },
+						);
+					}
 					const options = this.getNodeParameter('checkOptions', itemIndex, {}) as IDataObject;
-					const reviewId = readOptionText(options, 'reviewId', itemIndex);
 					const rawItems = this.getNodeParameter('items', itemIndex, {}) as unknown;
 					const rawList: unknown[] = Array.isArray(rawItems)
 						? rawItems
@@ -3892,7 +3353,7 @@ export class Lenz implements INodeType {
 						if (typeof entry === 'string') {
 							const statement = entry.trim();
 							if (!statement) continue;
-							if (verifier === 'citation' && !reviewId) {
+							if (verifier === 'citation') {
 								throw new NodeOperationError(
 									this.getNode(),
 									`Item ${n + 1} needs a statement and at most one direct locator (URL, DOI, or citation), plus at least one source or source_text`,
@@ -3905,33 +3366,9 @@ export class Lenz implements INodeType {
 						if (!entry || typeof entry !== 'object') continue;
 						const row = entry as IDataObject;
 						const statement = textOf(row.statement ?? row.text) ?? '';
-						let reviewIdx: number | undefined;
-						if (row.review_index !== undefined && row.review_index !== null) {
-							const rawReviewIdx = String(row.review_index).trim();
-							if (rawReviewIdx !== '') {
-								if (!reviewId) {
-									throw new NodeOperationError(
-										this.getNode(),
-										`Item ${n + 1} Review Index requires a Review ID`,
-										{ itemIndex },
-									);
-								}
-								const parsedIdx = Number(rawReviewIdx);
-								if (!/^\d+$/.test(rawReviewIdx) || !Number.isSafeInteger(parsedIdx)) {
-									throw new NodeOperationError(
-										this.getNode(),
-										`Item ${n + 1} Review Index must be a non-negative whole number, got "${rawReviewIdx}"`,
-										{ itemIndex },
-									);
-								}
-								reviewIdx = parsedIdx;
-							}
-						}
-						if (!statement && reviewIdx === undefined) continue;
+						if (!statement) continue;
 						const context = textOf(row.context) ?? '';
-						const itemObj: IDataObject = {};
-						if (statement) itemObj.statement = statement;
-						if (reviewIdx !== undefined) itemObj.review_index = reviewIdx;
+						const itemObj: IDataObject = { statement };
 						if (context && verifier !== 'citation') itemObj.context = context;
 						if (verifier === 'citation') {
 							const url = textOf(row.url) ?? '';
@@ -3940,7 +3377,7 @@ export class Lenz implements INodeType {
 							const sourceText = textOf(row.source_text) ?? '';
 							const publishedDate = textOf(row.published_date) ?? '';
 							const directCount = [url, doi, cite].filter(Boolean).length;
-							if (directCount > 1 || (!reviewId && directCount === 0 && !sourceText)) {
+							if (directCount > 1 || (directCount === 0 && !sourceText)) {
 								throw new NodeOperationError(
 									this.getNode(),
 									`Item ${n + 1} needs a statement and at most one direct locator (URL, DOI, or citation), plus at least one source or source_text`,
@@ -3978,14 +3415,10 @@ export class Lenz implements INodeType {
 						verifier,
 						items: parsedItems,
 					};
-					if (reviewId) {
-						body.review_id = reviewId;
-					}
 					if (!wait) {
 						body.wait = false;
 					}
-					const suggestRewrite = Boolean(options.suggestRewrite ?? false);
-					if (suggestRewrite) {
+					if (verifier === 'fact' && Boolean(options.suggestEdits ?? false)) {
 						body.suggest_edits = true;
 					}
 					if (verifier !== 'citation') {
@@ -4105,9 +3538,16 @@ export class Lenz implements INodeType {
 					const filters = this.getNodeParameter('checkFilters', itemIndex, {}) as IDataObject;
 					const extraQs: IDataObject = {};
 					const verifierFilter = textOf(filters.verifier) ?? '';
-					if (verifierFilter) extraQs.verifier = verifierFilter;
-					const reviewIdFilter = textOf(filters.reviewId) ?? '';
-					if (reviewIdFilter) extraQs.review_id = reviewIdFilter;
+					if (verifierFilter) {
+						if (!VALID_CHECK_VERIFIER_SET.has(verifierFilter)) {
+							throw new NodeOperationError(
+								this.getNode(),
+								`Invalid Verifier filter "${verifierFilter}". Allowed values: ${VALID_CHECK_VERIFIERS.join(', ')}`,
+								{ itemIndex },
+							);
+						}
+						extraQs.verifier = verifierFilter;
+					}
 					const statusFilter = textOf(filters.status) ?? '';
 					if (statusFilter) extraQs.status = statusFilter;
 					const createdAfterFilter = textOf(filters.createdAfter) ?? '';
@@ -4273,7 +3713,7 @@ export class Lenz implements INodeType {
 					});
 					continue;
 				} else if (operation === 'usage') {
-					responseData = fillUsageOutputKeys(await lenzRequest('GET', '/me/usage'));
+					responseData = await lenzRequest('GET', '/me/usage');
 				} else if (operation === 'webhookSecret') {
 					// Lenz mints an OAuth connection's signing secret on this first
 					// read and refuses a webhook_url until then; an API key's secret
@@ -4297,7 +3737,6 @@ export class Lenz implements INodeType {
 					pairedItem: { item: itemIndex },
 				});
 			} catch (error) {
-				hydrateBinaryError(error);
 				// This item's own job, left out of the "earlier items" note.
 				const currentJob = pendingJob
 					? pendingJob.runId
@@ -4334,11 +3773,10 @@ export class Lenz implements INodeType {
 					// it. `error` keeps its original value — existing workflows
 					// reading it are unaffected.
 					const json: IDataObject = { error: (error as Error).message };
-					// A verification that was submitted before this threw is
-					// running and already charged. Without the id the caller
-					// cannot fetch it, retry it, or even prove it happened — so
-					// the receipt travels on the error output too, not only on
-					// the success paths.
+					// A job that was submitted before this threw is running and
+					// already charged. Without the id the caller cannot fetch
+					// it, retry it, or even prove it happened — so the receipt
+					// travels on the error output too, not only on success paths.
 					if (pendingJob) {
 						json[pendingJob.key] = pendingJob.id;
 						if (pendingJob.runId) {
@@ -4353,12 +3791,8 @@ export class Lenz implements INodeType {
 					if (typeof body.code === 'string' && body.code) {
 						json.code = body.code;
 					}
-					// The review to cancel instead, or continuation conflict metadata, when Lenz names it.
-					if (
-						(body.code === 'use_review_cancel' || body.code === 'review_running') &&
-						typeof body.review_id === 'string' &&
-						body.review_id
-					) {
+					// Continuation conflict metadata, when Lenz names it.
+					if (body.code === 'review_running' && typeof body.review_id === 'string' && body.review_id) {
 						json.review_id = body.review_id;
 					}
 					if (body.code === 'review_running' && typeof body.run_id === 'string' && body.run_id) {
@@ -4367,29 +3801,6 @@ export class Lenz implements INodeType {
 					if (body.code === 'item_not_continuable' && Array.isArray(body.item_ids)) {
 						json.item_ids = body.item_ids;
 					}
-					// Both spellings, via the shared parser. This used to read
-					// `body.retry_after` alone — a key a 429 does not carry, so
-					// the documented Wait-node recovery got `undefined` on the
-					// one refusal a free, daily-capped operation produces most.
-					//
-					// `retry_after` keeps its documented meaning: a wait you can
-					// actually put in a Wait node. A daily-cap reset hours away
-					// is NOT that, and emitting it here would silently change
-					// what deployed workflows do — one already wired to the
-					// documented pattern got `undefined` on a 429 and failed
-					// fast, and would now park for most of a day with no
-					// warning and nothing to branch on. Docs cannot reach a
-					// workflow already saved on someone's instance; the field
-					// shape can. A long reset travels as `resets_in_seconds`
-					// instead, so the information is still there for anyone who
-					// wants it and absent for anyone who would misuse it.
-					//
-					// The split is for 429s ONLY. A 503 has always emitted
-					// `retry_after` unconditionally, its message tells the user to
-					// set a Wait node to it, and a capacity wait is never a day-long
-					// cap reset — so splitting it would hand that documented Wait
-					// node `undefined` while the description still said "set to N
-					// seconds". This used to split every status.
 					const statedWait = statedWaitSeconds(body);
 					if (statedWait !== undefined) {
 						if (status !== 429 || statedWait <= WAIT_NODE_VIABLE_SECONDS) {
@@ -4398,19 +3809,13 @@ export class Lenz implements INodeType {
 							json.resets_in_seconds = statedWait;
 						}
 					}
-					// The same two numbers the 402 message quotes, carried as
-					// fields rather than prose. A workflow that tops up
-					// automatically, or routes a small shortfall differently
-					// from an empty balance, should not have to parse the
-					// description to find them — that is the parsing 0.2.1
-					// removed for failure_class and retryable. Checked with
-					// typeof, not truthiness: a credits_remaining of 0 is the
-					// case that matters most and the one truthiness drops.
 					if (typeof body.cost === 'number') {
 						json.cost = body.cost;
 					}
 					if (typeof body.credits_remaining === 'number') {
 						json.credits_remaining = body.credits_remaining;
+					} else if (status === 402 && typeof body.remaining === 'number') {
+						json.credits_remaining = body.remaining;
 					}
 					// Rate-limit facts, carried as fields rather than left in the
 					// prose. Without them a 45-second burst limit and a nine-hour
@@ -4462,7 +3867,7 @@ export class Lenz implements INodeType {
 				}
 
 				// A NodeOperationError is one of OUR validation failures — an
-				// over-long focus, an empty batch, a missing task_id — thrown
+				// over-long focus, an empty batch, a missing review_id — thrown
 				// before any request was made. It must leave as the type it
 				// arrived as. Everything below this line reshapes an error into
 				// a NodeApiError, and describeApiError's fallback branch wraps
@@ -4470,14 +3875,6 @@ export class Lenz implements INodeType {
 				// reached the user as an "API error" with no HTTP code, which is
 				// both the wrong category and the wrong advice.
 				if (error instanceof NodeOperationError) {
-					// The receipt rides this path too. Every validation the node
-					// performs now runs before the submit, so `pendingTaskId` should
-					// always be empty here — but "should" is what the poll-loop bug
-					// was built on. If a validation is ever added below the submit,
-					// this is what stops it silently repeating that bug: the rethrow
-					// constructs a FRESH error, so anything not copied across is
-					// lost, and the task id is the one thing that cannot be
-					// reconstructed afterwards.
 					const opReceipt = [pendingJob?.receipt ?? '', earlierJobsNote(currentJob)]
 						.filter(Boolean)
 						.join(' ');
@@ -4492,14 +3889,6 @@ export class Lenz implements INodeType {
 				// request. Name it explicitly so the user is told to top up
 				// rather than left reading a generic API failure.
 				//
-				// The task_id receipt is deliberately NOT appended to this or to
-				// the 503 below. Both carry their own carefully-worded prose —
-				// 503's opens "Nothing was charged" — and gluing "was submitted
-				// and charged" onto that produces a message that contradicts
-				// itself in the same breath. The two statements are each true of
-				// a different request, which is exactly why they must not share a
-				// sentence. The receipt still reaches the caller as `task_id` on
-				// the error output, unconditionally.
 				// Earlier items' accepted jobs ride every typed message: unlike this
 				// item's own receipt (left off below, since "nothing was charged"
 				// and "submitted and charged" would contradict each other), they
@@ -4535,19 +3924,9 @@ export class Lenz implements INodeType {
 					throw describeApiError(this.getNode(), error, itemIndex, withEarlier(conflict), '409');
 				}
 
-				// Pass the ORIGINAL error object through. NodeApiError derives
-				// httpCode by searching the object it is handed, so the old
-				// `{ message: ... }` wrapper — which carries no status — made
-				// httpCode permanently null and left the node structurally
-				// blind to 402 vs 403 vs 429. n8n's own status table (which
-				// already contains '402': 'Payment required') was dead code.
-				// Most workflows never switch on the error output, so a task_id
-				// that rides only `continueOnFail` is invisible to them. Append
-				// it here — APPEND, because NodeApiError has already put the
-				// server's own detail in `description` and describeApiError
-				// replaces whatever it is handed. Passing a bare receipt would
-				// throw that detail away, so a 422's "task_id malformed" would
-				// vanish behind our own sentence.
+				// Pass the ORIGINAL error object through so NodeApiError retains
+				// its HTTP status and server detail in `description`. Append the
+				// job receipt rather than replacing `description`.
 				const existingDescription =
 					error instanceof NodeApiError ? (error.description ?? '') : '';
 				const receipt = [pendingJob?.receipt ?? '', earlier].filter(Boolean).join(' ');

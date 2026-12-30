@@ -1,3 +1,12 @@
+### Unreleased
+
+### Breaking Changes
+
+- **Node version `4` (`typeVersion: 4`) & Lenz API protocol `2027-02-01`:** Every request (including the API-key credential test) now sends `X-Lenz-API-Version: 2027-02-01`, and webhooks for jobs started by this node arrive in the `2027-02-01` shape. Saved nodes on versions `1`–`3` fail fast with an upgrade error so removed parameters (`checkOptions.reviewId`, `items[].review_index`, `checkFilters.reviewId`, `math`/`logic` on Check, `checkOptions.suggestRewrite`) are never silently ignored; delete and re-add the Lenz node to migrate.
+- **Unified 5-verdict scale with 1-to-1 triage:** All verifiers now use the single 5-verdict scale (`Supported`, `Partly supported`, `Partly contradicted`, `Contradicted`, `Insufficient evidence`, plus `Not checked`) with 1-to-1 triage (`Supported` → `ok`, `Partly supported` & `Insufficient evidence` → `review`, `Partly contradicted` & `Contradicted` → `fix`, `Not checked` → `not_checked`). `passed` is `true` only when `status === "completed"` and `result === "clean"` (fail-closed `false` on any other completed state, `null` while non-terminal).
+- **Removed deprecated Check parameters & filters:** Removed `items[].review_index`, `checkOptions.reviewId`, `checkFilters.reviewId`, and `math`/`logic` on `checkFilters.verifier` (enforced at runtime on both `check` and `listChecks`). Renamed `checkOptions.suggestRewrite` to `checkOptions.suggestEdits` (`fact` only). Use **Review → Continue** to check remaining items on a review.
+- **Removed legacy compatibility shims & dead helpers:** Removed synthetic output transforms (`fillReviewOutputKeys`, `fillExtractOutputKeys`, `fillUsageOutputKeys`, `errorBodyAsNodeReads`), unused `isPassingVerdict`, and legacy fields (`claims`, `claim`, `identified_claims`, `candidate_claims`, `locations`, `not_a_claim`, `failure_reason`, `claim_limit_reached`, `citation_limit_reached`, `quota_resets_at`, `credits.bonus`, `verify`/`assess` usage blocks, `citecheck_in_flight`, `use_review_cancel`). All operations now return the canonical `2027-02-01` API responses directly (plus authoritative top-level `passed` on review and check operations).
+
 ### 1.0.0 (2026-12-25)
 
 ### Breaking Changes
